@@ -109,6 +109,18 @@ func unquote(v string) string {
 // ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
 // in a Doc by Parse) into its string elements. Trailing commas and blank
 // entries are ignored, matching common hand-edited TOML-array habits.
+// ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
+// in a Doc by Parse) into its string elements. Trailing commas and blank
+// entries are ignored, matching common hand-edited TOML-array habits.
+//
+// Unlike Get/GetDefault's underlying unquote (which tolerates odd input
+// on a single scalar value and just does its best), each element here
+// must be a well-formed quoted string on its own - a missing comma
+// between two entries silently merges them into one "a\" \"b"-shaped
+// chunk under the lenient parser, which is exactly the kind of mistake
+// worth erroring on loudly (it produces a garbage binary/route name
+// otherwise, not an empty or missing one, so nothing else downstream
+// would catch it either).
 func ParseArray(raw string) ([]string, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
@@ -121,11 +133,16 @@ func ParseArray(raw string) ([]string, error) {
 	parts := strings.Split(inner, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		p = unquote(strings.TrimSpace(p))
+		p = strings.TrimSpace(p)
 		if p == "" {
-			continue
+			continue // trailing comma
 		}
-		out = append(out, p)
+		s, err := strconv.Unquote(p)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"malformed array element %s (missing a comma between two entries?): %w", p, err)
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }

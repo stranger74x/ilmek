@@ -47,6 +47,40 @@ func TestArrayParsingRejectsNonArray(t *testing.T) {
 	}
 }
 
+func TestArrayParsingRejectsMissingComma(t *testing.T) {
+	// Regression test: two entries with a missing comma between them
+	// (a real bug hit in practice, e.g. inserting a new line into an
+	// existing multi-line array by hand and forgetting the comma) used
+	// to silently merge into one garbage element
+	// (`marksman" "vscode-json-language-server`) instead of erroring -
+	// which then got used, unnoticed, as an actual shim/route name.
+	_, err := ParseArray(`["yaml-language-server", "marksman" "vscode-json-language-server"]`)
+	if err == nil {
+		t.Fatal("expected an error for two entries with a missing comma between them")
+	}
+	if !strings.Contains(err.Error(), "missing a comma") {
+		t.Errorf("expected error to hint at the missing comma, got: %v", err)
+	}
+}
+
+func TestBlockFormRejectsMissingCommaInLsps(t *testing.T) {
+	// Same bug, exercised through the actual multi-line block-form path
+	// (routesFromDoc -> ParseArray) rather than calling ParseArray
+	// directly - this is the exact shape that produced the bad shim.
+	src := "[universal]\nmount = \"/workspace\"\nlsps = [\n" +
+		"  \"yaml-language-server\",\n" +
+		"  \"marksman\"\n" +
+		"  \"vscode-json-language-server\",\n" +
+		"]\n"
+	doc, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := routesFromDoc(doc); err == nil {
+		t.Fatal("expected an error for the missing comma, got none")
+	}
+}
+
 func TestParseMultiLineArray(t *testing.T) {
 	src := `[universal]
 mount = "/workspace"
