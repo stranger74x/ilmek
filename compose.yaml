@@ -1,0 +1,81 @@
+# lsp-adapter's own dev environment - the equivalent of a
+# .devcontainer/ for this repo specifically. Not a general-purpose
+# template (see README: lsp-adapter itself stays agnostic about image
+# and tooling choices) - just how this one repo gets developed.
+#
+# Usage:
+#   podman compose up -d
+#   podman exec -it lsp-adapter-dev sh -c \
+#     'go -C tools get -tool golang.org/x/tools/cmd/goimports@latest && \
+#      go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest && \
+#      go -C tools/gopls get -tool golang.org/x/tools/gopls@latest'
+#   podman restart lsp-adapter-dev   # only needed on first boot (bootstrap) - see dev-entrypoint.sh
+#   podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh   # after bumping a pin
+#   lsp-adapter launch -- helix .
+#
+# The `go get -tool` calls above only need to be run once, ever - they
+# record pinned versions in tools/go.mod and tools/gopls/go.mod (see
+# their comments for why gopls is kept in its own separate module), so
+# anyone who clones this repo and starts the same service gets the
+# identical pinned set with no separate step to remember.
+#
+# NOTE ON USER NAMESPACES: userns_mode: "keep-id" is correct here
+# *because* golang:trixie runs as root by default and keep-id switches
+# the running identity to your own host UID instead (see this repo's
+# history/commit log for the fuller explanation of why that's the
+# right call for a root-default image, and the wrong one for an image
+# that already runs as a non-root user). One side effect: the resulting
+# UID has no /etc/passwd entry inside the container, so HOME can't be
+# resolved normally - pointed at /tmp below rather than left to default
+# into whatever the shell falls back to (which turned out to be the
+# project bind mount itself, landing a stray .bash_history inside it).
+x-podman:
+  in_pod: false
+
+services:
+  dev:
+    image: docker.io/library/golang:trixie
+    container_name: lsp-adapter-dev
+    init: true
+    userns_mode: "keep-id"
+    environment:
+      - HOME=/tmp/developer-home
+      - GOCACHE=/go/cache
+    volumes:
+      - .:/workspaces/lsp-adapter:Z
+      # Read-only overlays on top of the read-write mount above: this
+      # project's control-plane files - what actually decides how the
+      # container itself is configured and started - shouldn't be
+      # writable from inside the very container they control. A
+      # compromised or just-buggy process in here modifying, say,
+      # compose.yaml wouldn't do anything to the currently-running
+      # container, but it WOULD silently apply on the next `up`/
+      # `restart` from the host, without necessarily being noticed.
+      # Actual project source stays read-write via the mount above -
+      # this only narrows the specific files that shouldn't need to
+      # change from inside at all. tools/go.mod and tools/gopls/go.mod
+      # are deliberately NOT here: those are meant to be edited from
+      # inside, via `go get -tool`.
+      - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
+      - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
+      - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
+      - ./.git/hooks:/workspaces/lsp-adapter/.git/hooks:ro,Z
+      - go-pkg-cache:/go/pkg
+      - go-build-cache:/go/cache
+      - go-bin:/go/bin
+    working_dir: /workspaces/lsp-adapter
+    entrypoint: ["/workspaces/lsp-adapter/dev-entrypoint.sh"]
+volumes:
+  # shared with every other project's dev container - safe to share:
+  # both are content-addressed, so different tool versions pinned by
+  # different projects don't collide, and identical ones don't get
+  # redundantly re-downloaded or recompiled.
+  go-pkg-cache:
+    name: global-go-pkg-cache
+  go-build-cache:
+    name: global-go-build-cache
+  # NOT shared: holds the actual installed tool binaries for whatever
+  # versions THIS project's tools/go.mod and tools/gopls/go.mod pin,
+  # which another project's pins could easily disagree with.
+  go-bin:
+    name: lsp-adapter-go-bin

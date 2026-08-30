@@ -1,0 +1,340 @@
+# lsp-adapter
+
+A single static Go binary. Your editor stays on the host; LSP servers run
+in containers. Not devcontainers, not SSH-based remote dev — it bridges
+containerized language servers to your host editor transparently via
+`podman exec`, without ever leaving the host and without requiring any
+editor-specific plugin or support.
+
+## How it works
+
+One binary behaves as two different things depending on the name it's
+invoked under (BusyBox-style argv[0] dispatch):
+
+- Invoked as **`lsp-adapter`**: CLI mode (`init`, `up`, `down`, `status`,
+  `launch`, `shim`, `clean`).
+- Invoked under **any other name** (e.g. `clangd`, `gopls`,
+  `yaml-language-server`): **shim mode** — resolves routing for that name,
+  starts the real LSP inside the target container via `podman exec`, and
+  bridges stdio to the editor with bidirectional path rewriting.
+
+```
+~/.config/lsp-adapter/
+  config.toml              # oci_engine = "podman"
+  definitions.toml         # universal LSP routing table
+  universal-compose.yaml   # compose definition for the universal environment
+  shims/
+    clangd -> ../../../local/bin/lsp-adapter   (or wherever you installed it)
+    gopls  -> ...
+    yaml-language-server -> ...
+
+<project-root>/.lsp-adapter.toml   # project-specific override (optional)
+```
+
+`definitions.toml` and a project's `.lsp-adapter.toml` share the same
+shape, and all three syntaxes below can be freely mixed:
+
+```toml
+# block form - the normal way to list the universal environment's LSPs:
+# state the container+mount rule once, list every binary that follows it
+[universal]
+mount = "/workspace/{name}"
+lsps = [
+  "yaml-language-server",
+  "bash-language-server",
+  "taplo",
+]
+
+# quick form - for a one-off entry, e.g. pointing at a different literal
+# container managed by a project's own compose.yaml
+clangd = "my-project-dev:/src"
+
+# expanded form - one binary, spelled out - the escape hatch for a single
+# entry that needs something the other two forms can't express
+[gopls]
+container = "universal"
+mount = "/workspace/{name}"
+```
+
+`{name}` in a `mount` value is replaced with the project directory's own
+basename at resolution time - so the same universal container definition
+gives every project a distinctly-named mount
+(`/workspace/backend`, `/workspace/frontend`, ...) instead of every
+project flattening to the same generic path. It's optional (a plain
+`/workspace` works too) and mainly worth it for `[universal]`'s block -
+a project-specific container's compose.yaml usually already has one
+fixed, known bind target, so there's rarely a reason to templatize it
+there. `lsp-adapter up`/`down` inject a matching `LSP_ADAPTER_PROJECT_NAME`
+env var (see `universal-compose.yaml`'s comments) so the compose file's
+own bind-mount target can use the exact same value.
+
+If a name is defined in more than one form, the more explicit one wins
+(block/expanded over quick form). If the same binary name is defined in
+both `definitions.toml` and a project's `.lsp-adapter.toml`, **the
+project-specific entry overrides the universal one** (regardless of
+which form either uses).
+
+## Install
+
+```sh
+go build -o ~/.local/bin/lsp-adapter .
+lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
+```
+
+`~/.local/bin` needs to be on PATH (no wrappers - the one binary just
+lives there).
+
+## Day to day
+
+```sh
+cd ~/projects/backend
+lsp-adapter up                     # start the universal container for this project (manual)
+lsp-adapter launch -- editor      # launch the editor with PATH/LSP_ADAPTER_PROJECT_ROOT injected
+# ... work ...
+lsp-adapter down                   # stop the universal container for this project (manual)
+```
+
+`launch` execs straight into the editor process (not fork/wait) - no
+lsp-adapter process is left behind, nothing to leak. Only the editor's own
+PATH gets `~/.config/lsp-adapter/shims` prepended; your host PATH is never
+touched.
+
+Adding a project-specific LSP (a new entry in `.lsp-adapter.toml`) also
+needs a shim to exist for that name - once, either one at a time:
+
+```sh
+lsp-adapter shim clangd
+```
+
+or all at once for everything the current project (and the universal
+table) declares, leaving anything already shimmed untouched:
+
+```sh
+lsp-adapter sync
+```
+
+## cwd is unreliable - the project root travels via an env var instead
+
+An editor's process cwd can change after startup (e.g. a file picker
+opening a file elsewhere), so the shim **never reads the project root from
+cwd**. `launch` injects it as `LSP_ADAPTER_PROJECT_ROOT`, every LSP process
+the editor spawns inherits it, and the shim reads it straight from there.
+The universal container's name is also derived deterministically from that
+same value (`internal/naming`), so whatever name `up`/`down` compute and
+whatever name the shim looks up are always identical - no separate
+registry needed.
+
+## Bidirectional path resolution (the H/C/R model)
+
+- **H** = the host project root (`LSP_ADAPTER_PROJECT_ROOT`)
+- **C** = where the project root is bound to inside the container (the
+  `mount` field)
+- **R** = a **predictable host cache directory** for anything outside the
+  project: `/tmp/lsp-adapter-cache/<container-name>/<in-container-path>`
+
+When a definition points outside the project (a stdlib header, a
+dependency's source), rather than exposing the container's *entire*
+filesystem to the host, **only that one file** gets copied out via
+`podman cp` into the cache, and the editor is handed that host path. This
+sidesteps every headache that comes with trying to expose a whole
+container root: no ptrace/`/proc` permission concerns, no host/container
+ownership or permission-bit mismatches (`podman cp` already leaves the
+file owned by the host user, and it's additionally chmod'd to a
+predictable `0644`), no symlink-canonicalization risk (the cached copy is
+a real, ordinary file). Revisiting the same file resolves to the same host
+path every time - no registry needed, the path is derived structurally as
+`cache-root + in-container-path` (`internal/matcache`).
+
+**Deliberate limitation**: the cache is never invalidated (no mtime
+check) - if a file inside the container changes mid-session (e.g. a
+dependency upgrade), the cached copy can go stale. Kept intentionally
+simple given the files involved are small (headers/source text) and this
+is a rare edge case within a single dev session - `lsp-adapter clean`
+handles it manually (see below).
+
+Outgoing (editor→LSP): a path rooted at R (something the editor was
+previously handed from the cache) is stripped back to its container-native
+form. A path rooted at H is rewritten to C. Incoming (LSP→editor): a path
+rooted at C is rewritten to H; anything else (outside the project) gets
+materialized and rewritten to its cache path. All matching is
+path-segment-aware (`/workspace` never matches `/workspace2`) - see
+`internal/pathmap`; the materialize hook lives in `internal/matcache`.
+
+## Cache cleanup
+
+```sh
+lsp-adapter clean   # removes all of /tmp/lsp-adapter-cache, across every project/container
+```
+
+No automatic eviction (a reboot clears `/tmp` anyway, but you don't have
+to wait for one) - run it once whenever a dev session wraps up.
+
+Rewriting looks for `file://` URIs directly in the raw message body
+(`internal/rewrite`) instead of doing a full JSON parse - but not via a
+naive regex/quote search either: JSON string boundaries are scanned
+escape-aware (an escaped quote/backslash in a neighboring field can't
+split the string in the wrong place), the matched literal is
+decoded/encoded with `encoding/json` (every JSON escape rule applied
+correctly), and a match only fires when a JSON string starts EXACTLY with
+`"file://` - so a stray mention of "file://..." in the middle of hover or
+documentation text is never mistaken for a path and rewritten.
+Content-Length is recomputed after every rewrite (`internal/framing`).
+
+Full JSON parse + remarshal was deliberately not adopted: LSP message IDs
+(the `id` field) must survive request/response correlation exactly, but
+generic JSON decoding (into `interface{}`) turns every number into
+`float64` - a silent precision-loss risk for integer IDs above 2^53. It
+also scrambles map key order on remarshal. The anchor+escape-aware
+approach above already closes off the actual risk a full parse would catch
+(false-positive URI matches), and only touches messages that actually
+contain `file://` rather than every message - so this was the practical
+choice.
+
+## Working directory
+
+`podman exec -w <mount> ...` starts the LSP inside the container already
+at the project root (`mount`, from the routing entry) - we don't rely on
+the container image's own default `working_dir` or on the compose file
+happening to be set correctly.
+
+## Zombie processes / clean shutdown - how much is actually guaranteed?
+
+A plain "forward a signal + Wait()" isn't enough: if the LSP server
+doesn't react to its stdin closing or to SIGTERM, `cmd.Wait()` can block
+forever (this was the deadlock risk in an earlier Rust attempt at this
+same design). The current mechanism escalates in stages:
+
+1. The editor closes stdin (or the shim receives SIGINT/SIGTERM) → a
+   5-second grace period starts.
+2. If the LSP hasn't exited on its own by then: SIGTERM to the local
+   process group, wait 2 more seconds.
+3. Still not exited: SIGKILL the process group (uncatchable).
+4. Last resort: killing the local `podman exec` client doesn't guarantee
+   the actual process inside the container dies too - so
+   `pkill -TERM`/`pkill -KILL <binary-name>` is additionally run inside
+   the container itself.
+
+`internal/shim/shim_test.go` simulates a "wedged" process that ignores
+SIGTERM and never reacts to stdin closing, and verifies the whole chain
+completes without deadlocking.
+
+**If the editor shuts down cleanly** (follows the LSP shutdown/exit
+protocol, or sends the shim SIGTERM/SIGINT): the chain above runs in full,
+both the local `podman exec` process and the in-container LSP process are
+cleaned up within a few seconds - no zombies.
+
+**If the editor crashes abruptly** (without directly SIGKILLing the
+shim): the write end of the pipe the shim reads stdin from closes along
+with the editor, and the kernel delivers that to the shim as EOF - which
+triggers the exact same chain as an ordinary "editor closed stdin." No
+signal needed.
+
+**The real limit**: if the shim process itself receives a direct
+`SIGKILL` (e.g. a session teardown that force-kills the whole process
+tree), no process can trap its own SIGKILL and run cleanup code - that's
+a fundamental kernel constraint no single-process design gets around.
+In that case the local `podman exec` process gets reparented to init;
+since its stdin pipe's write end closed along with the shim, the LSP
+usually still sees EOF and exits, but a genuinely wedged LSP can leave an
+orphaned `podman exec` process on the host and an orphaned LSP process
+inside the container. The durable fix for that is simply running
+`lsp-adapter down`: stopping the whole container kills every process
+inside it (orphaned or not) together, so even in the worst case the next
+`down` guarantees cleanup. An external watchdog process could close this
+gap entirely for long-running environments, but wasn't judged necessary
+for this project's scope.
+
+`launch` already uses `exec()`, so it never lingers in the background
+itself.
+
+## Testing
+
+```sh
+go test ./...
+```
+
+Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
+`internal/naming`, `internal/matcache`, `internal/container`, and
+`internal/config` - the riskiest parts (path translation, message
+reframing, deadlock/escalation handling) are what's covered most
+thoroughly.
+
+## Developing lsp-adapter itself
+
+This repo's own dev environment lives here too, defined by
+`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`,
+`tools/go.mod`, `tools/gopls/go.mod`, and `.lsp-adapter.toml` together -
+the equivalent of a `.devcontainer/` for this specific repo, not a
+general-purpose template (lsp-adapter itself stays agnostic about
+image/tooling choices - see above).
+
+```sh
+podman compose up -d
+podman exec -it lsp-adapter-dev sh -c '
+  go -C tools get -tool golang.org/x/tools/cmd/goimports@latest &&
+  go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest &&
+  go -C tools/gopls get -tool golang.org/x/tools/gopls@latest
+'   # once - pins land in tools/go.mod and tools/gopls/go.mod
+podman restart lsp-adapter-dev   # bootstrap: installs whatever's now pinned but missing
+lsp-adapter launch -- editor
+```
+
+A few things worth knowing if you're trying to understand *why* it's
+shaped this way, not just trying to use it:
+
+- **gopls lives in its own module** (`tools/gopls/go.mod`), separate
+  from `tools/go.mod`'s other tools. gopls ships inside
+  `golang.org/x/tools` with its own internal version coupling to that
+  module; pinning it alongside another x/tools-family tool (goimports)
+  in one shared go.mod let Go's minimum-version-selection resolve an
+  internal x/tools version gopls's own source didn't actually build
+  against - a real compile failure this hit once (`undefined:
+  packagepath.IsStdPackage`, inside gopls's own analysis package).
+- **golangci-lint is fetched as a release tarball**, not `go install`ed
+  - lighter (no source tree plus every analyzer's own dependencies
+  pulled into GOMODCACHE just to compile one binary), and it's
+  golangci-lint's own documented preferred install method. It's also
+  version-sensitive in its own particular way: golangci-lint only
+  understands Go export-data formats up to whatever Go version it was
+  itself built with, so its pin needs bumping whenever the container's
+  Go toolchain moves to a new major version - `dev-sync-tools.sh` has
+  the exact symptom to search for (`export data version N is greater
+  than maximum supported version`) if this bites again.
+- **`dev-entrypoint.sh` only bootstraps** - installs a tool if it's
+  missing outright - it does *not* re-check every pin against
+  `/go/bin`'s actual contents on every start. That's
+  `dev-sync-tools.sh`'s job, and it's deliberately not automatic: run
+  it by hand after bumping a pin yourself, or after a `git pull` that
+  touched `tools/go.mod`, `tools/gopls/go.mod`, or either script. A
+  routine restart unrelated to any recipe change (host reboot,
+  container recreated for some unrelated reason) shouldn't pay for a
+  full reconciliation pass every single time nothing actually changed.
+- **`userns_mode: "keep-id"`** is correct here specifically because
+  `golang:trixie` runs as root by default; keep-id switches the
+  container's own process to run as your host UID instead - not just a
+  UID *mapping* change, it changes which identity the process itself
+  runs as (overriding the image's default unless `--user` overrides it
+  back). One side effect: that UID has no `/etc/passwd` entry inside
+  the container, so `HOME` can't resolve normally - pinned to `/tmp`
+  rather than left to whatever a shell falls back to (which turned out
+  to be the project bind mount itself, landing a stray `.bash_history`
+  inside it).
+- **`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`, and
+  `.git/hooks`** are mounted read-only, layered on top of the
+  read-write project mount - a compromised or just-buggy process
+  inside the container shouldn't be able to modify the very files that
+  decide how it gets configured and started next time. `tools/go.mod`
+  and `tools/gopls/go.mod` are deliberately *not* locked down - those
+  are meant to be edited from inside, via `go get -tool`.
+
+## Not done / deliberately left out
+
+- No env-var expansion in `definitions.toml`/`.lsp-adapter.toml` beyond
+  what's documented above.
+- Docker support exists in the code path (`oci_engine = "docker"`) but
+  has only actually been tested with podman.
+- The `Content-Type` header is read on the LSP side but never acted on
+  (in practice no implementation sends anything but UTF-8).
+- A foreign (outside-project) reference to a *directory* rather than a
+  file would make `podman cp` copy it recursively - rare in practice for
+  LSP definition/reference results, not specifically handled.

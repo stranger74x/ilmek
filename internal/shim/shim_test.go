@@ -1,0 +1,147 @@
+package shim
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"lsp-adapter/internal/container"
+	"lsp-adapter/internal/pathmap"
+)
+
+// fakePodmanScript emulates just enough of `podman exec` to exercise the
+// escalation path: the primary "-i <container> <binary>" invocation spawns
+// a process that (a) never reacts to its stdin closing and (b) ignores
+// SIGTERM, so the only way to end it is SIGKILL - exactly the "wedged LSP
+// server" scenario that used to be able to deadlock the old implementation.
+// Every invocation (including the pkill fallback calls) is appended to
+// LOGFILE so the test can assert escalation actually reached that far.
+const fakePodmanScript = `#!/bin/sh
+LOG="$LOGFILE"
+if [ "$1" = "exec" ] && [ "$2" = "-i" ]; then
+	echo "exec-i workdir=$4 container=$5 binary=$6" >> "$LOG"
+	trap '' TERM
+	# Busy-loop entirely in shell builtins (no forked child) so there is
+	# nothing for SIGTERM to reach except this trapping shell itself, and
+	# nothing reacts to stdin closing either - the only way out is SIGKILL,
+	# which cannot be trapped or ignored.
+	while true; do :; done
+elif [ "$1" = "exec" ]; then
+	echo "exec container=$2 cmd=$3 $4 $5" >> "$LOG"
+	exit 0
+elif [ "$1" = "inspect" ]; then
+	echo "1"
+	exit 0
+fi
+exit 1
+`
+
+func writeFakePodman(t *testing.T) (bin, logFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin = filepath.Join(dir, "podman")
+	if err := os.WriteFile(bin, []byte(fakePodmanScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile = filepath.Join(dir, "log")
+	return bin, logFile
+}
+
+// withRedirectedStdio temporarily replaces os.Stdin with a pipe whose write
+// end the caller controls, and os.Stdout with a pipe that's drained into a
+// discard goroutine, restoring both on cleanup. This lets exec_ (which
+// always talks to the real os.Stdin/os.Stdout, matching production - a
+// shim's stdio IS the editor's LSP child stdio) be driven by the test.
+func withRedirectedStdio(t *testing.T) (stdinWrite *os.File) {
+	t.Helper()
+	origStdin, origStdout := os.Stdin, os.Stdout
+
+	stdinRead, stdinWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutRead, stdoutWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = stdinRead
+	os.Stdout = stdoutWrite
+
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := stdoutRead.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	t.Cleanup(func() {
+		os.Stdin, os.Stdout = origStdin, origStdout
+		stdinRead.Close()
+		stdoutWrite.Close()
+		stdoutRead.Close()
+	})
+	return stdinWrite
+}
+
+func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
+	bin, logFile := writeFakePodman(t)
+	os.Setenv("LOGFILE", logFile)
+	defer os.Unsetenv("LOGFILE")
+
+	// Keep the test fast: production defaults are 5s/2s, that's not a
+	// deadlock but it's also not something we want in every `go test`.
+	origShutdown, origKill := shutdownGrace, killGrace
+	shutdownGrace = 200 * time.Millisecond
+	killGrace = 200 * time.Millisecond
+	defer func() { shutdownGrace, killGrace = origShutdown, origKill }()
+
+	stdinWrite := withRedirectedStdio(t)
+	// Close the editor's end of stdin immediately: this is the "editor
+	// died / closed the LSP connection" trigger that arms the shutdown
+	// grace timer.
+	stdinWrite.Close()
+
+	engine := container.New(bin)
+	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
+
+	done := make(chan struct{})
+	var code int
+	var runErr error
+	go func() {
+		code, runErr = exec_(engine, "testcontainer", "wedged-lsp", nil, mapper)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		// good - did not deadlock
+	case <-time.After(5 * time.Second):
+		t.Fatal("exec_ deadlocked: did not return after the wedged process should have been force-killed")
+	}
+
+	if runErr != nil {
+		t.Logf("exec_ returned err=%v (expected for a SIGKILLed child): ok", runErr)
+	}
+	if code == 0 {
+		t.Errorf("expected a non-zero exit code for a force-killed process, got 0")
+	}
+
+	logBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(logBytes)
+	if !strings.Contains(log, "exec-i workdir=/workspace container=testcontainer binary=wedged-lsp") {
+		t.Errorf("expected primary exec invocation in log, got:\n%s", log)
+	}
+	if !strings.Contains(log, "cmd=pkill -TERM") {
+		t.Errorf("expected in-container pkill -TERM fallback to have run, got:\n%s", log)
+	}
+	if !strings.Contains(log, "cmd=pkill -KILL") {
+		t.Errorf("expected in-container pkill -KILL fallback to have run, got:\n%s", log)
+	}
+}
