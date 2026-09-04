@@ -127,3 +127,72 @@ func TestBodyMultipleURIsAndUntouchedJSON(t *testing.T) {
 		t.Errorf("non-URI content was mangled: %s", got)
 	}
 }
+
+func TestStripProcessID(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"compact",
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":12345,"rootUri":"file:///home/u/p"}}`,
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"file:///home/u/p"}}`},
+		{"spaced",
+			`{"params":{"processId": 12345 ,"rootUri":"x"}}`,
+			`{"params":{"processId": null ,"rootUri":"x"}}`},
+		{"already null",
+			`{"params":{"processId":null,"rootUri":"x"}}`,
+			`{"params":{"processId":null,"rootUri":"x"}}`},
+		{"last field before close brace",
+			`{"params":{"rootUri":"x","processId":999}}`,
+			`{"params":{"rootUri":"x","processId":null}}`},
+		{"no processId at all",
+			`{"jsonrpc":"2.0","result":{}}`,
+			`{"jsonrpc":"2.0","result":{}}`},
+		{"newline/tab whitespace",
+			"{\"params\":{\"processId\":\n\t12345,\"rootUri\":\"x\"}}",
+			"{\"params\":{\"processId\":\n\tnull,\"rootUri\":\"x\"}}"},
+		{"negative number",
+			`{"params":{"processId":-1,"rootUri":"x"}}`,
+			`{"params":{"processId":null,"rootUri":"x"}}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := string(StripProcessID([]byte(c.in), ToContainer))
+			if got != c.want {
+				t.Errorf("\n got:  %q\n want: %q", got, c.want)
+			}
+			unchanged := string(StripProcessID([]byte(c.in), ToHost))
+			if unchanged != c.in {
+				t.Errorf("ToHost mutated body:\n got:  %q\n want: %q", unchanged, c.in)
+			}
+		})
+	}
+}
+
+func TestBodyStripsProcessIDOnlyOnFirstToContainerMessage(t *testing.T) {
+	firstToContainerMessage = true
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+
+	first := `{"jsonrpc":"2.0","method":"initialize","params":{"processId":12345,"rootUri":"file:///home/user/proj"}}`
+	out := string(Body([]byte(first), m, ToContainer))
+	if !strings.Contains(out, `"processId":null`) {
+		t.Fatalf("first ToContainer message: processId not nulled: %s", out)
+	}
+
+	second := `{"jsonrpc":"2.0","method":"textDocument/hover","params":{"processId":99999}}`
+	out2 := string(Body([]byte(second), m, ToContainer))
+	if !strings.Contains(out2, `"processId":99999`) {
+		t.Fatalf("second ToContainer message was mutated: %s", out2)
+	}
+
+	firstToContainerMessage = true
+	hostMsg := `{"processId":123}`
+	out3 := string(Body([]byte(hostMsg), m, ToHost))
+	if out3 != hostMsg {
+		t.Fatalf("ToHost mutated: got %q", out3)
+	}
+	if !firstToContainerMessage {
+		t.Fatalf("ToHost call incorrectly consumed the first-message flag")
+	}
+}

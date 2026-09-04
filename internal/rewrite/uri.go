@@ -48,7 +48,21 @@ const (
 	ToHost
 )
 
+// firstToContainerMessage tracks whether Body has already processed this
+// process's first ToContainer message, i.e. the initialize request. A
+// package-level variable is safe here specifically because of this
+// project's process model: each running shim is exec'd directly by the
+// editor as its own OS process and handles exactly one LSP session start
+// to finish - unlike a long-lived multi-session server, there is no other
+// session in this process to accidentally share the flag with.
+var firstToContainerMessage = true
+
 // Body rewrites every file:// URI found in a raw JSON-RPC message body.
+//
+// On the first ToContainer message only, it also nulls out the
+// initialize request's processId field (see StripProcessID) - folded in
+// here, rather than left as a separate call the caller has to remember to
+// wire up, so every existing call site gets the fix automatically.
 func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 	var out bytes.Buffer
 	i := 0
@@ -82,7 +96,13 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 
 		i = end + 1
 	}
-	return out.Bytes()
+	result := out.Bytes()
+
+	if dir == ToContainer && firstToContainerMessage {
+		firstToContainerMessage = false
+		result = StripProcessID(result, dir)
+	}
+	return result
 }
 
 // findStringEnd returns the index of the unescaped closing '"' for a JSON
@@ -192,6 +212,98 @@ func hexVal(c byte) (byte, bool) {
 		return c - 'a' + 10, true
 	case c >= 'A' && c <= 'F':
 		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+// processIDMarker anchors the scan on the "processId" key. Per the LSP
+// spec this field only ever appears once, inside InitializeParams, so no
+// method/message-type check is needed before rewriting it - if the marker
+// is present at all, it's the field we want.
+var processIDMarker = []byte(`"processId"`)
+
+// StripProcessID rewrites the initialize request's processId field to
+// null before the request reaches the LSP server running in the
+// container.
+//
+// The editor's PID is meaningless inside the container's PID namespace -
+// the container can't see it. Servers that don't care about this are
+// unaffected (gopls, marksman, tombi, golangci-lint-langserver all ignore
+// processId once past initialize). But most Node-based servers, built on
+// vscode-languageserver (yaml-language-server, bash-language-server, and
+// others), poll process.kill(processId, 0) periodically as a liveness
+// check on the client. Since that PID doesn't exist in the container's
+// namespace, the check fails, the library concludes its client has died,
+// and it calls process.exit(1) on itself within a few seconds - silently,
+// no signal, no stderr, nothing an external observer can see. Setting
+// processId to null is the spec-sanctioned way to say "don't run this
+// check": the adapter itself already owns the LSP process's lifecycle
+// inside the container, so the check is both meaningless and actively
+// harmful here.
+//
+// Only applied ToContainer: processId is a property of the editor's
+// outgoing initialize request, never of anything the server sends back.
+func StripProcessID(body []byte, dir Direction) []byte {
+	if dir != ToContainer {
+		return body
+	}
+
+	idx := bytes.Index(body, processIDMarker)
+	if idx < 0 {
+		return body
+	}
+
+	i := idx + len(processIDMarker) // just past the closing quote of "processId"
+	i = skipJSONSpace(body, i)
+	if i >= len(body) || body[i] != ':' {
+		return body // malformed; leave untouched
+	}
+	i++
+	i = skipJSONSpace(body, i)
+
+	valueStart := i
+	valueEnd, ok := findScalarEnd(body, i)
+	if !ok {
+		return body
+	}
+
+	var out bytes.Buffer
+	out.Write(body[:valueStart])
+	out.WriteString("null")
+	out.Write(body[valueEnd:])
+	return out.Bytes()
+}
+
+// skipJSONSpace advances past JSON's insignificant whitespace (space, tab,
+// newline, carriage return).
+func skipJSONSpace(body []byte, i int) int {
+	for i < len(body) {
+		switch body[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+			continue
+		}
+		break
+	}
+	return i
+}
+
+// findScalarEnd returns the end index (exclusive) of a bare JSON scalar
+// starting at from - i.e. the index of the first byte that terminates it:
+// ',', '}', or whitespace. processId's value is always integer|null per
+// spec, so this never needs to handle strings, objects, or arrays; a plain
+// byte-class scan is enough.
+func findScalarEnd(body []byte, from int) (int, bool) {
+	i := from
+	for i < len(body) {
+		switch body[i] {
+		case ',', '}', ' ', '\t', '\n', '\r':
+			if i == from {
+				return 0, false // empty value; malformed
+			}
+			return i, true
+		}
+		i++
 	}
 	return 0, false
 }
