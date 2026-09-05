@@ -14,9 +14,10 @@ invoked under (BusyBox-style argv[0] dispatch):
 - Invoked as **`lsp-adapter`**: CLI mode (`init`, `up`, `down`, `status`,
   `launch`, `shim`, `clean`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
-  `yaml-language-server`): **shim mode** — resolves routing for that name,
-  starts the real LSP inside the target container via `podman exec`, and
-  bridges stdio to the editor with bidirectional path rewriting.
+  `yaml-language-server`, `prettier`): **shim mode** — resolves routing for
+  that name, starts the real binary inside the target container via
+  `podman exec`, and bridges stdio to the editor. What "bridges" means
+  depends on what's actually running - see below.
 
 ```
 ~/.config/lsp-adapter/
@@ -190,12 +191,45 @@ approach above already closes off the actual risk a full parse would catch
 contain `file://` rather than every message - so this was the practical
 choice.
 
+The same message body pass also handles one unrelated fix: on a
+session's first editor→LSP message (the `initialize` request), its
+`processId` field is rewritten to `null`. Several Node-based LSP servers
+poll that PID as a liveness check on their client; since the editor's PID
+doesn't exist in the container's PID namespace, the check always fails
+and the server silently exits within seconds, mistaking itself for
+orphaned. `null` disables that check entirely (the shim already owns the
+process's lifecycle), and only needs doing once per session - see
+`internal/rewrite`'s `StripProcessID` and the flag guarding it in `Body`.
+
 ## Working directory
 
 `podman exec -w <mount> ...` starts the LSP inside the container already
 at the project root (`mount`, from the routing entry) - we don't rely on
 the container image's own default `working_dir` or on the compose file
 happening to be set correctly.
+
+## CLI mode: formatters and other non-LSP tools
+
+Not every binary you'd want to route into a container speaks LSP -
+formatters (`gofmt`, `prettier`, `shfmt`, ...) are typically invoked
+by the editor once per run, piping the buffer through stdin/stdout with
+no framing at all, or reading/writing a file given as an argument.
+Shim mode handles both without any config: it peeks (not consumes) the
+first bytes on stdin, and only treats the session as LSP if they start
+with `Content-Length:`. Otherwise it's CLI mode - stdin, stdout, and
+stderr are wired straight through to the container, completely
+untouched.
+
+The one thing shim mode still does in CLI mode is rewrite any argument
+that's a host path (or a `--flag=<path>` value) to its container-side
+equivalent, using the same H/C/R mapping described below - so a
+formatter invoked with `--stdin-filepath /home/you/proj/x.js` sees
+`/workspace/x.js` inside the container. Argument content itself
+(the piped buffer) is never inspected: an editor's format-on-save
+integration always treats a formatter's stdout as the literal,
+verbatim replacement for the buffer, which structurally rules out
+embedding any path/metadata in that stream in the first place - there's
+nothing there that would ever need rewriting.
 
 ## Zombie processes / clean shutdown - how much is actually guaranteed?
 
@@ -254,9 +288,10 @@ go test ./...
 ```
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
-`internal/naming`, `internal/matcache`, `internal/container`, and
-`internal/config` - the riskiest parts (path translation, message
-reframing, deadlock/escalation handling) are what's covered most
+`internal/naming`, `internal/matcache`, `internal/container`,
+`internal/config`, and `internal/shim` - the riskiest parts (path
+translation, message reframing, LSP/CLI mode detection, argument
+rewriting, deadlock/escalation handling) are what's covered most
 thoroughly.
 
 ## Developing lsp-adapter itself
@@ -338,3 +373,20 @@ shaped this way, not just trying to use it:
 - A foreign (outside-project) reference to a *directory* rather than a
   file would make `podman cp` copy it recursively - rare in practice for
   LSP definition/reference results, not specifically handled.
+- **DAP (debugging) is out of scope**, deliberately. Unlike formatters,
+  a debugger's `launch`/`attach` configuration is an arbitrary,
+  debugger-specific JSON blob with no structural anchor equivalent to
+  `file://`, so the URI-rewriting approach above doesn't carry over
+  cleanly. Every debugger this project would plausibly route to (dlv,
+  gdb, lldb, pdb) already has a complete, independent interactive CLI -
+  `podman exec -it <container> dlv debug ./cmd/x` gets the full
+  debugging experience with zero protocol translation needed. Kept
+  outside lsp-adapter's scope on purpose, not a gap waiting to be
+  filled.
+- CLI mode's argument rewriting only handles paths that are host-rooted
+  and passed to the shim directly (as a whole argument, or as a
+  `--flag=<path>` value). It can't help a path that never reaches the
+  container at all - e.g. an editor writing the buffer to a host temp
+  file *outside* the project mount and passing that path as an
+  argument. Not a concern for the common stdin/stdout-piping formatter
+  integrations this was built for, which don't do that.
