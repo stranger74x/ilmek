@@ -1,9 +1,23 @@
 // Package shim implements the behavior lsp-adapter exhibits when it is
 // invoked via one of its symlinked names (e.g. "clangd", "gopls",
-// "yaml-language-server"): resolve routing, exec the real LSP inside the
-// target container via `podman exec`, and proxy stdio in both directions
-// while rewriting file:// URIs so the host editor never notices it isn't
-// talking to a locally installed language server.
+// "yaml-language-server"): resolve routing, exec the real binary inside the
+// target container via `podman exec`, and proxy stdio.
+//
+// Two invocation shapes share this one entry point, distinguished
+// automatically (not by config - see exec_) by the shape of the first
+// bytes the editor sends:
+//
+//   - LSP: the editor speaks Content-Length-framed JSON-RPC. Stdio is
+//     proxied through framing.Pump in both directions, rewriting file://
+//     URIs (and, once per session, nulling the initialize request's
+//     processId - see rewrite.Body) so the host editor never notices it
+//     isn't talking to a locally installed language server.
+//   - CLI: anything else - e.g. a formatter invoked via an editor's
+//     external-formatter integration, which pipes the buffer through
+//     stdin/stdout with no framing at all. Stdio is passed through
+//     completely untouched; only the command's own arguments get path
+//     translation (see exec_), since some such tools take a file path as
+//     a flag value.
 package shim
 
 import (
@@ -14,6 +28,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,6 +43,12 @@ import (
 )
 
 const projectRootEnv = "LSP_ADAPTER_PROJECT_ROOT"
+
+// contentLengthPrefix is what every LSP message body's framing starts
+// with (case-insensitively, per the header spec), and what we peek stdin
+// for to tell an LSP session apart from a plain CLI invocation without
+// consuming/losing any bytes either way - see exec_.
+const contentLengthPrefix = "content-length:"
 
 // shutdownGrace is how long we give the podman-exec'd LSP process to exit
 // on its own after we have nothing left to send it (editor's stdin closed,
@@ -126,22 +147,75 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 //     also issue `<engine> exec <container> pkill -TERM/-KILL binaryName`
 //     directly inside the container so no orphaned LSP process is left
 //     running there even in the worst case.
+// rewriteArg translates a into its container-side equivalent for two
+// shapes CLI tool arguments actually take: a bare path (the whole
+// argument is the path, e.g. a positional filename or a value in its own
+// argv slot like ["--stdin-filepath", "/home/user/proj/x.js"]), or a
+// path embedded after an "=" in a single flag=value argument (e.g.
+// "--compile-commands-dir=/home/user/proj/build") - a syntax some tools
+// use instead of a separate argv element. The bare-path form is tried
+// first so an unusual filename that itself contains "=" still gets
+// rewritten as a whole rather than being incorrectly split.
+func rewriteArg(a string, m pathmap.Mapper) string {
+	if rewritten := m.ToContainer(a); rewritten != a {
+		return rewritten
+	}
+	if key, value, ok := strings.Cut(a, "="); ok {
+		return key + "=" + m.ToContainer(value)
+	}
+	return a
+}
+
 func exec_(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper) (int, error) {
 	engineBin := engine.Bin
-	// -w <mapper.C> starts the LSP with its cwd at the project root INSIDE
-	// the container (mapper.C is exactly that path). LSPs generally expect
-	// to be launched at the project root rather than an arbitrary
-	// container default working_dir, and relying on the container image's
-	// own default (or whatever `working_dir:` the compose file happens to
-	// set) would silently break the moment those two didn't agree with the
-	// route's configured mount point.
-	argv := append([]string{"exec", "-i", "-w", mapper.C, containerName, binaryName}, extraArgs...)
+
+	// Argument path translation: any argument that is (or is a
+	// path-segment descendant of) the host project root or the local
+	// cache root gets rewritten to its container-side equivalent - as a
+	// whole argument, or after an "=" for flag=value syntax - via the
+	// exact same Mapper.ToContainer logic the JSON URI rewriter uses
+	// (see rewriteArg). This is unconditional and safe for every other
+	// argument - flags, plain values, anything not matching those
+	// prefixes - because ToContainer already leaves non-matching strings
+	// untouched (see pathmap.go's hasPrefixSegment). It mainly matters
+	// for CLI-mode tools below, which sometimes take a path as a
+	// positional argument or flag value (e.g. a formatter's
+	// --stdin-filepath, or a linter's --compile-commands-dir=...); LSP
+	// servers are normally launched with no meaningful positional
+	// arguments, so this is a no-op there.
+	rewrittenArgs := make([]string, len(extraArgs))
+	for i, a := range extraArgs {
+		rewrittenArgs[i] = rewriteArg(a, mapper)
+	}
+
+	// -w <mapper.C> starts the process with its cwd at the project root
+	// INSIDE the container (mapper.C is exactly that path). Both LSPs and
+	// CLI tools generally expect to be launched at the project root
+	// rather than an arbitrary container default working_dir, and relying
+	// on the container image's own default (or whatever `working_dir:`
+	// the compose file happens to set) would silently break the moment
+	// those two didn't agree with the route's configured mount point.
+	argv := append([]string{"exec", "-i", "-w", mapper.C, containerName, binaryName}, rewrittenArgs...)
 	cmd := exec.Command(engineBin, argv...)
 
 	// New process group so we can reliably signal the whole subtree
 	// (podman exec's own client process plus anything it spawns locally)
-	// on shutdown, instead of leaving orphans behind.
+	// on shutdown, instead of leaving orphans behind. Shared by both the
+	// LSP and CLI paths below.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	// Peek (not consume) stdin's first bytes to tell whether the editor
+	// is speaking LSP's Content-Length-framed JSON-RPC, or this is a
+	// plain CLI invocation (e.g. a formatter piping a buffer through
+	// stdin/stdout with no framing). Whichever branch runs below still
+	// sees these exact bytes - Peek doesn't lose them.
+	stdinReader := bufio.NewReader(os.Stdin)
+	peeked, _ := stdinReader.Peek(len(contentLengthPrefix))
+	isLSP := strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+
+	if !isLSP {
+		return execCLI(engine, containerName, binaryName, cmd, stdinReader)
+	}
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -180,7 +254,7 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 		defer wg.Done()
 		defer stdinPipe.Close()
 		defer armShutdown() // editor's side is done, start the grace clock
-		framing.Pump(os.Stdin, stdinPipe,
+		framing.Pump(stdinReader, stdinPipe,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
 			func(err error) { fmt.Fprintf(os.Stderr, "lsp-adapter: editor->lsp: %v\n", err) },
 		)
@@ -244,6 +318,53 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 		return exitErr.ExitCode(), nil
 	}
 	return 1, fmt.Errorf("waiting for %s exec: %w", engineBin, err)
+}
+
+// execCLI runs a non-LSP invocation (e.g. a formatter piping a buffer
+// through stdin/stdout) as a plain, unrewritten passthrough: stdin,
+// stdout, and stderr are wired straight through to the podman exec'd
+// process, with no framing and no body rewriting - argv path translation
+// already happened in exec_ before cmd was built. The tool is expected to
+// run once and exit on its own, the same way it would if genuinely
+// installed on the host, so none of the LSP path's stdin-EOF-triggered
+// shutdown grace timer applies here (stdin closing is a CLI tool's normal,
+// expected way to learn it has all its input, not a sign anything died).
+//
+// A signal sent to the shim itself (the editor cancelling the operation)
+// still escalates through the same escalate() the LSP path uses, so a
+// wedged formatter can't be left running or orphaned.
+func execCLI(engine container.Engine, containerName, binaryName string, cmd *exec.Cmd, stdin io.Reader) (int, error) {
+	engineBin := engine.Bin
+	cmd.Stdin = stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Start(); err != nil {
+		return 1, fmt.Errorf("starting %s exec: %w", engineBin, err)
+	}
+
+	done := make(chan struct{})
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		select {
+		case <-sigCh:
+			escalate(engine, containerName, binaryName, cmd.Process.Pid, done)
+		case <-done:
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	close(done)
+
+	if waitErr == nil {
+		return 0, nil
+	}
+	if exitErr, ok := waitErr.(*exec.ExitError); ok {
+		return exitErr.ExitCode(), nil
+	}
+	return 1, fmt.Errorf("waiting for %s exec: %w", engineBin, waitErr)
 }
 
 // escalate forcibly terminates a wedged session: SIGTERM the local process

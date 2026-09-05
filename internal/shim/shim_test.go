@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,113 @@ elif [ "$1" = "inspect" ]; then
 fi
 exit 1
 `
+
+// cliEchoPodmanScript emulates just enough of `podman exec` to exercise
+// the CLI (non-LSP) path: it logs the full argv it received (so the test
+// can assert argument path rewriting happened) and echoes stdin to stdout
+// completely unmodified (so the test can assert content passthrough is
+// truly raw, with no framing or body rewriting applied).
+const cliEchoPodmanScript = `#!/bin/sh
+if [ "$1" = "exec" ] && [ "$2" = "-i" ]; then
+	echo "argv: $*" >> "$LOGFILE"
+	cat
+	exit 0
+elif [ "$1" = "inspect" ]; then
+	echo "1"
+	exit 0
+fi
+exit 1
+`
+
+func TestRewriteArg(t *testing.T) {
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	cases := []struct{ in, want string }{
+		{"/home/user/proj/src/x.js", "/workspace/src/x.js"},
+		{"--compile-commands-dir=/home/user/proj/build", "--compile-commands-dir=/workspace/build"},
+		{"--stdin-filepath", "--stdin-filepath"},
+		{"-w", "-w"},
+		{"--define=KEY=VALUE", "--define=KEY=VALUE"},
+	}
+	for _, c := range cases {
+		if got := rewriteArg(c.in, m); got != c.want {
+			t.Errorf("rewriteArg(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestExecCLIPassthroughAndArgRewrite(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "podman")
+	if err := os.WriteFile(bin, []byte(cliEchoPodmanScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "log")
+	os.Setenv("LOGFILE", logFile)
+	defer os.Unsetenv("LOGFILE")
+
+	origStdin, origStdout := os.Stdin, os.Stdout
+	defer func() { os.Stdin, os.Stdout = origStdin, origStdout }()
+
+	stdinRead, stdinWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutRead, stdoutWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin = stdinRead
+	os.Stdout = stdoutWrite
+
+	// Ordinary source code, NOT an LSP frame - must be classified as CLI
+	// and passed through byte-for-byte, with zero rewriting.
+	const buffer = "package main\n\nfunc main() {}\n"
+
+	captured := make(chan string, 1)
+	go func() {
+		out, _ := io.ReadAll(stdoutRead)
+		captured <- string(out)
+	}()
+
+	go func() {
+		stdinWrite.WriteString(buffer)
+		stdinWrite.Close()
+	}()
+
+	engine := container.New(bin)
+	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
+
+	code, err := exec_(engine, "testcontainer", "prettier",
+		[]string{"--stdin-filepath", "/home/user/proj/src/x.js", "--compile-commands-dir=/home/user/proj/build"}, mapper)
+	stdoutWrite.Close()
+
+	if err != nil {
+		t.Fatalf("exec_ returned error: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d", code)
+	}
+
+	got := <-captured
+	if got != buffer {
+		t.Errorf("stdin was not passed through unmodified:\ngot  %q\nwant %q", got, buffer)
+	}
+
+	logBytes, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(logBytes)
+	if !strings.Contains(log, "/workspace/src/x.js") {
+		t.Errorf("host path argument was not rewritten to the container path, log:\n%s", log)
+	}
+	if strings.Contains(log, "/home/user/proj/src/x.js") {
+		t.Errorf("host path argument leaked through unrewritten, log:\n%s", log)
+	}
+	if !strings.Contains(log, "--compile-commands-dir=/workspace/build") {
+		t.Errorf("=-embedded host path argument was not rewritten, log:\n%s", log)
+	}
+}
 
 func writeFakePodman(t *testing.T) (bin, logFile string) {
 	t.Helper()
@@ -100,9 +208,18 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	defer func() { shutdownGrace, killGrace = origShutdown, origKill }()
 
 	stdinWrite := withRedirectedStdio(t)
-	// Close the editor's end of stdin immediately: this is the "editor
-	// died / closed the LSP connection" trigger that arms the shutdown
-	// grace timer.
+	// Write a minimal-but-real LSP frame before closing: exec_ now peeks
+	// stdin's first bytes to tell an LSP session apart from a plain CLI
+	// invocation (see execCLI), and a stream that never sent anything at
+	// all is indistinguishable from a CLI tool that doesn't use stdin -
+	// which correctly does NOT get this stdin-EOF-triggered grace timer.
+	// A real editor always sends at least this much before anything else
+	// happens, so this keeps the test's "editor died right after
+	// connecting" scenario honest.
+	stdinWrite.WriteString("Content-Length: 2\r\n\r\n{}")
+	// Close the editor's end of stdin immediately after: this is the
+	// "editor died / closed the LSP connection" trigger that arms the
+	// shutdown grace timer.
 	stdinWrite.Close()
 
 	engine := container.New(bin)
