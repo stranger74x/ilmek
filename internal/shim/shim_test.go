@@ -17,8 +17,6 @@ import (
 // a process that (a) never reacts to its stdin closing and (b) ignores
 // SIGTERM, so the only way to end it is SIGKILL - exactly the "wedged LSP
 // server" scenario that used to be able to deadlock the old implementation.
-// Every invocation (including the pkill fallback calls) is appended to
-// LOGFILE so the test can assert escalation actually reached that far.
 const fakePodmanScript = `#!/bin/sh
 LOG="$LOGFILE"
 if [ "$1" = "exec" ] && [ "$2" = "-i" ]; then
@@ -29,9 +27,6 @@ if [ "$1" = "exec" ] && [ "$2" = "-i" ]; then
 	# nothing reacts to stdin closing either - the only way out is SIGKILL,
 	# which cannot be trapped or ignored.
 	while true; do :; done
-elif [ "$1" = "exec" ]; then
-	echo "exec container=$2 cmd=$3 $4 $5" >> "$LOG"
-	exit 0
 elif [ "$1" = "inspect" ]; then
 	echo "1"
 	exit 0
@@ -255,10 +250,12 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	if !strings.Contains(log, "exec-i workdir=/workspace container=testcontainer binary=wedged-lsp") {
 		t.Errorf("expected primary exec invocation in log, got:\n%s", log)
 	}
-	if !strings.Contains(log, "cmd=pkill -TERM") {
-		t.Errorf("expected in-container pkill -TERM fallback to have run, got:\n%s", log)
-	}
-	if !strings.Contains(log, "cmd=pkill -KILL") {
-		t.Errorf("expected in-container pkill -KILL fallback to have run, got:\n%s", log)
+	// Locks in the decision to not reach into the container by name at
+	// all (no pkill fallback): the fake podman script here only logs the
+	// primary "-i" invocation, so if escalate() ever grows a second call
+	// into the container, this log would gain a line this test doesn't
+	// expect.
+	if lines := strings.Count(strings.TrimSpace(log), "\n") + 1; lines != 1 {
+		t.Errorf("expected exactly one podman invocation (no in-container fallback), got %d:\n%s", lines, log)
 	}
 }
