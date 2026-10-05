@@ -222,7 +222,7 @@ untouched.
 
 The one thing shim mode still does in CLI mode is rewrite any argument
 that's a host path (or a `--flag=<path>` value) to its container-side
-equivalent, using the same H/C/R mapping described below - so a
+equivalent, using the same H/C/R mapping described above - so a
 formatter invoked with `--stdin-filepath /home/you/proj/x.js` sees
 `/workspace/x.js` inside the container. Argument content itself
 (the piped buffer) is never inspected: an editor's format-on-save

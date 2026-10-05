@@ -67,12 +67,11 @@ const defaultUniversalCompose = `# lsp-adapter universal environment.
 # are plain basename(project root), so they always agree without lsp-adapter
 # having to reconcile them itself.
 #
-# init: true matters here specifically because of how lsp-adapter shuts a
-# wedged LSP session down (see shim's escalation logic): its last-resort
-# fallback runs pkill *inside* this container. Without a real init
-# process as PID 1 to reap them, any such forcefully-terminated processes
-# (or anything an LSP itself forks and abandons) can pile up as zombies -
-# "sleep infinity" alone does not reap children.
+# init: true is worth keeping: with "sleep infinity" as PID 1, nothing
+# reaps orphaned children, so anything an LSP forks and abandons (or a
+# process left behind when its podman exec client was killed - see the
+# README's section on clean shutdown) can pile up as zombies. A real
+# init process as PID 1 reaps them.
 #
 # Ships as a plain, professional off-the-shelf image with no bespoke layer -
 # swap the image for whatever bundles the LSPs listed in definitions.toml,

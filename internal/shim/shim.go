@@ -52,19 +52,20 @@ const contentLengthPrefix = "content-length:"
 
 // shutdownGrace is how long we give the podman-exec'd LSP process to exit
 // on its own after we have nothing left to send it (editor's stdin closed,
-// or we were asked to shut down) before escalating to SIGKILL. LSP servers
-// are only *supposed* to exit on the shutdown/exit request pair or on a
-// closed stdin, but neither is guaranteed by every implementation, so this
-// bounds how long a misbehaving or wedged server can keep the shim (and,
-// unkilled, the exec session inside the container) alive.
+// or we were asked to shut down) before escalating (SIGTERM, then
+// SIGKILL). LSP servers are only *supposed* to exit on the shutdown/exit
+// request pair or on a closed stdin, but neither is guaranteed by every
+// implementation, so this bounds how long a misbehaving or wedged server
+// can keep the shim (and, unkilled, the exec session inside the
+// container) alive.
 //
 // Declared as a var, not a const, purely so tests can shrink it - the
 // production default is 5s.
 var shutdownGrace = 5 * time.Second
 
-// killGrace is the extra wait after escalating to SIGKILL on the local
-// process group before we also reach into the container itself. Also a
-// var for the same test-speed reason; production default is 2s.
+// killGrace is the wait between SIGTERM and the final SIGKILL when
+// escalating against the local process group (see escalate). Also a var
+// for the same test-speed reason; production default is 2s.
 var killGrace = 2 * time.Second
 
 // Run executes shim mode for binaryName (the LSP command the editor thinks
