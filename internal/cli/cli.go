@@ -73,8 +73,9 @@ Usage:
                                             (run after editing definitions.toml or .lsp-adapter.toml)
   lsp-adapter up      [--project DIR]       start the universal container for a project
   lsp-adapter down    [--project DIR]       stop the universal container for a project
-  lsp-adapter status  [--project DIR]       show the universal container and every route that
-                                            applies to the project (project + universal tables)
+  lsp-adapter status  [--project DIR] [--all]
+                                            show the universal container and the project's own
+                                            routes; --all adds the universal fallback routes
   lsp-adapter run     [--project DIR] [--] CMD [ARGS...]
                                             exec CMD (your editor) with PATH and
                                             LSP_ADAPTER_PROJECT_ROOT set up
@@ -134,7 +135,7 @@ func parseProjectOnly(cmd string, args []string) (string, error) {
 		return "", err
 	}
 	if len(rest) > 0 {
-		return "", fmt.Errorf("%s: unexpected argument %q (usage: lsp-adapter %s [--project DIR])", cmd, rest[0], cmd)
+		return "", fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, rest[0])
 	}
 	return project, nil
 }
@@ -142,7 +143,7 @@ func parseProjectOnly(cmd string, args []string) (string, error) {
 // noArgs rejects any argument for commands that take none.
 func noArgs(cmd string, args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("%s: unexpected argument %q (usage: lsp-adapter %s)", cmd, args[0], cmd)
+		return fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, args[0])
 	}
 	return nil
 }
@@ -325,14 +326,25 @@ func cmdDown(args []string) error {
 	return engine.ComposeDown(composePath, name, project)
 }
 
-// cmdStatus reports the universal container for the project and every
-// route that applies to it: the universal definitions.toml table with the
-// project's own .lsp-adapter.toml layered on top, exactly as the shim
-// resolves them. A name the project does not define is not an error - it
+// cmdStatus reports the universal container for the project and the
+// routes that apply to it. By default only the project's own routes are
+// listed (the universal table can be long and is one `cat` away); --all
+// lists every route the shim would resolve - the universal
+// definitions.toml table with the project's .lsp-adapter.toml layered on
+// top. A name the project does not define is not an error either way: it
 // falls back to the universal table, which is what makes the universal
 // environment usable with no per-project setup.
 func cmdStatus(args []string) error {
-	project, err := parseProjectOnly("status", args)
+	all := false
+	rest := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "--all" || a == "-a" {
+			all = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	project, err := parseProjectOnly("status", rest)
 	if err != nil {
 		return err
 	}
@@ -373,6 +385,7 @@ func cmdStatus(args []string) error {
 	return printStatus(os.Stdout, statusInput{
 		Project:   project,
 		Universal: universal,
+		All:       all,
 		Routes:    routes,
 		ShimsDir:  shimsDir,
 		Self:      self,
@@ -387,6 +400,7 @@ func cmdStatus(args []string) error {
 type statusInput struct {
 	Project   string
 	Universal string // computed universal container name for Project
+	All       bool   // also list the universal table's routes
 	Routes    []config.SourcedRoute
 	ShimsDir  string
 	Self      string                            // path this binary's shims should point at
@@ -396,25 +410,59 @@ type statusInput struct {
 
 func printStatus(w io.Writer, in statusInput) error {
 	fmt.Fprintf(w, "project:   %s\nuniversal: %s (%s)\n", in.Project, in.Universal, in.State(in.Universal))
-	if len(in.Routes) == 0 {
-		fmt.Fprintln(w, "\nno routes defined (see definitions.toml / .lsp-adapter.toml)")
-		return nil
+
+	// Without --all the universal rows are hidden, but not their problems:
+	// a universal LSP added to definitions.toml with no `sync` yet would
+	// otherwise fail with nothing here hinting at why.
+	var shown []config.SourcedRoute
+	hidden, hiddenBroken := 0, 0
+	for _, r := range in.Routes {
+		if in.All || r.Source == config.SourceProject {
+			shown = append(shown, r)
+			continue
+		}
+		hidden++
+		if shimState(in, r.Name) != "ok" {
+			hiddenBroken++
+		}
 	}
 
 	fmt.Fprintln(w)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tFROM\tCONTAINER\tMOUNT\tSTATE\tSHIM")
-	for _, r := range in.Routes {
-		containerName := r.Container
-		stateOf := containerName
-		if containerName == config.UniversalKeyword {
-			stateOf = in.Universal
+	if len(shown) == 0 {
+		fmt.Fprintln(w, "no project-specific routes")
+	} else {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		if in.All {
+			fmt.Fprintln(tw, "NAME\tFROM\tCONTAINER\tMOUNT\tSTATE\tSHIM")
+		} else {
+			fmt.Fprintln(tw, "NAME\tCONTAINER\tMOUNT\tSTATE\tSHIM")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			r.Name, r.Source, containerName, r.ResolveMount(in.Project),
-			in.State(stateOf), shimState(in, r.Name))
+		for _, r := range shown {
+			stateOf := r.Container
+			if r.Container == config.UniversalKeyword {
+				stateOf = in.Universal
+			}
+			from := ""
+			if in.All {
+				from = r.Source + "\t"
+			}
+			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\t%s\n",
+				r.Name, from, r.Container, r.ResolveMount(in.Project),
+				in.State(stateOf), shimState(in, r.Name))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
 	}
-	return tw.Flush()
+
+	if hidden > 0 {
+		fmt.Fprintf(w, "\n+ %d universal route(s) (--all to list)", hidden)
+		if hiddenBroken > 0 {
+			fmt.Fprintf(w, "; %d shim(s) missing or stale - run `lsp-adapter sync`", hiddenBroken)
+		}
+		fmt.Fprintln(w)
+	}
+	return nil
 }
 
 // shimState says whether the shims-dir symlink for name exists and points

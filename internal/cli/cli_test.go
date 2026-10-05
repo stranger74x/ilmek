@@ -84,14 +84,14 @@ func TestNoArgs(t *testing.T) {
 	}
 }
 
-func TestPrintStatus(t *testing.T) {
+func statusFixture() statusInput {
 	const self = "/bin/lsp-adapter"
 	links := map[string]string{
 		"/shims/gopls": self,
 		"/shims/bash":  "/old/place/lsp-adapter",
 		// no link for taplo
 	}
-	in := statusInput{
+	return statusInput{
 		Project:   "/home/u/proj",
 		Universal: "lsp-universal-proj-abcd1234",
 		ShimsDir:  "/shims",
@@ -114,8 +114,22 @@ func TestPrintStatus(t *testing.T) {
 			return "", os.ErrNotExist
 		},
 	}
+}
+
+// statusRows indexes the table rows of out by their first column.
+func statusRows(out string) map[string]string {
+	rows := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			rows[f[0]] = line
+		}
+	}
+	return rows
+}
+
+func TestPrintStatusDefaultListsOnlyProjectRoutes(t *testing.T) {
 	var buf bytes.Buffer
-	if err := printStatus(&buf, in); err != nil {
+	if err := printStatus(&buf, statusFixture()); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.String()
@@ -128,12 +142,38 @@ func TestPrintStatus(t *testing.T) {
 			t.Errorf("missing header line %q in:\n%s", want, out)
 		}
 	}
-	rows := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		if f := strings.Fields(line); len(f) > 0 {
-			rows[f[0]] = line
+	rows := statusRows(out)
+	gopls, ok := rows["gopls"]
+	if !ok {
+		t.Fatalf("no gopls row in:\n%s", out)
+	}
+	for _, w := range []string{"proj-dev", "/src", "running (pid 7)", "ok"} {
+		if !strings.Contains(gopls, w) {
+			t.Errorf("gopls row lacks %q: %q", w, gopls)
 		}
 	}
+	if strings.Contains(out, "FROM") {
+		t.Errorf("FROM column belongs to --all only:\n%s", out)
+	}
+	// universal rows are summarized, not listed - but their broken shims
+	// (bash is stale, taplo missing) are still counted
+	if _, listed := rows["bash"]; listed {
+		t.Errorf("universal route listed without --all:\n%s", out)
+	}
+	if !strings.Contains(out, "+ 2 universal route(s) (--all to list); 2 shim(s) missing or stale - run `lsp-adapter sync`") {
+		t.Errorf("missing or wrong universal summary line:\n%s", out)
+	}
+}
+
+func TestPrintStatusAllListsEveryRoute(t *testing.T) {
+	in := statusFixture()
+	in.All = true
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	rows := statusRows(out)
 	checks := map[string][]string{
 		"bash":  {"universal", "/workspace/proj", "stopped", "stale"},
 		"gopls": {"project", "proj-dev", "/src", "running (pid 7)", "ok"},
@@ -151,9 +191,39 @@ func TestPrintStatus(t *testing.T) {
 			}
 		}
 	}
+	if strings.Contains(out, "--all to list") {
+		t.Errorf("summary line makes no sense when everything is listed:\n%s", out)
+	}
 }
 
-func TestPrintStatusNoRoutes(t *testing.T) {
+func TestPrintStatusSummaryHasNoSyncHintWhenHealthy(t *testing.T) {
+	in := statusFixture()
+	in.Readlink = func(string) (string, error) { return in.Self, nil }
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "+ 2 universal route(s) (--all to list)\n") || strings.Contains(out, "missing or stale") {
+		t.Errorf("unexpected summary:\n%s", out)
+	}
+}
+
+func TestPrintStatusNoProjectRoutes(t *testing.T) {
+	in := statusFixture()
+	in.Routes = in.Routes[:1] // only the universal "bash" route
+	in.Readlink = func(string) (string, error) { return in.Self, nil }
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "no project-specific routes") || !strings.Contains(out, "+ 1 universal route(s)") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+}
+
+func TestPrintStatusNoRoutesAtAll(t *testing.T) {
 	var buf bytes.Buffer
 	err := printStatus(&buf, statusInput{
 		Project: "/p", Universal: "u", State: func(string) string { return "stopped" },
@@ -162,8 +232,9 @@ func TestPrintStatusNoRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "no routes defined") {
-		t.Errorf("unexpected output:\n%s", buf.String())
+	out := buf.String()
+	if !strings.Contains(out, "no project-specific routes") || strings.Contains(out, "universal route") {
+		t.Errorf("unexpected output:\n%s", out)
 	}
 }
 

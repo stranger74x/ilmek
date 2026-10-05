@@ -114,31 +114,34 @@ lsp-adapter sync
 ```
 
 `status` shows what applies to the current project: the universal
-container's name and state, then one row per route - the universal
-`definitions.toml` table with the project's `.lsp-adapter.toml` layered on
-top, exactly as a shim resolves it - with where each route was defined
-(`FROM`), its container, mount, whether that container is running, and
-whether the shim exists and points at this binary:
+container's name and state, then the project's own routes (from its
+`.lsp-adapter.toml`) with their container, mount, whether that container
+is running, and whether the shim exists and points at this binary:
 
 ```
 $ lsp-adapter status
 project:   /home/you/projects/backend
 universal: lsp-universal-backend-1a2b3c4d (stopped)
 
-NAME                   FROM       CONTAINER        MOUNT                   STATE               SHIM
-bash-language-server   universal  universal        /workspace/backend      stopped             ok
-gopls                  project    backend-dev      /workspaces/backend     running (pid 4242)  ok
-taplo                  universal  universal        /workspace/backend      stopped             missing (run `lsp-adapter sync`)
+NAME    CONTAINER    MOUNT                STATE               SHIM
+gopls   backend-dev  /workspaces/backend  running (pid 4242)  ok
+
++ 3 universal route(s) (--all to list)
 ```
 
 A name the project doesn't define isn't an error: it falls back to the
 universal table (that's the point of the universal environment - usable
-with no per-project setup), which is why `bash-language-server` above
-works without being mentioned in `.lsp-adapter.toml`. `STATE` only asks
-the container engine whether the container is running; it doesn't probe
-the LSP inside it. `lsp-adapter version` prints the build the binary was
-made from - the shims are all symlinks to one binary, so "which one am I
-actually running" is a fair question.
+with no per-project setup), which is why those routes are only counted by
+default. If one of their shims is missing - say a new entry in
+`definitions.toml` and no `sync` yet - the summary line says so.
+`status --all` lists every route the shim would resolve, the project's
+overrides already applied, with a `FROM` column telling the two tables
+apart. `STATE` only asks the container engine whether the container is
+running; it doesn't probe the LSP inside it.
+
+`lsp-adapter version` prints the build the binary was made from - the
+shims are all symlinks to one binary, so "which one am I actually
+running" is a fair question.
 
 ## cwd is unreliable - the project root travels via an env var instead
 
