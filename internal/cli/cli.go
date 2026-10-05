@@ -76,13 +76,20 @@ Usage:
 `)
 }
 
-// parseProjectFlag pulls an optional leading "--project DIR" (or defaults
-// to cwd) off args, returning the resolved absolute project root and
-// whatever args remain.
+// parseProjectFlag pulls an optional "--project DIR" (or defaults to cwd)
+// off args, returning the resolved absolute project root and whatever args
+// remain. Scanning stops at the first "--": everything from there on
+// belongs to the command being launched, so a "--project" appearing after
+// it is passed through untouched instead of being swallowed. The "--"
+// itself stays in the returned args for the caller to interpret.
 func parseProjectFlag(args []string) (string, []string, error) {
 	project := ""
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
 		if args[i] == "--project" {
 			if i+1 >= len(args) {
 				return "", nil, errors.New("--project requires a value")
