@@ -1,7 +1,7 @@
 // lsp-adapter is a single static binary with two faces, selected purely by
 // the name it was invoked under (argv[0]):
 //
-//   - invoked as "lsp-adapter": the CLI (init/up/down/status/launch/shim)
+//   - invoked as "lsp-adapter": the CLI (init/sync/up/down/status/run/clean/version)
 //   - invoked as anything else (via a symlink in ~/.config/lsp-adapter/shims,
 //     e.g. "clangd", "gopls", "yaml-language-server"): shim mode - resolve
 //     routing for that name, podman exec the real LSP inside its target

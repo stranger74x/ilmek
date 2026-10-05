@@ -79,7 +79,9 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	if projectRoot == "" {
 		return 1, fmt.Errorf(
 			"%s is not set - lsp-adapter shims only work when the editor was "+
-				"started via `lsp-adapter launch`, which injects it", projectRootEnv)
+				"started via `lsp-adapter run`, which injects it (editors that "+
+				"manage several projects must set it per project themselves - see "+
+				"the README)", projectRootEnv)
 	}
 	projectRoot, err := filepath.Abs(projectRoot)
 	if err != nil {

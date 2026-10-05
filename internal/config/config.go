@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -232,10 +233,26 @@ func LoadProject(projectRoot string) (map[string]Route, error) {
 	return routesFromDoc(doc)
 }
 
-// Resolve loads the universal table and layers the project-specific table
-// on top of it (project entries win on a per-binary-name basis), per the
-// "proje özel olan evrenseli ezer" rule.
-func Resolve(projectRoot string) (map[string]Route, error) {
+// Where a resolved route was defined.
+const (
+	SourceProject   = "project"   // <projectRoot>/.lsp-adapter.toml
+	SourceUniversal = "universal" // ~/.config/lsp-adapter/definitions.toml
+)
+
+// SourcedRoute is a Route together with its binary name and which table
+// it came from - what `lsp-adapter status` needs to show, and what
+// Resolve flattens into a plain lookup map.
+type SourcedRoute struct {
+	Name   string
+	Source string // SourceProject or SourceUniversal
+	Route
+}
+
+// ResolveSourced loads the universal table and layers the project-specific
+// table on top of it (project entries win on a per-binary-name basis), per
+// the "proje özel olan evrenseli ezer" rule, remembering where each
+// surviving entry came from. The result is sorted by binary name.
+func ResolveSourced(projectRoot string) ([]SourcedRoute, error) {
 	universal, err := LoadUniversal()
 	if err != nil {
 		return nil, fmt.Errorf("loading universal definitions: %w", err)
@@ -244,18 +261,36 @@ func Resolve(projectRoot string) (map[string]Route, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading project definitions: %w", err)
 	}
-	merged := make(map[string]Route, len(universal)+len(project))
-	for k, v := range universal {
-		merged[k] = v
+	merged := make(map[string]SourcedRoute, len(universal)+len(project))
+	for name, route := range universal {
+		merged[name] = SourcedRoute{Name: name, Source: SourceUniversal, Route: route}
 	}
-	for k, v := range project {
-		merged[k] = v // project overrides
+	for name, route := range project {
+		merged[name] = SourcedRoute{Name: name, Source: SourceProject, Route: route} // project overrides
+	}
+	out := make([]SourcedRoute, 0, len(merged))
+	for _, r := range merged {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Resolve is ResolveSourced flattened into a lookup map by binary name.
+func Resolve(projectRoot string) (map[string]Route, error) {
+	sourced, err := ResolveSourced(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	merged := make(map[string]Route, len(sourced))
+	for _, r := range sourced {
+		merged[r.Name] = r.Route
 	}
 	return merged, nil
 }
 
 // AllKnownBinaryNames returns every LSP binary name mentioned across the
-// universal table and (optionally) a project table - used by `init`/`shim`
+// universal table and (optionally) a project table - used by `init`/`sync`
 // to know what symlinks need to exist in the shared shims dir.
 func AllKnownBinaryNames(projectRoot string) ([]string, error) {
 	universal, err := LoadUniversal()

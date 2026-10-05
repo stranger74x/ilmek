@@ -11,8 +11,8 @@ editor-specific plugin or support.
 One binary behaves as two different things depending on the name it's
 invoked under (BusyBox-style argv[0] dispatch):
 
-- Invoked as **`lsp-adapter`**: CLI mode (`init`, `up`, `down`, `status`,
-  `launch`, `shim`, `clean`).
+- Invoked as **`lsp-adapter`**: CLI mode (`init`, `sync`, `up`, `down`,
+  `status`, `run`, `clean`, `version`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`, `prettier`): **shim mode** — resolves routing for
   that name, starts the real binary inside the target container via
@@ -90,40 +90,108 @@ lives there).
 ```sh
 cd ~/projects/backend
 lsp-adapter up                     # start the universal container for this project (manual)
-lsp-adapter launch -- editor      # launch the editor with PATH/LSP_ADAPTER_PROJECT_ROOT injected
+lsp-adapter run editor             # start the editor with PATH/LSP_ADAPTER_PROJECT_ROOT injected
 # ... work ...
 lsp-adapter down                   # stop the universal container for this project (manual)
 ```
 
-`launch` execs straight into the editor process (not fork/wait) - no
+`run` execs straight into the editor process (not fork/wait) - no
 lsp-adapter process is left behind, nothing to leak. Only the editor's own
 PATH gets `~/.config/lsp-adapter/shims` prepended; your host PATH is never
-touched.
+touched. The `--` before the command is optional (`run helix .` and
+`run -- helix .` are the same); `--project DIR` is only recognized before
+the command, so anything after it - including a `--project` of the
+editor's own - reaches the editor untouched.
 
-Adding a project-specific LSP (a new entry in `.lsp-adapter.toml`) also
-needs a shim to exist for that name - once, either one at a time:
-
-```sh
-lsp-adapter shim clangd
-```
-
-or all at once for everything the current project (and the universal
-table) declares, leaving anything already shimmed untouched:
+Adding an LSP (a new entry in `definitions.toml` or a project's
+`.lsp-adapter.toml`) also needs a shim to exist for that name. Run `sync`
+after writing the entry and before starting the editor; it creates every
+shim the current project (and the universal table) declares and leaves
+anything already shimmed untouched:
 
 ```sh
 lsp-adapter sync
 ```
 
+`status` shows what applies to the current project: the universal
+container's name and state, then one row per route - the universal
+`definitions.toml` table with the project's `.lsp-adapter.toml` layered on
+top, exactly as a shim resolves it - with where each route was defined
+(`FROM`), its container, mount, whether that container is running, and
+whether the shim exists and points at this binary:
+
+```
+$ lsp-adapter status
+project:   /home/you/projects/backend
+universal: lsp-universal-backend-1a2b3c4d (stopped)
+
+NAME                   FROM       CONTAINER        MOUNT                   STATE               SHIM
+bash-language-server   universal  universal        /workspace/backend      stopped             ok
+gopls                  project    backend-dev      /workspaces/backend     running (pid 4242)  ok
+taplo                  universal  universal        /workspace/backend      stopped             missing (run `lsp-adapter sync`)
+```
+
+A name the project doesn't define isn't an error: it falls back to the
+universal table (that's the point of the universal environment - usable
+with no per-project setup), which is why `bash-language-server` above
+works without being mentioned in `.lsp-adapter.toml`. `STATE` only asks
+the container engine whether the container is running; it doesn't probe
+the LSP inside it. `lsp-adapter version` prints the build the binary was
+made from - the shims are all symlinks to one binary, so "which one am I
+actually running" is a fair question.
+
 ## cwd is unreliable - the project root travels via an env var instead
 
 An editor's process cwd can change after startup (e.g. a file picker
 opening a file elsewhere), so the shim **never reads the project root from
-cwd**. `launch` injects it as `LSP_ADAPTER_PROJECT_ROOT`, every LSP process
+cwd**. `run` injects it as `LSP_ADAPTER_PROJECT_ROOT`, every LSP process
 the editor spawns inherits it, and the shim reads it straight from there.
 The universal container's name is also derived deterministically from that
 same value (`internal/naming`), so whatever name `up`/`down` compute and
 whatever name the shim looks up are always identical - no separate
 registry needed.
+
+Why not detect the root automatically? Every automatic scheme leans on
+something the editor doesn't promise. The cwd can be anywhere (above), and
+matching it against a list of known project prefixes only works if the
+editor starts the language server from inside its project - also not
+guaranteed. An LSP does learn its root from the `initialize` message, but
+formatters and linters get no such message, only arguments, and the shim
+needs the root *before* it can do anything at all: the project's
+`.lsp-adapter.toml` (hence the route and container) and the H/C mapping
+both hang off it. A wrong guess means the wrong container or wrongly
+rewritten paths, so the root is an explicit input, not an inference.
+
+### Editors that manage more than one project
+
+`run` is enough when the editor is one process per project - Helix, for
+one - because every LSP that process spawns inherits the environment `run`
+set up. It is **not** enough for an editor that serves several projects
+from one process, or that starts a single shared backend which talks to
+all the language servers: such a process inherits its environment exactly
+once, from whatever started it first, and never looks at another
+window's environment. Every LSP it spawns would then see the *same*
+`LSP_ADAPTER_PROJECT_ROOT` (or none at all), whichever project the file
+being edited belongs to.
+
+For those editors, do by hand what `run` does, per project:
+
+- give each project's language servers `LSP_ADAPTER_PROJECT_ROOT` set to
+  that project's absolute root, using the editor's per-project (workspace
+  or project-level) setting for a language server's environment variables -
+  a common feature, but the setting is the editor's own, not something
+  lsp-adapter can inject for you;
+- make sure the editor launches the shim rather than the real binary:
+  either have `~/.config/lsp-adapter/shims` first on the `PATH` the LSP
+  process is started with, or configure the server's command as the shim's
+  absolute path (`~/.config/lsp-adapter/shims/gopls`) - shims dispatch on
+  the file name, so either works;
+- run `lsp-adapter up --project DIR` for each project that routes to the
+  universal container (the container name is derived from the root, so
+  each project has its own).
+
+Use an absolute path for the root; the shim reads it as-is and does not
+consult cwd.
 
 ## Bidirectional path resolution (the H/C/R model)
 
@@ -292,7 +360,7 @@ doesn't. An external watchdog process could close this gap entirely for
 long-running environments, but wasn't judged necessary for this
 project's scope.
 
-`launch` already uses `exec()`, so it never lingers in the background
+`run` already uses `exec()`, so it never lingers in the background
 itself.
 
 ## Testing
@@ -303,7 +371,8 @@ go test ./...
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
 `internal/naming`, `internal/matcache`, `internal/container`,
-`internal/config`, and `internal/shim` - the riskiest parts (path
+`internal/config`, `internal/cli` (argument parsing, `status` layout), and
+`internal/shim` - the riskiest parts (path
 translation, message reframing, LSP/CLI mode detection, argument
 rewriting, deadlock/escalation handling) are what's covered most
 thoroughly.
@@ -325,7 +394,7 @@ podman exec -it lsp-adapter-dev sh -c '
   go -C tools/gopls get -tool golang.org/x/tools/gopls@latest
 '   # once - pins land in tools/go.mod and tools/gopls/go.mod
 podman restart lsp-adapter-dev   # bootstrap: installs whatever's now pinned but missing
-lsp-adapter launch -- editor
+lsp-adapter run editor
 ```
 
 A few things worth knowing if you're trying to understand *why* it's
