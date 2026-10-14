@@ -249,7 +249,11 @@ split the string in the wrong place), the matched literal is
 decoded/encoded with `encoding/json` (every JSON escape rule applied
 correctly), and a match only fires when a JSON string starts EXACTLY with
 `"file://` - so a stray mention of "file://..." in the middle of hover or
-documentation text is never mistaken for a path and rewritten.
+documentation text is never mistaken for a path and rewritten. That quote
+has to be a real opening quote: the tail of an escaped quote (`\"file://`,
+as in a server's log line `directory="file:///x"` or in a source file's own
+string literal) is skipped, and a string carrying a raw control character
+(newline, tab, NUL) is never treated as a URI - a real one cannot.
 Content-Length is recomputed after every rewrite (`internal/framing`).
 
 Full JSON parse + remarshal was deliberately not adopted: LSP message IDs

@@ -34,8 +34,15 @@ import (
 
 // marker is what we scan for: an opening quote directly followed by the
 // file:// scheme. Every legitimate occurrence of file:// in LSP JSON is the
-// start of a quoted URI string, so anchoring on the preceding quote is safe
-// and lets us hand the whole quoted literal to encoding/json for decoding.
+// start of a quoted URI string, so anchoring on the preceding quote lets us
+// hand the whole quoted literal to encoding/json for decoding.
+//
+// The quote byte alone is not proof of an opening quote, though: the tail
+// of an escaped quote (\") inside some other string has the same byte. A
+// language server's log line like `directory=\"file:///x\"` or a source
+// file's own `url := \"file:///x\"` contains exactly `\"file://`. Taking
+// that for the start of a URI string would swallow the rest of the
+// enclosing string as a "path" (see isEscapedQuote).
 var marker = []byte(`"file://`)
 
 // Direction selects which way translation goes.
@@ -65,14 +72,22 @@ var firstToContainerMessage = true
 // wire up, so every existing call site gets the fix automatically.
 func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 	var out bytes.Buffer
-	i := 0
+	i := 0    // start of the part of body not yet written to out
+	from := 0 // where to resume searching for the next marker
 	for {
-		idx := bytes.Index(body[i:], marker)
+		idx := bytes.Index(body[from:], marker)
 		if idx < 0 {
 			out.Write(body[i:])
 			break
 		}
-		start := i + idx // index of the opening quote
+		start := from + idx // index of the candidate opening quote
+
+		if isEscapedQuote(body, start) {
+			// Tail of a \" escape inside another string, not the start
+			// of a URI string. Leave it alone and keep looking.
+			from = start + 1
+			continue
+		}
 
 		end, ok := findStringEnd(body, start+1) // index of the closing quote
 		if !ok {
@@ -86,8 +101,9 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 
 		literal := body[start : end+1] // includes both quotes
 		var uri string
-		if err := json.Unmarshal(literal, &uri); err != nil {
-			// Not actually a valid JSON string for some reason - pass
+		if err := json.Unmarshal(literal, &uri); err != nil || hasControlChars(uri) {
+			// Not a valid JSON string, or text that is clearly not a URI
+			// (a real one never carries a raw newline/tab/NUL) - pass
 			// through unchanged rather than guessing.
 			out.Write(literal)
 		} else {
@@ -95,6 +111,7 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 		}
 
 		i = end + 1
+		from = i
 	}
 	result := out.Bytes()
 
@@ -103,6 +120,30 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 		result = StripProcessID(result, dir)
 	}
 	return result
+}
+
+// isEscapedQuote reports whether the quote at body[at] is escaped, i.e.
+// preceded by an odd number of backslashes. (An even number means the
+// backslashes escape each other and the quote itself is real.) Valid JSON
+// never has a backslash outside a string, and a genuine opening quote
+// follows ':', ',', '[', '{' or whitespace, so a backslash run directly
+// before a quote can only belong to a string's own escapes.
+func isEscapedQuote(body []byte, at int) bool {
+	n := 0
+	for j := at - 1; j >= 0 && body[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// hasControlChars reports whether s contains a C0 control character or DEL.
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // findStringEnd returns the index of the unescaped closing '"' for a JSON
@@ -128,6 +169,17 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) []byte {
 	rawPath := strings.TrimPrefix(uri, scheme)
 
 	path, wasEncoded := decodePercent(rawPath)
+
+	// A raw newline, tab or NUL (possible here through %0A and friends) is
+	// not part of any real path: the URI is text, not a reference to a file.
+	// Leave it exactly as it came, and never hand it on as a path.
+	if hasControlChars(path) {
+		same, err := json.Marshal(uri)
+		if err != nil {
+			panic(err) // a plain Go string cannot fail to marshal
+		}
+		return same
+	}
 
 	var newPath string
 	if dir == ToContainer {

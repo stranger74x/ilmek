@@ -196,3 +196,108 @@ func TestBodyStripsProcessIDOnlyOnFirstToContainerMessage(t *testing.T) {
 		t.Fatalf("ToHost call incorrectly consumed the first-message flag")
 	}
 }
+
+func TestIsEscapedQuote(t *testing.T) {
+	tests := []struct {
+		body string
+		at   int // index of the quote under test
+		want bool
+	}{
+		{`:"x`, 1, false},  // plain opening quote
+		{`\"x`, 1, true},   // \"  -> escaped
+		{`\\"x`, 2, false}, // \\" -> escaped backslash, then a real quote
+		{`\\\"x`, 3, true}, // \\\" -> escaped backslash, then an escaped quote
+		{`"x`, 0, false},   // start of input
+	}
+	for _, tt := range tests {
+		if got := isEscapedQuote([]byte(tt.body), tt.at); got != tt.want {
+			t.Errorf("isEscapedQuote(%q, %d) = %v, want %v", tt.body, tt.at, got, tt.want)
+		}
+	}
+}
+
+// materializeSpy counts Materialize calls so tests can assert that text
+// which merely contains an escaped-quote-then-file:// sequence never
+// reaches the container engine.
+func materializeSpy(m *pathmap.Mapper) *[]string {
+	var calls []string
+	m.Materialize = func(p string) (string, error) {
+		calls = append(calls, p)
+		return "/cache" + p, nil
+	}
+	return &calls
+}
+
+func TestBodyEscapedQuoteBeforeFileSchemeIsNotAURI(t *testing.T) {
+	// Regression test, shaped like a gopls window/logMessage: the text
+	// quotes a file:// URI (an ESCAPED quote followed by file://) and goes
+	// on for several more lines. The scanner used to take that escaped
+	// quote for the start of a URI string and treat the whole rest of the
+	// message text as a path - materializing garbage and corrupting the log.
+	m := pathmap.New("/home/user/proj", "/workspace", "/cache")
+	calls := materializeSpy(&m)
+	body := []byte(`{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,` +
+		`"message":"Initializing workspace\n\tdirectory=\"file:///workspace\"\n` +
+		`\tgo_version=\"go1.27\"\n\tenv={GOROOT:/usr/local/go GOMODCACHE:/go/pkg/mod}"}}`)
+
+	for _, dir := range []Direction{ToHost, ToContainer} {
+		got := Body(body, m, dir)
+		if string(got) != string(body) {
+			t.Errorf("dir %v: message text was modified:\ngot  %s\nwant %s", dir, got, body)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("Materialize called for non-URI text: %q", *calls)
+	}
+}
+
+func TestBodyDocumentTextQuotingAURIIsLeftAlone(t *testing.T) {
+	// Editor->LSP direction: a source file whose own string literal holds a
+	// host-project file:// URI. Only the real "uri" field may be rewritten;
+	// the document text (sent to the LSP verbatim) must not be touched.
+	m := pathmap.New("/home/user/proj", "/workspace", "/cache")
+	body := []byte(`{"textDocument":{"uri":"file:///home/user/proj/a.go",` +
+		`"text":"u := \"file:///home/user/proj/b.go\"\n"}}`)
+	got := string(Body(body, m, ToContainer))
+	want := `{"textDocument":{"uri":"file:///workspace/a.go",` +
+		`"text":"u := \"file:///home/user/proj/b.go\"\n"}}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestBodyStringWithControlCharsIsNotAURI(t *testing.T) {
+	// A string that does start with file:// but carries a raw newline is
+	// prose, not a URI: pass it through, never materialize it.
+	m := pathmap.New("/home/user/proj", "/workspace", "/cache")
+	calls := materializeSpy(&m)
+	body := []byte(`{"message":"file:///usr/include/stdio.h\nfailed to load"}`)
+	if got := Body(body, m, ToHost); string(got) != string(body) {
+		t.Errorf("got  %s\nwant %s", got, body)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("Materialize called: %q", *calls)
+	}
+}
+
+func TestBodyPercentEncodedControlCharsAreNotPaths(t *testing.T) {
+	// %0A decodes to a newline: such a URI is text, not a file. It must reach
+	// neither Materialize nor be rewritten, in either direction.
+	m := pathmap.New("/home/user/proj", "/workspace", "/cache")
+	calls := materializeSpy(&m)
+	for _, uri := range []string{
+		`file:///usr/include/a%0Ab.h`,
+		`file:///workspace/a%09b.go`,
+		`file:///home/user/proj/a%00b.go`,
+	} {
+		body := []byte(`{"uri":"` + uri + `"}`)
+		for _, dir := range []Direction{ToHost, ToContainer} {
+			if got := Body(body, m, dir); string(got) != string(body) {
+				t.Errorf("dir %v: %s was rewritten to %s", dir, body, got)
+			}
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("Materialize called for non-paths: %q", *calls)
+	}
+}
