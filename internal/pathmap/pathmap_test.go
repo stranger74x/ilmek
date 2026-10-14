@@ -91,3 +91,66 @@ func TestRoundTripThroughMaterializedCache(t *testing.T) {
 		t.Errorf("round trip through cache = %q, want /usr/include/stdio.h", back)
 	}
 }
+
+func TestToHostResolvesDotDotBeforeAnythingElse(t *testing.T) {
+	// Paths come from the (untrusted) container. ".." must be resolved
+	// lexically up front: it must neither let a path claim to be inside
+	// the project and then escape it on the host, nor let the R+path
+	// fallback climb out of the cache root.
+	var materialized []string
+	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/c")
+	m.Materialize = func(p string) (string, error) {
+		materialized = append(materialized, p)
+		return "", errors.New("fail, to exercise the R+path fallback")
+	}
+
+	cases := []struct{ in, want, materialized string }{
+		// looks like it is inside the project, resolves to outside it
+		{"/workspace/../../etc/passwd", "/tmp/lsp-adapter-cache/c/etc/passwd", "/etc/passwd"},
+		// resolves to a place inside the project: stays a project path
+		{"/workspace/a/../b.go", "/home/user/proj/b.go", ""},
+		// climbing past the root stays at the root
+		{"/../../../etc/shadow", "/tmp/lsp-adapter-cache/c/etc/shadow", "/etc/shadow"},
+		// repeated slashes and dots
+		{"/usr//include/./stdio.h", "/tmp/lsp-adapter-cache/c/usr/include/stdio.h", "/usr/include/stdio.h"},
+		// trailing slash is preserved
+		{"/workspace/dir/", "/home/user/proj/dir/", ""},
+	}
+	for _, c := range cases {
+		materialized = nil
+		if got := m.ToHost(c.in); got != c.want {
+			t.Errorf("ToHost(%q) = %q, want %q", c.in, got, c.want)
+		}
+		got := ""
+		if len(materialized) > 0 {
+			got = materialized[0]
+		}
+		if got != c.materialized {
+			t.Errorf("ToHost(%q) materialized %q, want %q", c.in, got, c.materialized)
+		}
+	}
+}
+
+func TestToHostDoesNotFetchOrMapNonAbsolutePaths(t *testing.T) {
+	var materialized []string
+	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/c")
+	m.Materialize = func(p string) (string, error) {
+		materialized = append(materialized, p)
+		return "/never", nil
+	}
+	for _, in := range []string{"", "server/share", "relative/path.h"} {
+		if got := m.ToHost(in); got != in {
+			t.Errorf("ToHost(%q) = %q, want it unchanged", in, got)
+		}
+	}
+	if len(materialized) != 0 {
+		t.Errorf("Materialize called for non-paths: %q", materialized)
+	}
+}
+
+func TestToHostLeavesNonAbsolutePathsAlone(t *testing.T) {
+	// e.g. the authority part of file://server/share: not a container path
+	if got := cleanAbs("server/../share"); got != "server/../share" {
+		t.Errorf("non-absolute path was altered: %q", got)
+	}
+}

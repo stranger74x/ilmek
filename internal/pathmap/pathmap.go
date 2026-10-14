@@ -26,7 +26,10 @@
 // "/workspace2".
 package pathmap
 
-import "strings"
+import (
+	"path"
+	"strings"
+)
 
 // Mapper holds one resolved H/C/R triple for a single shim invocation.
 type Mapper struct {
@@ -80,6 +83,18 @@ func (m Mapper) ToContainer(p string) string {
 // ToHost rewrites a path the container LSP is sending outward (incoming),
 // producing the path as the host editor should see it.
 func (m Mapper) ToHost(p string) string {
+	// The path comes from the container, i.e. from software that is not
+	// trusted: resolve "." and ".." lexically first, so that
+	// /workspace/../../etc/passwd is recognized for what it is (a path
+	// outside the project mount) instead of being turned into
+	// <host root>/../../etc/passwd, and so R+path below can never climb
+	// out of the cache root.
+	p = cleanAbs(p)
+	if !strings.HasPrefix(p, "/") {
+		// Not a path inside the container (an empty "file://", or the
+		// authority part of file://server/share): nothing to map or fetch.
+		return p
+	}
 	switch {
 	case hasPrefixSegment(p, m.C):
 		return m.H + p[len(m.C):]
@@ -95,4 +110,18 @@ func (m Mapper) ToHost(p string) string {
 		}
 		return m.R + p
 	}
+}
+
+// cleanAbs lexically cleans an absolute path (collapsing ".", ".." and
+// repeated slashes; ".." at the root stays at the root), keeping a trailing
+// slash if there was one. Anything that is not absolute is returned as is.
+func cleanAbs(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		return p
+	}
+	cleaned := path.Clean(p)
+	if strings.HasSuffix(p, "/") && cleaned != "/" {
+		cleaned += "/"
+	}
+	return cleaned
 }

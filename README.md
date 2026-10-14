@@ -85,6 +85,15 @@ lsp-adapter init      # sets up the config dir + shims for everything in definit
 `~/.local/bin` needs to be on PATH (no wrappers - the one binary just
 lives there).
 
+The binary should stay **static** (no libc dependency), so it can be copied
+anywhere and just run. A plain `go build` gives a static binary as long as
+no cgo package is in the dependency graph, and a test
+(`TestBinaryStaysCgoFree`) fails if one ever sneaks in - `archive/tar`
+imports `os/user`, which uses cgo, and that is why `internal/matcache` has
+its own small tar reader. `CGO_ENABLED=0 go build` guarantees it
+regardless; `ldd ~/.local/bin/lsp-adapter` should say "not a dynamic
+executable".
+
 ## Day to day
 
 ```sh
@@ -206,16 +215,40 @@ consult cwd.
 
 When a definition points outside the project (a stdlib header, a
 dependency's source), rather than exposing the container's *entire*
-filesystem to the host, **only that one file** gets copied out via
-`podman cp` into the cache, and the editor is handed that host path. This
+filesystem to the host, **only that one file** gets fetched out of the
+container into the cache, and the editor is handed that host path. This
 sidesteps every headache that comes with trying to expose a whole
 container root: no ptrace/`/proc` permission concerns, no host/container
-ownership or permission-bit mismatches (`podman cp` already leaves the
-file owned by the host user, and it's additionally chmod'd to a
-predictable `0644`), no symlink-canonicalization risk (the cached copy is
-a real, ordinary file). Revisiting the same file resolves to the same host
-path every time - no registry needed, the path is derived structurally as
+ownership or permission-bit mismatches (the file is written by lsp-adapter
+itself, so it is owned by the host user, and chmod'd to a predictable
+`0644`), no symlink-canonicalization risk (the cached copy is a real,
+ordinary file). Revisiting the same file resolves to the same host path
+every time - no registry needed, the path is derived structurally as
 `cache-root + in-container-path` (`internal/matcache`).
+
+**The container is untrusted here.** The paths come from a language
+server and the bytes from a filesystem it can write to, so a compromised
+one must not be able to use the cache to touch the host:
+
+- The engine is never given a host path to write to. `podman cp
+  <container>:<path> -` streams a tar archive to lsp-adapter, which accepts
+  exactly one regular file from it (not a directory, not a device, not a
+  second entry, at most 64 MiB), writes it to a temporary file inside the
+  cache root and renames it into place. A symlink as the source is followed
+  (a few hops) the way a reader inside the container would.
+- Paths are resolved lexically before anything else (`..` cannot climb out
+  of the project or the cache root, in either the project mapping or the
+  cache), `/` and non-absolute paths are refused, and so is anything with a
+  control character in it - a real path has none; log text mistaken for one
+  does. The result is checked to still be inside the cache root.
+- Nothing is created under the cache root until there is data to put in it,
+  so a bad reference leaves no empty directories behind, and a failed path
+  is remembered for 30 seconds instead of spawning the engine again.
+- `/tmp` is often RAM-backed, so the cache is bounded: 64 MiB per file and
+  256 MiB written per session (a server can point at as many files as it
+  likes). The cache directory is created private (`0700`), and lsp-adapter
+  refuses to use one that is a symlink or belongs to another user - the
+  name is predictable and `/tmp` is shared. `lsp-adapter clean` clears it.
 
 **Deliberate limitation**: the cache is never invalidated (no mtime
 check) - if a file inside the container changes mid-session (e.g. a
@@ -384,6 +417,21 @@ translation, message reframing, LSP/CLI mode detection, argument
 rewriting, deadlock/escalation handling) are what's covered most
 thoroughly.
 
+Some tests check how the tool behaves, not just single functions, so that a
+bug does not have to be spotted by eye. Every `matcache` test also checks
+the cache directory when it ends: no odd file names, no empty or
+world-readable directories, no leftover temp files, nothing written outside
+the cache. A set of realistic language-server messages (log text quoting a
+URI, definitions, diagnostics, hostile references, 300-file answers) runs
+through the whole pipeline. The two parsers that read untrusted input have
+fuzz tests, which run their seed cases in every `go test` and can be run
+longer on demand:
+
+```sh
+go test -fuzz=FuzzBody -fuzztime=60s ./internal/rewrite
+go test -fuzz=FuzzReadTarEntry -fuzztime=60s ./internal/matcache
+```
+
 ## Developing lsp-adapter itself
 
 This repo's own dev environment lives here too, defined by
@@ -460,9 +508,9 @@ shaped this way, not just trying to use it:
   has only actually been tested with podman.
 - The `Content-Type` header is read on the LSP side but never acted on
   (in practice no implementation sends anything but UTF-8).
-- A foreign (outside-project) reference to a *directory* rather than a
-  file would make `podman cp` copy it recursively - rare in practice for
-  LSP definition/reference results, not specifically handled.
+- A foreign (outside-project) reference to a *directory* is refused (only
+  regular files are materialized), so an editor asked to open one just
+  gets the cache path back with no file behind it.
 - **DAP (debugging) is out of scope**, deliberately. Unlike formatters,
   a debugger's `launch`/`attach` configuration is an arbitrary,
   debugger-specific JSON blob with no structural anchor equivalent to
