@@ -1,7 +1,10 @@
-// lsp-adapter is a single static binary with two faces, selected purely by
-// the name it was invoked under (argv[0]):
+// lsp-adapter is a single static binary with three faces, selected purely
+// by the name it was invoked under (argv[0]):
 //
 //   - invoked as "lsp-adapter": the CLI (init/sync/up/down/status/run/clean/version)
+//   - invoked as "lsp-adapter-agent-<hash>": the in-container file agent
+//     (see internal/agent) - only ever started by a shim, inside a container,
+//     from a copy of this binary it put there
 //   - invoked as anything else (via a symlink in ~/.config/lsp-adapter/shims,
 //     e.g. "clangd", "gopls", "yaml-language-server"): shim mode - resolve
 //     routing for that name, podman exec the real LSP inside its target
@@ -15,7 +18,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"lsp-adapter/internal/agent"
 	"lsp-adapter/internal/cli"
 	"lsp-adapter/internal/shim"
 )
@@ -32,6 +37,10 @@ func main() {
 
 	if selfNames[invokedAs] {
 		os.Exit(cli.Run(os.Args[1:]))
+	}
+
+	if strings.HasPrefix(invokedAs, agent.NamePrefix) {
+		os.Exit(agent.Main())
 	}
 
 	code, err := shim.Run(invokedAs, os.Args[1:])

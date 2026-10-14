@@ -67,7 +67,7 @@ func TestCtrlCAfterCtrlDOnRealTTY(t *testing.T) {
 		err  error
 	}, 1)
 	go func() {
-		code, err := exec_(engine, "testcontainer", "goimports", nil, mapper)
+		code, err := exec_(engine, "testcontainer", "goimports", nil, mapper, nil)
 		done <- struct {
 			code int
 			err  error

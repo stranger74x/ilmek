@@ -8,7 +8,7 @@ editor-specific plugin or support.
 
 ## How it works
 
-One binary behaves as two different things depending on the name it's
+One binary behaves as three different things depending on the name it's
 invoked under (BusyBox-style argv[0] dispatch):
 
 - Invoked as **`lsp-adapter`**: CLI mode (`init`, `sync`, `up`, `down`,
@@ -18,6 +18,10 @@ invoked under (BusyBox-style argv[0] dispatch):
   that name, starts the real binary inside the target container via
   `podman exec`, and bridges stdio to the editor. What "bridges" means
   depends on what's actually running - see below.
+- Invoked as **`lsp-adapter-agent-<hash>`**: the in-container file agent
+  (see "Fast fetching of out-of-project files" below). You never run this
+  yourself; a shim copies the binary into the container under that name
+  and starts it.
 
 ```
 ~/.config/lsp-adapter/
@@ -78,19 +82,25 @@ which form either uses).
 ## Install
 
 ```sh
-go build -o ~/.local/bin/lsp-adapter .
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
+
+(`-trimpath` and `-s -w` only make the file smaller and independent of the
+build directory; the same commit built the same way gives the same binary,
+which matters because the agent copy inside a container is named after the
+binary's content.)
 
 `~/.local/bin` needs to be on PATH (no wrappers - the one binary just
 lives there).
 
-The binary should stay **static** (no libc dependency), so it can be copied
-anywhere and just run. A plain `go build` gives a static binary as long as
-no cgo package is in the dependency graph, and a test
-(`TestBinaryStaysCgoFree`) fails if one ever sneaks in - `archive/tar`
-imports `os/user`, which uses cgo, and that is why `internal/matcache` has
-its own small tar reader. `CGO_ENABLED=0 go build` guarantees it
+The binary has to be **static** (no libc dependency): the very same file is
+copied into containers to run as the agent (see "Fast fetching ..."), and
+an image may have a different libc or none at all. A plain `go build` gives
+a static binary as long as no cgo package is in the dependency graph, and a
+test (`TestBinaryStaysCgoFree`) fails if one ever sneaks in - this has
+happened: `archive/tar` imports `os/user`, which is why the tar reader in
+`internal/matcache` is hand-rolled. `CGO_ENABLED=0 go build` guarantees it
 regardless; `ldd ~/.local/bin/lsp-adapter` should say "not a dynamic
 executable".
 
@@ -265,6 +275,63 @@ materialized and rewritten to its cache path. All matching is
 path-segment-aware (`/workspace` never matches `/workspace2`) - see
 `internal/pathmap`; the materialize hook lives in `internal/matcache`.
 
+## Fast fetching of out-of-project files (the in-container agent)
+
+Fetching a file with `podman cp` costs one engine process per file: about
+60 ms here, and the engine serializes part of that work, so running
+copies in parallel barely helps (measured: 45 files took 2.9 s one by
+one, 0.9 s with 8 in parallel). A single "go to definition" on a Go
+package import returns one location per file of the package, so jumping
+to `os` meant a ~3 s wait - and the whole language server's output
+stream waits with it.
+
+So each LSP session also starts a small **agent inside the container**
+and fetches files through it: a round trip over a pipe instead of a
+process per file (45 files: a few milliseconds of work, plus one pipe
+hop each). The agent is this same static binary, started as
+`podman exec -i <container> /tmp/lsp-adapter-agent-<hash>`, and it keeps
+to the project's principles:
+
+- **Stateless.** No sockets, no daemon, no pid files, nothing to discover.
+  The complete list of what lsp-adapter leaves behind is the cache
+  directory on the host (`lsp-adapter clean`) and, in the container, that
+  one injected file. The agent process itself lives exactly as long as its
+  stdin: when the shim exits - cleanly, or killed - the pipe closes,
+  the agent reads EOF and exits. One agent per session; nothing is shared
+  between sessions, so there is nothing to discover, to go stale, or to
+  clean up.
+- **Nothing to install in the container.** It is a static binary: no
+  shell, `cat` or `tar` needed, so it works in a distroless image too.
+  The first session in a container copies the binary in (`podman cp`, which
+  needs nothing there) to `/tmp/lsp-adapter-agent-<first 12 hex digits of
+  the binary's SHA-256>`; every later session just runs it. The name is
+  content-addressed, so versions never collide and "is it already
+  there?" is simply "does exec work?". That file (2-4 MB, depending on build flags) sits in the
+  container's writable layer and goes away with the container. Every
+  rebuild would add another one, so an agent removes the copies of older
+  builds next to it when it starts (only files named exactly like an
+  injected copy, and only older ones; a still-running older agent is
+  unaffected, its next session just injects it again).
+- **Optional, with a fallback that is always there.** It starts in the
+  background, so for the first few hundred milliseconds of a session (and
+  whenever it can't start: read-only or `noexec` `/tmp`, another
+  architecture, ...) fetches go through `podman cp` as described above. If
+  it dies or misbehaves it is dropped for the rest of the session. If it
+  can't serve a file, the engine is asked before giving up, so the two
+  can never disagree about what is readable. When it can't start at all,
+  one line saying why goes to stderr (your editor's log for that language
+  server), so the loss of the speed-up is never silent.
+  `LSP_ADAPTER_NO_AGENT=1` turns it off (quietly, on purpose).
+- **Untrusted by the host.** The container can replace the agent binary,
+  so the shim trusts nothing the agent says: every wait is bounded (a
+  wedged agent can't stall the language server's output), response ids
+  and sizes are checked, and the shim only ever writes to cache paths it
+  computed itself, under the same rules as the engine path (see above).
+
+The protocol is a few dozen lines (`internal/agent`): a request is
+`id | path length | path`, a response `id | status | length | bytes`.
+CLI-mode tools (formatters) don't start an agent: they never fetch files.
+
 ## Cache cleanup
 
 ```sh
@@ -410,7 +477,10 @@ go test ./...
 ```
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
-`internal/naming`, `internal/matcache`, `internal/container`,
+`internal/naming`, `internal/matcache` (including the agent being injected
+and used, falling back and shutting down, against a fake engine),
+`internal/agent` (the protocol, and a client facing silent, lying and
+oversized agents), `internal/container`,
 `internal/config`, `internal/cli` (argument parsing, `status` layout), and
 `internal/shim` - the riskiest parts (path
 translation, message reframing, LSP/CLI mode detection, argument
@@ -431,6 +501,28 @@ longer on demand:
 go test -fuzz=FuzzBody -fuzztime=60s ./internal/rewrite
 go test -fuzz=FuzzReadTarEntry -fuzztime=60s ./internal/matcache
 ```
+
+For the agent: it and the plain `podman cp` path must agree on every kind of
+file (empty, binary, 3 MB, symlinks, loops, directories, pipes), no agent
+process may outlive its session - even when the shim is killed outright -
+and only LSP sessions may start one.
+
+There are also **live tests** that run the real code against a real
+container instead of stand-ins. They are skipped unless you ask for them, so
+a normal `go test` never touches your containers. One command (the `grep`
+keeps the output short; the `live:` lines are the measurements):
+
+```sh
+LSP_ADAPTER_LIVE_CONTAINER=lsp-adapter-dev go test -count=1 -v -run TestLive ./internal/matcache 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
+```
+
+They check that the real `podman cp ... -` output is read correctly (files,
+symlinks, directories, missing files), that the agent can be injected and
+started in that container, that it returns exactly what `cat` returns, how
+much faster it is than `cp`, that it is gone after the session, and that the
+cache stays clean. If the agent cannot run there, the test says why. Set
+`LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
+`LSP_ADAPTER_LIVE_ENGINE` to use another engine.
 
 ## Developing lsp-adapter itself
 
@@ -508,6 +600,10 @@ shaped this way, not just trying to use it:
   has only actually been tested with podman.
 - The `Content-Type` header is read on the LSP side but never acted on
   (in practice no implementation sends anything but UTF-8).
+- The agent is only used for LSP sessions on a Linux container with an
+  executable `/tmp`; anywhere else the (slower) `podman cp` path is the
+  whole story. It has only been exercised against a fake engine and real
+  pipes, not against every container runtime.
 - A foreign (outside-project) reference to a *directory* is refused (only
   regular files are materialized), so an editor asked to open one just
   gets the cache path back with no file behind it.

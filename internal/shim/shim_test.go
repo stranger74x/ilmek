@@ -110,7 +110,7 @@ func TestExecCLIPassthroughAndArgRewrite(t *testing.T) {
 	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
 
 	code, err := exec_(engine, "testcontainer", "prettier",
-		[]string{"--stdin-filepath", "/home/user/proj/src/x.js", "--compile-commands-dir=/home/user/proj/build"}, mapper)
+		[]string{"--stdin-filepath", "/home/user/proj/src/x.js", "--compile-commands-dir=/home/user/proj/build"}, mapper, nil)
 	stdoutWrite.Close()
 
 	if err != nil {
@@ -224,7 +224,7 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	var code int
 	var runErr error
 	go func() {
-		code, runErr = exec_(engine, "testcontainer", "wedged-lsp", nil, mapper)
+		code, runErr = exec_(engine, "testcontainer", "wedged-lsp", nil, mapper, nil)
 		close(done)
 	}()
 

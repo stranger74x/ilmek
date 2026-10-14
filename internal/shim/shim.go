@@ -124,7 +124,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	mapper := pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName))
 	mapper.Materialize = cache.EnsureLocal
 
-	return exec_(engine, containerName, binaryName, extraArgs, mapper)
+	return exec_(engine, containerName, binaryName, extraArgs, mapper, cache)
 }
 
 // rewriteArg translates a into its container-side equivalent for two
@@ -173,7 +173,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     project's README for why that trade-off wasn't taken - so the
 //     documented recourse is `lsp-adapter down`, which is guaranteed to
 //     clean up everything inside the container regardless.
-func exec_(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper) (int, error) {
+func exec_(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	engineBin := engine.Bin
 
 	// Argument path translation: any argument that is (or is a
@@ -236,6 +236,16 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("starting %s exec: %w", engineBin, err)
+	}
+
+	// LSP sessions fetch out-of-project files all the time, so they get
+	// the in-container agent (started in the background, after the
+	// server's own exec so it doesn't compete with it for the engine).
+	// CLI-mode tools don't, so they never reach this point. The agent is
+	// stopped when the session ends.
+	if cache != nil {
+		cache.StartAgent()
+		defer cache.Close()
 	}
 
 	shutdown := make(chan struct{})

@@ -36,6 +36,12 @@
 // directory can't turn into "copy the whole container"), and checked to
 // still be inside the root as a second line of defense.
 //
+// Speed: one engine process per file (~60 ms, and it doesn't parallelize
+// well) adds up when a single jump returns dozens of files, so each LSP
+// session also starts an in-container agent (package agent) and fetches
+// through it; the engine path above is the fallback whenever the agent is
+// unavailable or fails. Both paths enforce the same rules.
+//
 // Trade-off, stated plainly: a cached copy can go stale if the underlying
 // file changes inside the container between visits (e.g. a dependency
 // upgrade) - there's no mtime check, by design, since the visited files
@@ -46,6 +52,8 @@ package matcache
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -55,13 +63,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"lsp-adapter/internal/agent"
 )
 
 // maxFileBytes caps one materialized file. Source files and headers are
 // small; the cap exists so a hostile container cannot fill the host's /tmp
 // by pointing a "definition" at a huge file. A var so tests can lower it.
-var maxFileBytes int64 = 64 << 20
+var maxFileBytes int64 = agent.MaxFileBytes
 
 // maxTotalBytes caps what one Cache (one LSP session) writes in total. /tmp
 // is often RAM-backed (tmpfs), and a server can point at as many files as it
@@ -113,6 +124,14 @@ type Cache struct {
 
 	rootOnce sync.Once
 	rootErr  error
+
+	// In-container agent (see StartAgent). agentDir is where, inside the
+	// container, the agent binary is put; selfPath says which binary that
+	// is. Both are fields so tests can point them elsewhere.
+	agentDir string
+	selfPath func() (string, error)
+	agent    atomic.Pointer[agent.Client]
+	closing  atomic.Bool
 }
 
 type failure struct {
@@ -128,6 +147,8 @@ func New(engineBin, container string) *Cache {
 		failTTL:   defaultFailTTL,
 		seen:      map[string]bool{},
 		failed:    map[string]failure{},
+		agentDir:  "/tmp",
+		selfPath:  os.Executable,
 	}
 }
 
@@ -156,7 +177,7 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 		return "", f.err
 	}
 
-	if err := c.fetchViaEngine(clean, local); err != nil {
+	if err := c.fetch(clean, local); err != nil {
 		c.failed[clean] = failure{err: err, at: time.Now()}
 		return "", err
 	}
@@ -192,6 +213,26 @@ func within(root, p string) bool {
 		return false
 	}
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// fetch gets src (already clean) into local: through the agent when there
+// is one, otherwise (or when the agent can't deliver) through the engine.
+// An agent that fails at the transport level is dropped for the rest of
+// the session; one that merely can't serve this file is asked no more
+// about it - the engine gets the final word, so the two paths can never
+// disagree about whether a file is readable.
+func (c *Cache) fetch(src, local string) error {
+	if cl := c.agent.Load(); cl != nil {
+		data, err := cl.Fetch(src, maxFileBytes)
+		if err == nil {
+			return c.store(local, bytes.NewReader(data), int64(len(data)))
+		}
+		var fileErr *agent.FileError
+		if !errors.As(err, &fileErr) && c.agent.CompareAndSwap(cl, nil) {
+			go cl.Close()
+		}
+	}
+	return c.fetchViaEngine(src, local)
 }
 
 // fetchViaEngine fetches src (already clean) through the engine's
@@ -348,4 +389,97 @@ func preparePrivateDir(dir string) error {
 		return os.Chmod(dir, 0o700)
 	}
 	return nil
+}
+
+// StartAgent starts, in the background, the in-container agent used to
+// fetch files fast. It never blocks and never fails loudly: until the agent
+// is up (a few hundred milliseconds into the session), and whenever it
+// can't be started, fetches simply go through the engine. Set
+// LSP_ADAPTER_NO_AGENT to any value to turn it off.
+//
+// Starting it means running this very binary inside the container, under
+// the name lsp-adapter-agent-<hash of the binary>, via `exec -i`. The name
+// is content-addressed, so "is it already there" is just "does exec work":
+// try it; if not, copy the binary in once (`cp`, which needs nothing in the
+// container) and try again. Different versions never collide, and nothing
+// has to be configured or cleaned up - the file lives in the container's
+// writable layer and goes away with the container. The process itself holds
+// no state and exits when the pipe to it closes (see Close).
+func (c *Cache) StartAgent() {
+	if os.Getenv("LSP_ADAPTER_NO_AGENT") != "" {
+		return
+	}
+	go func() {
+		cl, err := c.startAgent()
+		if err != nil {
+			// Fetching still works through the engine, just slower - but a
+			// feature whose point is speed must not turn itself off silently.
+			// stderr is the editor's log for this language server.
+			fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v\n", c.engineBin, err)
+			return
+		}
+		c.agent.Store(cl)
+		if c.closing.Load() { // Close ran while we were starting up
+			if c.agent.CompareAndSwap(cl, nil) {
+				cl.Close()
+			}
+		}
+	}()
+}
+
+func (c *Cache) startAgent() (*agent.Client, error) {
+	self, err := c.selfPath()
+	if err != nil {
+		return nil, fmt.Errorf("locating this binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	sum, err := fileHash(self)
+	if err != nil {
+		return nil, fmt.Errorf("reading this binary: %w", err)
+	}
+	remote := path.Join(c.agentDir, agent.NamePrefix+sum)
+
+	if cl, err := c.launchAgent(remote); err == nil {
+		return cl, nil
+	}
+	// Not there yet (first session in this container) - put it there.
+	if out, err := exec.Command(c.engineBin, "cp", self, c.container+":"+remote).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("copying the agent into %s:%s: %w (%s)", c.container, remote, err, strings.TrimSpace(string(out)))
+	}
+	cl, err := c.launchAgent(remote)
+	if err != nil {
+		// e.g. a noexec /tmp or another architecture
+		return nil, fmt.Errorf("running the copied agent: %w", err)
+	}
+	return cl, nil
+}
+
+func (c *Cache) launchAgent(remote string) (*agent.Client, error) {
+	return agent.Start(exec.Command(c.engineBin, "exec", "-i", c.container, remote))
+}
+
+// fileHash returns a short, stable name component for the binary at p.
+func fileHash(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12], nil
+}
+
+// Close stops the agent, if one is running or still starting. Call it when
+// the session ends; it is quick (the agent exits as soon as its stdin
+// closes, and is killed after a short grace period if it does not).
+func (c *Cache) Close() {
+	c.closing.Store(true)
+	if cl := c.agent.Swap(nil); cl != nil {
+		cl.Close()
+	}
 }

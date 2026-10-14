@@ -1,11 +1,27 @@
 package matcache
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"lsp-adapter/internal/agent"
 )
+
+// The agent is this very binary run under another name; here that binary is
+// the test binary, so the agent tests exercise the real thing.
+func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), agent.NamePrefix) {
+		os.Exit(agent.Main())
+	}
+	if os.Getenv("LSPA_TEST_ROLE") == "session" {
+		runTestSession() // stands in for a shim process; never returns
+	}
+	os.Exit(m.Run())
+}
 
 // fakeContainer is a stand-in for `podman`: `cp <ctr>:<path> -` serves
 // <root><path> as a tar stream (exactly what the real command does) and logs
@@ -28,15 +44,35 @@ func newFakeContainer(t *testing.T) fakeContainer {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
-if [ "$1" = "cp" ] && [ "$3" = "-" ]; then
-	echo "cp $2" >> "$LOGFILE"
-	full="$FAKE_ROOT${2#*:}"
-	if [ ! -e "$full" ] && [ ! -L "$full" ]; then
-		echo "Error: no such file or directory" >&2
-		exit 125
+case "$1" in
+cp)
+	if [ "$3" = "-" ]; then
+		# cp <ctr>:<path> -  -> tar stream, like the real thing
+		echo "cp $2" >> "$LOGFILE"
+		full="$FAKE_ROOT${2#*:}"
+		if [ ! -e "$full" ] && [ ! -L "$full" ]; then
+			echo "Error: no such file or directory" >&2
+			exit 125
+		fi
+		exec tar -C "$(dirname "$full")" -cf - "$(basename "$full")"
 	fi
-	exec tar -C "$(dirname "$full")" -cf - "$(basename "$full")"
-fi
+	# cp <host file> <ctr>:<dest>  -> the agent being injected
+	echo "inject" >> "$LOGFILE"
+	if [ -n "$FAKE_NO_INJECT" ]; then
+		echo "Error: read-only file system" >&2
+		exit 1
+	fi
+	dest="$FAKE_ROOT${3#*:}"
+	mkdir -p "$(dirname "$dest")" && cp "$2" "$dest" && chmod 755 "$dest"
+	exit $?
+	;;
+exec)
+	# exec -i <ctr> <path>  -> run <path> "inside the container"
+	echo "exec $4" >> "$LOGFILE"
+	echo "pid $$" >> "$LOGFILE" # after exec this very process is the agent
+	exec "$FAKE_ROOT$4"
+	;;
+esac
 echo "unexpected invocation: $*" >&2
 exit 1
 `
@@ -74,7 +110,9 @@ func (f fakeContainer) symlink(t *testing.T, containerPath, target string) {
 	}
 }
 
-func (f fakeContainer) calls(t *testing.T) int {
+// logCount counts engine invocations of one kind ("cp" = tar fetches,
+// "inject", "exec") in the fake engine's log.
+func (f fakeContainer) logCount(t *testing.T, kind string) int {
 	t.Helper()
 	b, err := os.ReadFile(f.logFile)
 	if os.IsNotExist(err) {
@@ -83,8 +121,17 @@ func (f fakeContainer) calls(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Count(string(b), "cp ")
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == kind || strings.HasPrefix(line, kind+" ") {
+			n++
+		}
+	}
+	return n
 }
+
+// calls is the number of tar fetches through the engine.
+func (f fakeContainer) calls(t *testing.T) int { return f.logCount(t, "cp") }
 
 func TestEnsureLocalCopiesFile(t *testing.T) {
 	f := newFakeContainer(t)
@@ -308,6 +355,199 @@ func TestEnsureLocalRejectsOversizedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(Root("ctr")); !os.IsNotExist(err) {
 		t.Errorf("an oversized file must leave nothing behind, stat err = %v", err)
+	}
+}
+
+// --- the in-container agent ------------------------------------------------
+
+// newAgentSetup is a fake container whose "container paths" are plain host
+// paths (the agent, being a real process, reads the real filesystem), with
+// agentDir standing in for the container's /tmp.
+func newAgentSetup(t *testing.T) (f fakeContainer, files string, c *Cache) {
+	t.Helper()
+	f = newFakeContainer(t)
+	t.Setenv("FAKE_ROOT", "")
+	files = t.TempDir()
+	c = New(f.bin, "ctr")
+	c.agentDir = t.TempDir()
+	return f, files, c
+}
+
+func waitForAgent(t *testing.T, c *Cache) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for c.agent.Load() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent did not come up")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func writeHostFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestAgentIsInjectedOnceThenServesFetches(t *testing.T) {
+	f, files, c := newAgentSetup(t)
+	p := writeHostFile(t, files, "stdio.h", "via the agent")
+
+	c.StartAgent()
+	waitForAgent(t, c)
+	defer c.Close()
+
+	local, err := c.EnsureLocal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(local); string(got) != "via the agent" {
+		t.Errorf("content = %q", got)
+	}
+	if n := f.calls(t); n != 0 {
+		t.Errorf("%d fetches went through the engine, want 0 (agent in use)", n)
+	}
+	// first session in a fresh container: one failed exec, the injection,
+	// one successful exec
+	if n := f.logCount(t, "inject"); n != 1 {
+		t.Errorf("injections = %d, want 1", n)
+	}
+	if n := f.logCount(t, "exec"); n != 2 {
+		t.Errorf("exec attempts = %d, want 2", n)
+	}
+	// the injected file is named after the binary's content hash
+	entries, _ := os.ReadDir(c.agentDir)
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), agent.NamePrefix) || len(entries[0].Name()) != len(agent.NamePrefix)+12 {
+		t.Errorf("agent dir = %v, want one %s<12 hex digits> file", entries, agent.NamePrefix)
+	}
+
+	// a second session finds it already there: no injection, one exec
+	c2 := New(f.bin, "ctr")
+	c2.agentDir = c.agentDir
+	c2.StartAgent()
+	waitForAgent(t, c2)
+	defer c2.Close()
+	if n := f.logCount(t, "inject"); n != 1 {
+		t.Errorf("injections after a second session = %d, want still 1", n)
+	}
+	if n := f.logCount(t, "exec"); n != 3 {
+		t.Errorf("exec attempts after a second session = %d, want 3", n)
+	}
+}
+
+func TestAgentFetchesManyFilesWithoutTheEngine(t *testing.T) {
+	f, files, c := newAgentSetup(t)
+	c.StartAgent()
+	waitForAgent(t, c)
+	defer c.Close()
+
+	for i := 0; i < 200; i++ {
+		p := writeHostFile(t, files, fmt.Sprintf("f%03d.go", i), fmt.Sprintf("file %d", i))
+		local, err := c.EnsureLocal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(local); string(got) != fmt.Sprintf("file %d", i) {
+			t.Fatalf("file %d: content %q", i, got)
+		}
+	}
+	if n := f.calls(t); n != 0 {
+		t.Errorf("%d engine fetches, want 0", n)
+	}
+}
+
+func TestEngineIsUsedWhenTheAgentCannotBeInjected(t *testing.T) {
+	f, files, c := newAgentSetup(t)
+	t.Setenv("FAKE_NO_INJECT", "1") // e.g. a read-only container
+	p := writeHostFile(t, files, "a.h", "through the engine")
+
+	cl, err := c.startAgent()
+	if err == nil {
+		cl.Close()
+		t.Fatal("startAgent succeeded although injection is refused")
+	}
+	// the reason is carried along, so the user can see why the agent is off
+	if !strings.Contains(err.Error(), "copying the agent") || !strings.Contains(err.Error(), "read-only file system") {
+		t.Errorf("error does not explain the failure: %v", err)
+	}
+	local, err := c.EnsureLocal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(local); string(got) != "through the engine" {
+		t.Errorf("content = %q", got)
+	}
+	if n := f.calls(t); n != 1 {
+		t.Errorf("engine fetches = %d, want 1", n)
+	}
+}
+
+func TestAgentCanBeTurnedOff(t *testing.T) {
+	f, _, c := newAgentSetup(t)
+	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	c.StartAgent()
+	time.Sleep(100 * time.Millisecond)
+	if c.agent.Load() != nil || f.logCount(t, "exec") != 0 || f.logCount(t, "inject") != 0 {
+		t.Error("the agent was started although LSP_ADAPTER_NO_AGENT is set")
+	}
+}
+
+func TestEngineTakesOverWhenTheAgentDies(t *testing.T) {
+	f, files, c := newAgentSetup(t)
+	c.StartAgent()
+	waitForAgent(t, c)
+	defer c.Close()
+
+	first := writeHostFile(t, files, "first.h", "one")
+	if _, err := c.EnsureLocal(first); err != nil {
+		t.Fatal(err)
+	}
+	c.agent.Load().Close() // the agent goes away behind the cache's back
+
+	second := writeHostFile(t, files, "second.h", "two")
+	local, err := c.EnsureLocal(second)
+	if err != nil {
+		t.Fatalf("fetch after the agent died: %v", err)
+	}
+	if got, _ := os.ReadFile(local); string(got) != "two" {
+		t.Errorf("content = %q", got)
+	}
+	if c.agent.Load() != nil {
+		t.Error("a dead agent must be dropped")
+	}
+	if n := f.calls(t); n != 1 {
+		t.Errorf("engine fetches = %d, want 1 (the one after the agent died)", n)
+	}
+}
+
+func TestEngineHasTheFinalWordWhenTheAgentSaysNo(t *testing.T) {
+	f, files, c := newAgentSetup(t)
+	c.StartAgent()
+	waitForAgent(t, c)
+	defer c.Close()
+
+	if _, err := c.EnsureLocal(filepath.Join(files, "missing.h")); err == nil {
+		t.Fatal("expected an error for a missing file")
+	}
+	if n := f.calls(t); n != 1 {
+		t.Errorf("engine fetches = %d, want 1 (consulted after the agent said no)", n)
+	}
+	if c.agent.Load() == nil {
+		t.Error("an agent that merely couldn't serve one file must stay in use")
+	}
+}
+
+func TestCloseStopsAnAgentThatIsStillStarting(t *testing.T) {
+	_, _, c := newAgentSetup(t)
+	c.StartAgent()
+	c.Close() // the session ends before the agent finished starting
+	time.Sleep(2 * time.Second)
+	if c.agent.Load() != nil {
+		t.Error("an agent that finished starting after Close must be closed, not kept")
 	}
 }
 
