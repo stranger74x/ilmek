@@ -351,3 +351,63 @@ more = [
 		}
 	}
 }
+
+func TestSameLspInTwoSectionsIsAnError(t *testing.T) {
+	// Regression test: which section won used to depend on Go's random
+	// map order, so the same file could route to a different container
+	// from one run to the next.
+	doc, err := Parse(strings.NewReader(`
+[one]
+mount = "/a"
+lsps = ["marksman", "taplo"]
+
+[two]
+mount = "/b"
+lsps = ["marksman"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		_, err := routesFromDoc(doc)
+		if err == nil {
+			t.Fatal("expected an error: marksman is in two sections")
+		}
+		if msg := err.Error(); !strings.Contains(msg, `"marksman"`) ||
+			!strings.Contains(msg, "[one]") || !strings.Contains(msg, "[two]") {
+			t.Fatalf("error should name the binary and both sections, got: %v", err)
+		}
+	}
+}
+
+func TestSameLspTwiceInOneSectionIsFine(t *testing.T) {
+	doc, err := Parse(strings.NewReader("[one]\nmount = \"/a\"\nlsps = [\"x\", \"x\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes, err := routesFromDoc(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routes["x"].Container != "one" {
+		t.Errorf("got %+v", routes["x"])
+	}
+}
+
+func TestExpandedSectionClashesWithBlockEntry(t *testing.T) {
+	doc, err := Parse(strings.NewReader(`
+[gopls]
+container = "universal"
+mount = "/w"
+
+[dev]
+mount = "/src"
+lsps = ["gopls"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := routesFromDoc(doc); err == nil {
+		t.Fatal("expected an error: gopls is defined by [gopls] and by [dev]")
+	}
+}

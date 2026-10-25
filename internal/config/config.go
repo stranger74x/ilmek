@@ -152,16 +152,38 @@ func LoadRoot() (Root, error) {
 // A section is read as the block form if it has an "lsps" key, and as
 // the expanded form otherwise (it must then have "container"). A name
 // defined via a section (either form) overrides the same name defined
-// via shorthand in the same file - the more explicit form wins.
+// via shorthand in the same file - the more explicit form wins. The same
+// name in two different sections is an error.
 func routesFromDoc(doc Doc) (map[string]Route, error) {
 	out := map[string]Route{}
-	for name, value := range doc[""] {
-		route, err := parseShorthand(value)
+
+	shorthand := make([]string, 0, len(doc[""]))
+	for name := range doc[""] {
+		shorthand = append(shorthand, name)
+	}
+	sort.Strings(shorthand) // so an error always names the same entry first
+	for _, name := range shorthand {
+		route, err := parseShorthand(doc[""][name])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		out[name] = route
 	}
+
+	// Which section defined each binary name: the same name in two
+	// different sections has no meaningful winner (a file has no order
+	// between sections as far as this parser is concerned), so it is an
+	// error rather than a coin toss.
+	definedIn := map[string]string{}
+	define := func(binaryName, section string, route Route) error {
+		if prev, ok := definedIn[binaryName]; ok && prev != section {
+			return fmt.Errorf("%q is defined in both [%s] and [%s]", binaryName, prev, section)
+		}
+		definedIn[binaryName] = section
+		out[binaryName] = route
+		return nil
+	}
+
 	for _, name := range doc.Sections() {
 		if lspsRaw, ok := doc.Get(name, "lsps"); ok {
 			mount, ok := doc.Get(name, "mount")
@@ -173,7 +195,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 				return nil, fmt.Errorf("[%s].lsps: %w", name, err)
 			}
 			for _, binaryName := range binaries {
-				out[binaryName] = Route{Container: name, Mount: mount}
+				if err := define(binaryName, name, Route{Container: name, Mount: mount}); err != nil {
+					return nil, err
+				}
 			}
 			continue
 		}
@@ -186,7 +210,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 		if !ok {
 			return nil, fmt.Errorf("[%s]: missing required key 'mount'", name)
 		}
-		out[name] = Route{Container: container, Mount: mount}
+		if err := define(name, name, Route{Container: container, Mount: mount}); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

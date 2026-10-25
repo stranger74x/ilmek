@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -184,7 +185,8 @@ func (d Doc) GetDefault(section, key, def string) string {
 	return def
 }
 
-// Sections returns all section names except "".
+// Sections returns all section names except "", sorted (map order is
+// random, and results must not depend on it).
 func (d Doc) Sections() []string {
 	out := make([]string, 0, len(d))
 	for k := range d {
@@ -192,5 +194,6 @@ func (d Doc) Sections() []string {
 			out = append(out, k)
 		}
 	}
+	sort.Strings(out)
 	return out
 }
