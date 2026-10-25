@@ -96,13 +96,13 @@ lives there).
 
 The binary has to be **static** (no libc dependency): the very same file is
 copied into containers to run as the agent (see "Fast fetching ..."), and
-an image may have a different libc or none at all. A plain `go build` gives
-a static binary as long as no cgo package is in the dependency graph, and a
-test (`TestBinaryStaysCgoFree`) fails if one ever sneaks in - this has
-happened: `archive/tar` imports `os/user`, which is why the tar reader in
-`internal/matcache` is hand-rolled. `CGO_ENABLED=0 go build` guarantees it
-regardless; `ldd ~/.local/bin/lsp-adapter` should say "not a dynamic
-executable".
+an image may have a different libc or none at all. That is what
+`CGO_ENABLED=0` in the command above is for. Built with cgo enabled, the
+binary can come out dynamically linked (the standard library's
+`archive/tar` and `os/user` use cgo when it is on); the agent then cannot
+start in such a container, and files are fetched with `podman cp` instead -
+slower, with one line about it in the editor's log. `ldd
+~/.local/bin/lsp-adapter` should say "not a dynamic executable".
 
 ## Day to day
 
