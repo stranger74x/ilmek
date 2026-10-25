@@ -393,7 +393,9 @@ Shim mode handles both without any config: it peeks (not consumes) the
 first bytes on stdin, and only treats the session as LSP if they start
 with `Content-Length:`. Otherwise it's CLI mode - stdin, stdout, and
 stderr are wired straight through to the container, completely
-untouched.
+untouched. When stdin is a terminal (you ran the tool by hand, say from
+a shell started with `lsp-adapter run`) there is nothing to peek at, so
+it is CLI mode at once.
 
 The one thing shim mode still does in CLI mode is rewrite any argument
 that's a host path (or a `--flag=<path>` value) to its container-side

@@ -12,7 +12,7 @@
 //     URIs (and, once per session, nulling the initialize request's
 //     processId - see rewrite.Body) so the host editor never notices it
 //     isn't talking to a locally installed language server.
-//   - CLI: anything else - e.g. a formatter invoked via an editor's
+//   - CLI: anything else (a terminal always is) - e.g. a formatter invoked via an editor's
 //     external-formatter integration, which pipes the buffer through
 //     stdin/stdout with no framing at all. Stdio is passed through
 //     completely untouched; only the command's own arguments get path
@@ -127,6 +127,18 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	return exec_(engine, containerName, binaryName, extraArgs, mapper, cache)
 }
 
+// stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
+// An editor talks LSP, or pipes a buffer to a formatter, over a pipe or a
+// socket - never a terminal. A terminal means a person ran the tool by
+// hand, and peeking there would wait for them to type something before
+// anything starts, which hangs a command like `shellcheck file.sh` that
+// never reads its stdin at all. It is CLI mode right away; a single Ctrl-D
+// then also reaches the tool instead of being swallowed by the peek.
+func stdinIsCharDevice() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // rewriteArg translates a into its container-side equivalent for two
 // shapes CLI tool arguments actually take: a bare path (the whole
 // argument is the path, e.g. a positional filename or a value in its own
@@ -215,10 +227,14 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 	// is speaking LSP's Content-Length-framed JSON-RPC, or this is a
 	// plain CLI invocation (e.g. a formatter piping a buffer through
 	// stdin/stdout with no framing). Whichever branch runs below still
-	// sees these exact bytes - Peek doesn't lose them.
+	// sees these exact bytes - Peek doesn't lose them. Not done on a
+	// terminal: see stdinIsCharDevice.
 	stdinReader := bufio.NewReader(os.Stdin)
-	peeked, _ := stdinReader.Peek(len(contentLengthPrefix))
-	isLSP := strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+	isLSP := false
+	if !stdinIsCharDevice() {
+		peeked, _ := stdinReader.Peek(len(contentLengthPrefix))
+		isLSP = strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+	}
 
 	if !isLSP {
 		return execCLI(engine, binaryName, cmd, stdinReader)
@@ -371,13 +387,24 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 // wedged formatter can't be left running or orphaned.
 func execCLI(engine container.Engine, binaryName string, cmd *exec.Cmd, stdin io.Reader) (int, error) {
 	engineBin := engine.Bin
-	cmd.Stdin = stdin
+	// stdin goes through a pipe we feed ourselves, not through cmd.Stdin:
+	// with a reader that is not an *os.File, cmd.Wait waits for os/exec's
+	// own copy goroutine, which on a terminal stays blocked in Read until
+	// someone types - so a tool that finished long ago would not return.
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return 1, err
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("starting %s exec: %w", engineBin, err)
 	}
+	go func() {
+		_, _ = io.Copy(stdinPipe, stdin)
+		_ = stdinPipe.Close()
+	}()
 
 	done := make(chan struct{})
 	sigCh := make(chan os.Signal, 1)
