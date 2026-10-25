@@ -14,13 +14,40 @@ import (
 	"strings"
 )
 
+// Limits on what ReadMessage accepts. One side of the pipe is a language
+// server running in a container, which is not trusted: without limits a
+// header line that never ends, or a huge Content-Length, would make this
+// process eat memory. Real headers are a few dozen bytes, and real
+// messages (a full semantic-tokens answer, a big didOpen) are far below
+// the body limit. Vars so tests can lower them.
+var (
+	maxHeaderLine = 8 << 10
+	maxBodyBytes  = 256 << 20
+)
+
+// readHeaderLine is r.ReadString('\n') with a limit on the line's length.
+func readHeaderLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > maxHeaderLine {
+			return "", fmt.Errorf("header line over %d bytes", maxHeaderLine)
+		}
+		if err == bufio.ErrBufferFull {
+			continue // a longer line than the buffer: keep reading, within the limit
+		}
+		return string(line), err
+	}
+}
+
 // ReadMessage reads one Content-Length delimited message from r and returns
 // its raw body bytes (headers stripped). Returns io.EOF when the stream is
 // cleanly closed before any header bytes are read.
 func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	contentLength := -1
 	for {
-		line, err := r.ReadString('\n')
+		line, err := readHeaderLine(r)
 		if err != nil {
 			if err == io.EOF && line == "" {
 				return nil, io.EOF
@@ -34,8 +61,8 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
 			v := strings.TrimSpace(line[len("content-length:"):])
 			n, err := strconv.Atoi(v)
-			if err != nil {
-				return nil, fmt.Errorf("bad Content-Length header %q: %w", v, err)
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("bad Content-Length header %q", v)
 			}
 			contentLength = n
 		}
@@ -45,11 +72,20 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	if contentLength < 0 {
 		return nil, fmt.Errorf("message with no Content-Length header")
 	}
-	body := make([]byte, contentLength)
-	if _, err := io.ReadFull(r, body); err != nil {
+	if contentLength > maxBodyBytes {
+		return nil, fmt.Errorf("message of %d bytes is over the %d byte limit", contentLength, maxBodyBytes)
+	}
+	// Read what actually arrives instead of allocating the announced
+	// length up front: the header is a claim, not yet a delivery.
+	var body bytes.Buffer
+	body.Grow(min(contentLength, 1<<20))
+	if _, err := io.CopyN(&body, r, int64(contentLength)); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF // the header promised more than came
+		}
 		return nil, err
 	}
-	return body, nil
+	return body.Bytes(), nil
 }
 
 // WriteMessage writes body to w with a freshly computed Content-Length

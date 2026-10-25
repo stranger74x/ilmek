@@ -3,6 +3,9 @@ package framing
 import (
 	"bufio"
 	"bytes"
+	"io"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +44,88 @@ func TestPumpRecomputesContentLength(t *testing.T) {
 	want := `{"uri":"file:///a/much/longer/path"}`
 	if string(got) != want {
 		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestReadMessageLargeBody(t *testing.T) {
+	// Bigger than the up-front allocation, to cover the growing path.
+	body := bytes.Repeat([]byte("x"), 3<<20)
+	var buf bytes.Buffer
+	if err := WriteMessage(&buf, body); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadMessage(bufio.NewReader(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Errorf("a %d byte body came back as %d bytes", len(body), len(got))
+	}
+}
+
+func TestReadMessageRejectsHugeContentLengthWithoutAllocating(t *testing.T) {
+	// Regression test: the announced length used to be allocated up
+	// front, so one header line from the container could claim gigabytes.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: 2000000000\r\n\r\nx")))
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("expected a limit error, got %v", err)
+	}
+	if grown := after.TotalAlloc - before.TotalAlloc; grown > 10<<20 {
+		t.Errorf("rejecting the header allocated %d MB", grown>>20)
+	}
+}
+
+func TestReadMessageBodyLimitIsConfigurable(t *testing.T) {
+	old := maxBodyBytes
+	maxBodyBytes = 10
+	defer func() { maxBodyBytes = old }()
+
+	if _, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: 11\r\n\r\n01234567890"))); err == nil {
+		t.Error("11 bytes should be over a 10 byte limit")
+	}
+	if _, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: 10\r\n\r\n0123456789"))); err != nil {
+		t.Errorf("10 bytes should be fine: %v", err)
+	}
+}
+
+func TestReadMessageRejectsEndlessHeaderLine(t *testing.T) {
+	// A header line that never ends must stop at the limit, not at
+	// the end of memory.
+	endless := io.MultiReader(strings.NewReader("Content-Length: "), strings.NewReader(strings.Repeat("9", 64<<10)))
+	_, err := ReadMessage(bufio.NewReader(endless))
+	if err == nil || !strings.Contains(err.Error(), "header line") {
+		t.Fatalf("expected a header line error, got %v", err)
+	}
+}
+
+func TestReadMessageRejectsNegativeContentLength(t *testing.T) {
+	_, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: -5\r\n\r\n")))
+	if err == nil || !strings.Contains(err.Error(), "Content-Length") {
+		t.Fatalf("expected a bad Content-Length error, got %v", err)
+	}
+}
+
+func TestReadMessageTruncatedBody(t *testing.T) {
+	_, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: 10\r\n\r\nabc")))
+	if err != io.ErrUnexpectedEOF {
+		t.Fatalf("got %v, want io.ErrUnexpectedEOF", err)
+	}
+	// Nothing at all after the header is just as truncated, not a clean end.
+	_, err = ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: 10\r\n\r\n")))
+	if err != io.ErrUnexpectedEOF {
+		t.Fatalf("got %v, want io.ErrUnexpectedEOF", err)
+	}
+}
+
+func TestReadMessageLongButAllowedHeaderLine(t *testing.T) {
+	// Longer than bufio's default buffer, shorter than the limit: an
+	// unknown header with a long value must not break the message.
+	in := "X-Long: " + strings.Repeat("a", 6000) + "\r\nContent-Length: 2\r\n\r\n{}"
+	got, err := ReadMessage(bufio.NewReader(strings.NewReader(in)))
+	if err != nil || string(got) != "{}" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }
