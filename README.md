@@ -74,10 +74,17 @@ env var (see `universal-compose.yaml`'s comments) so the compose file's
 own bind-mount target can use the exact same value.
 
 If a name is defined in more than one form, the more explicit one wins
-(block/expanded over quick form). If the same binary name is defined in
-both `definitions.toml` and a project's `.lsp-adapter.toml`, **the
-project-specific entry overrides the universal one** (regardless of
-which form either uses).
+(block/expanded over quick form). The same name in two different sections
+of one file is an error (there is no order between sections to decide it).
+If the same binary name is defined in both `definitions.toml` and a
+project's `.lsp-adapter.toml`, **the project-specific entry overrides the
+universal one** (regardless of which form either uses).
+
+These files are read by a small parser of our own, not a full TOML one:
+`#` comments, double-quoted strings and arrays of them (also spread over
+several lines). A key set twice, a section opened twice, single-quoted
+strings, numbers or anything else it does not understand is an error with
+the line number, never a guess.
 
 ## Install
 
@@ -117,7 +124,8 @@ lsp-adapter down                   # stop the universal container for this proje
 `run` execs straight into the editor process (not fork/wait) - no
 lsp-adapter process is left behind, nothing to leak. Only the editor's own
 PATH gets `~/.config/lsp-adapter/shims` prepended; your host PATH is never
-touched. The `--` before the command is optional (`run helix .` and
+touched. A `run` started from inside another one (a terminal in the
+editor, say) replaces the outer project's root with its own. The `--` before the command is optional (`run helix .` and
 `run -- helix .` are the same); `--project DIR` is only recognized before
 the command, so anything after it - including a `--project` of the
 editor's own - reaches the editor untouched.
@@ -275,6 +283,55 @@ materialized and rewritten to its cache path. All matching is
 path-segment-aware (`/workspace` never matches `/workspace2`) - see
 `internal/pathmap`; the materialize hook lives in `internal/matcache`.
 
+## How the messages are rewritten
+
+Rewriting looks for `file://` URIs directly in the raw message body
+(`internal/rewrite`) instead of doing a full JSON parse - but not via a
+naive regex/quote search either: JSON string boundaries are scanned
+escape-aware (an escaped quote/backslash in a neighboring field can't
+split the string in the wrong place), the matched literal is
+decoded/encoded with `encoding/json` (every JSON escape rule applied
+correctly), and a match only fires when a JSON string starts EXACTLY with
+`"file://` - so a stray mention of "file://..." in the middle of hover or
+documentation text is never mistaken for a path and rewritten. That quote
+has to be a real opening quote: the tail of an escaped quote (`\"file://`,
+as in a server's log line `directory="file:///x"` or in a source file's own
+string literal) is skipped, and a string carrying a raw control character
+(newline, tab, NUL) is never treated as a URI - a real one cannot.
+Content-Length is recomputed after every rewrite (`internal/framing`). The
+reader refuses header lines over 8 KiB and messages over 256 MiB: one end
+of the pipe is a language server in a container, which is not trusted, and
+the body is read as it arrives rather than allocated from the announced
+length.
+
+Only the part of a path that the mapping replaces is written fresh. The
+rest of the URI keeps the spelling its sender gave it (clients and servers
+disagree about which characters to percent-encode, so `(` stays `(` and
+`%5B` stays `%5B`), and a URI with nothing to translate keeps its exact
+bytes.
+
+Full JSON parse + remarshal was deliberately not adopted: LSP message IDs
+(the `id` field) must survive request/response correlation exactly, but
+generic JSON decoding (into `interface{}`) turns every number into
+`float64` - a silent precision-loss risk for integer IDs above 2^53. It
+also scrambles map key order on remarshal. The anchor+escape-aware
+approach above already closes off the actual risk a full parse would catch
+(false-positive URI matches), and only touches messages that actually
+contain `file://` rather than every message - so this was the practical
+choice.
+
+The same message body pass also handles one unrelated fix: on a
+session's first editor→LSP message (the `initialize` request), its
+`processId` field is rewritten to `null`. Several Node-based LSP servers
+poll that PID as a liveness check on their client; since the editor's PID
+doesn't exist in the container's PID namespace, the check always fails
+and the server silently exits within seconds, mistaking itself for
+orphaned. `null` disables that check entirely (the shim already owns the
+process's lifecycle), and only needs doing once per session - see
+`internal/rewrite`'s `StripProcessID` and the flag guarding it in `Body`
+(a plain package variable, on purpose: every session is its own OS process,
+see "Not done" below, so there is no other session to share it with).
+
 ## Fast fetching of out-of-project files (the in-container agent)
 
 Fetching a file with `podman cp` costs one engine process per file: about
@@ -340,41 +397,6 @@ lsp-adapter clean   # removes all of /tmp/lsp-adapter-cache, across every projec
 
 No automatic eviction (a reboot clears `/tmp` anyway, but you don't have
 to wait for one) - run it once whenever a dev session wraps up.
-
-Rewriting looks for `file://` URIs directly in the raw message body
-(`internal/rewrite`) instead of doing a full JSON parse - but not via a
-naive regex/quote search either: JSON string boundaries are scanned
-escape-aware (an escaped quote/backslash in a neighboring field can't
-split the string in the wrong place), the matched literal is
-decoded/encoded with `encoding/json` (every JSON escape rule applied
-correctly), and a match only fires when a JSON string starts EXACTLY with
-`"file://` - so a stray mention of "file://..." in the middle of hover or
-documentation text is never mistaken for a path and rewritten. That quote
-has to be a real opening quote: the tail of an escaped quote (`\"file://`,
-as in a server's log line `directory="file:///x"` or in a source file's own
-string literal) is skipped, and a string carrying a raw control character
-(newline, tab, NUL) is never treated as a URI - a real one cannot.
-Content-Length is recomputed after every rewrite (`internal/framing`).
-
-Full JSON parse + remarshal was deliberately not adopted: LSP message IDs
-(the `id` field) must survive request/response correlation exactly, but
-generic JSON decoding (into `interface{}`) turns every number into
-`float64` - a silent precision-loss risk for integer IDs above 2^53. It
-also scrambles map key order on remarshal. The anchor+escape-aware
-approach above already closes off the actual risk a full parse would catch
-(false-positive URI matches), and only touches messages that actually
-contain `file://` rather than every message - so this was the practical
-choice.
-
-The same message body pass also handles one unrelated fix: on a
-session's first editor→LSP message (the `initialize` request), its
-`processId` field is rewritten to `null`. Several Node-based LSP servers
-poll that PID as a liveness check on their client; since the editor's PID
-doesn't exist in the container's PID namespace, the check always fails
-and the server silently exits within seconds, mistaking itself for
-orphaned. `null` disables that check entirely (the shim already owns the
-process's lifecycle), and only needs doing once per session - see
-`internal/rewrite`'s `StripProcessID` and the flag guarding it in `Body`.
 
 ## Working directory
 
@@ -495,13 +517,14 @@ the cache directory when it ends: no odd file names, no empty or
 world-readable directories, no leftover temp files, nothing written outside
 the cache. A set of realistic language-server messages (log text quoting a
 URI, definitions, diagnostics, hostile references, 300-file answers) runs
-through the whole pipeline. The two parsers that read untrusted input have
-fuzz tests, which run their seed cases in every `go test` and can be run
-longer on demand:
+through the whole pipeline. The parsers that read untrusted or
+hand-written input have fuzz tests, which run their seed cases in every
+`go test` and can be run longer on demand:
 
 ```sh
 go test -fuzz=FuzzBody -fuzztime=60s ./internal/rewrite
 go test -fuzz=FuzzReadTarEntry -fuzztime=60s ./internal/matcache
+go test -fuzz=FuzzParse -fuzztime=60s ./internal/config
 ```
 
 For the agent: it and the plain `podman cp` path must agree on every kind of
@@ -596,12 +619,21 @@ shaped this way, not just trying to use it:
 
 ## Not done / deliberately left out
 
+- **No daemon, no long-lived broker - decided, not postponed.** Every
+  session (every shim, every agent) is its own OS process that starts and
+  ends with the editor's request. A daemon would be a real source of power
+  (things shared between sessions), but it would also make us responsible
+  for much that the operating system now does for free: cleaning up when a
+  session ends or crashes, keeping sessions apart, having no state that can
+  go stale, and keeping a running daemon and freshly built shims in step.
+  The simple model is the choice, so new features are built inside it.
 - No env-var expansion in `definitions.toml`/`.lsp-adapter.toml` beyond
   what's documented above.
 - Docker support exists in the code path (`oci_engine = "docker"`) but
   has only actually been tested with podman.
-- The `Content-Type` header is read on the LSP side but never acted on
-  (in practice no implementation sends anything but UTF-8).
+- The `Content-Type` header is dropped when a message is re-framed (only
+  `Content-Length` is written); in practice no implementation sends
+  anything but UTF-8.
 - The agent is only used for LSP sessions on a Linux container with an
   executable `/tmp`; anywhere else the (slower) `podman cp` path is the
   whole story. It has only been exercised against a fake engine and real
