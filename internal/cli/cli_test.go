@@ -243,3 +243,47 @@ func TestVersionStringShape(t *testing.T) {
 		t.Errorf("versionString() = %q", v)
 	}
 }
+
+func TestEditorEnv(t *testing.T) {
+	const shims = "/home/u/.config/lsp-adapter/shims"
+	tests := []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{
+			"adds both when missing",
+			[]string{"HOME=/home/u"},
+			[]string{"HOME=/home/u", "PATH=" + shims, "LSP_ADAPTER_PROJECT_ROOT=/p"},
+		},
+		{
+			"puts the shims in front of PATH",
+			[]string{"PATH=/usr/bin:/bin", "HOME=/home/u"},
+			[]string{"PATH=" + shims + ":/usr/bin:/bin", "HOME=/home/u", "LSP_ADAPTER_PROJECT_ROOT=/p"},
+		},
+		{
+			// Regression test: the old entry used to stay, in front of the
+			// new one, and that is the one programs see.
+			"replaces a root inherited from an outer run",
+			[]string{"LSP_ADAPTER_PROJECT_ROOT=/outer", "PATH=" + shims + ":/usr/bin"},
+			[]string{"PATH=" + shims + ":/usr/bin", "LSP_ADAPTER_PROJECT_ROOT=/p"},
+		},
+		{
+			"does not repeat the shims dir when nested",
+			[]string{"PATH=" + shims},
+			[]string{"PATH=" + shims, "LSP_ADAPTER_PROJECT_ROOT=/p"},
+		},
+		{
+			"a similar directory name is not the shims dir",
+			[]string{"PATH=" + shims + "-old:/bin"},
+			[]string{"PATH=" + shims + ":" + shims + "-old:/bin", "LSP_ADAPTER_PROJECT_ROOT=/p"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := editorEnv(tt.env, shims, "/p"); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("editorEnv() =\n  %q\nwant\n  %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -511,30 +511,44 @@ func cmdRun(args []string) error {
 		return fmt.Errorf("resolving %q: %w", rest[0], err)
 	}
 
-	env := os.Environ()
-	env = append(env, "LSP_ADAPTER_PROJECT_ROOT="+project)
-	env = setPathPrepend(env, shimsDir)
-
-	return syscall.Exec(editorPath, rest, env)
+	return syscall.Exec(editorPath, rest, editorEnv(os.Environ(), shimsDir, project))
 }
 
-// setPathPrepend returns env with PATH set to shimsDir:<existing PATH>,
-// replacing any existing PATH entry (there should be exactly one).
-func setPathPrepend(env []string, shimsDir string) []string {
-	found := false
-	out := make([]string, 0, len(env)+1)
+// editorEnv returns env as the editor should see it: the shims dir at the
+// front of PATH, and LSP_ADAPTER_PROJECT_ROOT set to project.
+//
+// An inherited project root has to be replaced, not just followed by a
+// new one: a `run` started from inside another one (say, from a terminal
+// in the editor) inherits the outer project's root, and when a name
+// appears twice in an environment, programs see the FIRST entry - so the
+// shims would keep working on the outer project. PATH likewise gets the
+// shims dir only once, however deeply `run` is nested.
+func editorEnv(env []string, shimsDir, project string) []string {
+	const rootKey = "LSP_ADAPTER_PROJECT_ROOT="
+	front := shimsDir + string(os.PathListSeparator)
+	pathSet := false
+	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
-		if len(kv) >= 5 && kv[:5] == "PATH=" {
-			out = append(out, "PATH="+shimsDir+string(os.PathListSeparator)+kv[5:])
-			found = true
+		switch {
+		case strings.HasPrefix(kv, rootKey):
+			continue // replaced below
+		case strings.HasPrefix(kv, "PATH="):
+			if !pathSet {
+				pathSet = true
+				if rest := kv[len("PATH="):]; rest == shimsDir || strings.HasPrefix(rest, front) {
+					out = append(out, kv) // already there
+				} else {
+					out = append(out, "PATH="+front+rest)
+				}
+			}
 			continue
 		}
 		out = append(out, kv)
 	}
-	if !found {
+	if !pathSet {
 		out = append(out, "PATH="+shimsDir)
 	}
-	return out
+	return append(out, rootKey+project)
 }
 
 // cmdClean removes every cached out-of-project file materialized by the
