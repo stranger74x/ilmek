@@ -1,7 +1,7 @@
 package matcache
 
 import (
-	"archive/tar" // tests only: the streams below are made by the standard library's writer
+	"archive/tar"
 	"bytes"
 	"io"
 	"strings"
@@ -42,15 +42,14 @@ func TestReadTarEntryRegularFiles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := tarStream(t, &tar.Header{Typeflag: tar.TypeReg, Name: "file.go", Mode: 0o644, Size: int64(len(tc.content)), Format: tc.format}, tc.content)
-			r := bytes.NewReader(data)
-			e, err := readTarEntry(r)
+			e, err := readTarEntry(bytes.NewReader(data))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if e.typeflag != '0' || e.size != int64(len(tc.content)) {
 				t.Fatalf("entry = %+v", e)
 			}
-			got, err := io.ReadAll(io.LimitReader(r, e.size))
+			got, err := io.ReadAll(io.LimitReader(e.body, e.size))
 			if err != nil || string(got) != tc.content {
 				t.Fatalf("content = %q, %v; want %q", got, err, tc.content)
 			}
@@ -64,17 +63,36 @@ func TestReadTarEntryLongNamesDoNotGetInTheWay(t *testing.T) {
 	name := strings.Repeat("d/", 150) + "file.go"
 	for _, f := range []tar.Format{tar.FormatPAX, tar.FormatGNU} {
 		data := tarStream(t, &tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: 4, Format: f}, "data")
-		r := bytes.NewReader(data)
-		e, err := readTarEntry(r)
+		e, err := readTarEntry(bytes.NewReader(data))
 		if err != nil {
 			t.Fatalf("format %v: %v", f, err)
 		}
 		if e.typeflag != '0' || e.size != 4 {
 			t.Fatalf("format %v: entry = %+v", f, e)
 		}
-		if got, _ := io.ReadAll(io.LimitReader(r, 4)); string(got) != "data" {
+		if got, _ := io.ReadAll(io.LimitReader(e.body, 4)); string(got) != "data" {
 			t.Fatalf("format %v: content = %q", f, got)
 		}
+	}
+}
+
+func TestReadTarEntrySkipsGlobalHeader(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 2}); err != nil {
+		t.Fatal(err)
+	}
+	tw.Write([]byte("ok"))
+	tw.Close()
+	e, err := readTarEntry(&buf)
+	if err != nil || e.typeflag != '0' || e.size != 2 {
+		t.Fatalf("entry = %+v, err = %v", e, err)
+	}
+	if got, _ := io.ReadAll(io.LimitReader(e.body, 2)); string(got) != "ok" {
+		t.Errorf("content = %q", got)
 	}
 }
 
@@ -162,41 +180,6 @@ func fixTarChecksum(blk []byte) {
 	copy(blk[148:156], s)
 }
 
-func TestParsePAX(t *testing.T) {
-	recs, err := parsePAX([]byte("18 linkpath=a/b.h\n13 size=1234\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if recs["linkpath"] != "a/b.h" || recs["size"] != "1234" {
-		t.Errorf("records = %v", recs)
-	}
-	for _, bad := range []string{"x", "5 a\n", "99 a=b\n", "7 a=b", "7 ab\n\n"} {
-		if _, err := parsePAX([]byte(bad)); err == nil {
-			t.Errorf("parsePAX(%q) succeeded", bad)
-		}
-	}
-}
-
-func TestParseTarNumber(t *testing.T) {
-	for _, tc := range []struct {
-		in   []byte
-		want int64
-		ok   bool
-	}{
-		{[]byte("0000644\x00"), 0o644, true},
-		{[]byte("   755 \x00"), 0o755, true},
-		{[]byte("\x00\x00\x00\x00"), 0, true},
-		{[]byte("\x80\x00\x00\x00\x00\x00\x00\x01\x00"), 256, true}, // base-256
-		{[]byte("\xc0\x00"), 0, false},                              // negative
-		{[]byte("9999"), 0, false},                                  // not octal
-	} {
-		got, err := parseTarNumber(tc.in)
-		if (err == nil) != tc.ok || (tc.ok && got != tc.want) {
-			t.Errorf("parseTarNumber(%q) = %d, %v", tc.in, got, err)
-		}
-	}
-}
-
 // FuzzReadTarEntry: whatever bytes arrive from the engine - which relays
 // them from a container we do not trust - the reader must return an error
 // or a sane entry, and never panic, hang or allocate without bound.
@@ -221,8 +204,14 @@ func FuzzReadTarEntry(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		e, err := readTarEntry(bytes.NewReader(data))
-		if err == nil && e.size < 0 {
+		if err != nil {
+			return
+		}
+		if e.size < 0 {
 			t.Fatalf("negative size %d accepted", e.size)
 		}
+		// Reading the content must neither panic nor hang, whatever size
+		// the header claims.
+		_, _ = io.CopyN(io.Discard, e.body, min(e.size, 1<<20))
 	})
 }

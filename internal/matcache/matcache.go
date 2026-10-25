@@ -29,8 +29,7 @@
 // So the engine is never given a host path to write to. `cp <ctr>:<path> -`
 // streams a tar archive to this process, which accepts exactly one regular
 // file from it (nothing else: not a directory, not a device, not a second
-// entry, nothing over maxFileBytes; see tarfirst.go for why that reader is
-// hand-rolled), and writes it itself, to a temporary
+// entry, nothing over maxFileBytes), and writes it itself, to a temporary
 // file inside the cache root that is then renamed into place. The path is
 // cleaned lexically first (".." can't climb out of the root, and "/" or a
 // directory can't turn into "copy the whole container"), and checked to
@@ -61,6 +60,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -290,7 +290,7 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		if entry.size > maxFileBytes {
 			return "", fmt.Errorf("%s:%s is %d bytes, over the %d byte limit", c.container, src, entry.size, maxFileBytes)
 		}
-		return "", c.store(local, stdout, entry.size)
+		return "", c.store(local, entry.body, entry.size)
 	case '2': // symlink
 		target := entry.linkname
 		if !path.IsAbs(target) {
@@ -415,7 +415,7 @@ func (c *Cache) StartAgent() {
 			// Fetching still works through the engine, just slower - but a
 			// feature whose point is speed must not turn itself off silently.
 			// stderr is the editor's log for this language server.
-			fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v\n", c.engineBin, err)
+			fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
 			return
 		}
 		c.agent.Store(cl)
@@ -425,6 +425,20 @@ func (c *Cache) StartAgent() {
 			}
 		}
 	}()
+}
+
+// cgoHint is added to the "agent unavailable" line when this binary was
+// built with cgo enabled: then it may be dynamically linked, which is the
+// likeliest reason a copy of it will not run inside a container.
+func cgoHint() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range info.Settings {
+			if kv.Key == "CGO_ENABLED" && kv.Value == "1" {
+				return " (this build was made with cgo enabled and may be dynamically linked; build with CGO_ENABLED=0)"
+			}
+		}
+	}
+	return ""
 }
 
 func (c *Cache) startAgent() (*agent.Client, error) {
