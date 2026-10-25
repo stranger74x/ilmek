@@ -48,8 +48,8 @@ func Parse(r io.Reader) (Doc, error) {
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := stripComment(strings.TrimSpace(scanner.Text()))
+		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
@@ -82,7 +82,7 @@ func Parse(r io.Reader) (Doc, error) {
 				}
 				lineNo++
 				b.WriteString(" ")
-				b.WriteString(strings.TrimSpace(scanner.Text()))
+				b.WriteString(stripComment(strings.TrimSpace(scanner.Text())))
 			}
 			val = b.String()
 		} else {
@@ -94,6 +94,24 @@ func Parse(r io.Reader) (Doc, error) {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// stripComment removes a "# comment" from the end of line (or the whole
+// line, if it is only a comment). A '#' inside a double-quoted string is
+// part of the string, not a comment.
+func stripComment(line string) string {
+	inString := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inString && c == '\\' {
+			i++ // skip the escaped byte
+		} else if c == '"' {
+			inString = !inString
+		} else if c == '#' && !inString {
+			return strings.TrimSpace(line[:i])
+		}
+	}
+	return line
 }
 
 func unquote(v string) string {

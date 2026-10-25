@@ -315,3 +315,39 @@ func TestMixedShorthandAndSectionsForDifferentNames(t *testing.T) {
 		t.Fatalf("expected 2 routes, got %d: %+v", len(routes), routes)
 	}
 }
+
+func TestParseCommentsAfterValues(t *testing.T) {
+	// Regression test: a "# comment" after a value used to end up inside
+	// the value (scalars) or make the array unreadable (arrays), even
+	// though the format's own documentation shows such comments.
+	doc, err := Parse(strings.NewReader(`
+[universal] # the shared container
+mount = "/workspace/{name}"   # where the project lands
+note = "keep # inside quotes"
+lsps = ["a", "b"]             # two of them
+more = [
+  # a comment on its own line
+  "c",  # and one after an element
+  "d",
+]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := doc.Get("universal", "mount"); got != "/workspace/{name}" {
+		t.Errorf("mount = %q", got)
+	}
+	if got, _ := doc.Get("universal", "note"); got != "keep # inside quotes" {
+		t.Errorf("note = %q", got)
+	}
+	for key, want := range map[string][]string{"lsps": {"a", "b"}, "more": {"c", "d"}} {
+		raw, _ := doc.Get("universal", key)
+		got, err := ParseArray(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s = %v, want %v", key, got, want)
+		}
+	}
+}
