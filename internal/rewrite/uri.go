@@ -106,8 +106,10 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 			// (a real one never carries a raw newline/tab/NUL) - pass
 			// through unchanged rather than guessing.
 			out.Write(literal)
+		} else if rewritten, changed := rewriteURI(uri, m, dir); changed {
+			out.Write(rewritten)
 		} else {
-			out.Write(rewriteURI(uri, m, dir))
+			out.Write(literal) // nothing to translate: keep the sender's exact bytes
 		}
 
 		i = end + 1
@@ -163,22 +165,25 @@ func findStringEnd(body []byte, from int) (int, bool) {
 
 // rewriteURI decodes a full "file://..." URI, translates its path per the
 // H/C/R mapper, and returns a freshly JSON-encoded (quoted, escaped)
-// literal ready to splice back into the message.
-func rewriteURI(uri string, m pathmap.Mapper, dir Direction) []byte {
+// literal ready to splice back into the message. It reports false when
+// there is nothing to translate; the caller then keeps the original bytes.
+//
+// Only the part of the path the mapper replaced is written fresh. The
+// rest keeps the spelling the sender gave it: LSP clients and servers
+// disagree about which characters to percent-encode (a Go server writes
+// "(" as %28, an editor leaves it alone), and changing it would hand either
+// side a URI that is not what it sent.
+func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 	const scheme = "file://"
 	rawPath := strings.TrimPrefix(uri, scheme)
 
-	path, wasEncoded := decodePercent(rawPath)
+	path, offs := decodePercent(rawPath)
 
 	// A raw newline, tab or NUL (possible here through %0A and friends) is
 	// not part of any real path: the URI is text, not a reference to a file.
 	// Leave it exactly as it came, and never hand it on as a path.
 	if hasControlChars(path) {
-		same, err := json.Marshal(uri)
-		if err != nil {
-			panic(err) // a plain Go string cannot fail to marshal
-		}
-		return same
+		return nil, false
 	}
 
 	var newPath string
@@ -187,28 +192,52 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) []byte {
 	} else {
 		newPath = m.ToHost(path)
 	}
+	if newPath == path {
+		return nil, false
+	}
 
-	newURI := scheme + encodePercent(newPath, wasEncoded)
+	// What the two paths still share at the end was not touched by the
+	// mapper (it replaces a leading part): keep its original spelling.
+	keep := commonSuffixLen(path, newPath)
+	tail := rawPath[len(path)-keep:] // no percent-encoding in rawPath: same positions
+	if offs != nil {
+		tail = rawPath[offs[len(path)-keep]:]
+	}
+	head := newPath[:len(newPath)-keep]
+	if offs != nil || strings.ContainsAny(head, " %#?") {
+		head = encodePercent(head)
+	}
 
-	encoded, err := json.Marshal(newURI)
+	encoded, err := json.Marshal(scheme + head + tail)
 	if err != nil {
-		// newURI is a plain Go string; Marshal on a string cannot fail.
+		// a plain Go string; Marshal on a string cannot fail.
 		panic(err)
 	}
-	return encoded
+	return encoded, true
+}
+
+// commonSuffixLen is the length of the longest common ending of a and b.
+func commonSuffixLen(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[len(a)-1-n] == b[len(b)-1-n] {
+		n++
+	}
+	return n
 }
 
 // decodePercent un-percent-encodes a URI path just enough to run prefix
-// matching against plain filesystem paths. It reports whether any
-// percent-encoding was actually present so encodePercent can decide whether
-// to re-encode (most paths have none, and skipping the round trip keeps
-// untouched bytes untouched).
-func decodePercent(raw string) (path string, wasEncoded bool) {
+// matching against plain filesystem paths. When anything was percent-
+// encoded it also returns offs, where offs[i] is the index in raw at which
+// decoded byte i starts (and offs[len(path)] is len(raw)); without any
+// percent sign offs is nil, since both strings are then the same.
+func decodePercent(raw string) (path string, offs []int) {
 	if !strings.Contains(raw, "%") {
-		return raw, false
+		return raw, nil
 	}
 	var b strings.Builder
+	offs = make([]int, 0, len(raw)+1)
 	for i := 0; i < len(raw); i++ {
+		offs = append(offs, i)
 		if raw[i] == '%' && i+2 < len(raw) {
 			if hi, ok := hexVal(raw[i+1]); ok {
 				if lo, ok := hexVal(raw[i+2]); ok {
@@ -220,18 +249,16 @@ func decodePercent(raw string) (path string, wasEncoded bool) {
 		}
 		b.WriteByte(raw[i])
 	}
-	return b.String(), true
+	offs = append(offs, len(raw))
+	return b.String(), offs
 }
 
-func encodePercent(path string, wasEncoded bool) string {
-	if !wasEncoded {
-		return path
-	}
+// encodePercent percent-encodes path, keeping the common unreserved and
+// path-safe characters literal.
+func encodePercent(path string) string {
 	var b strings.Builder
 	for i := 0; i < len(path); i++ {
 		c := path[i]
-		// keep the common unreserved/path-safe set literal; percent-encode
-		// the rest, matching what editors/LSP servers already emit.
 		if isPathSafe(c) {
 			b.WriteByte(c)
 		} else {

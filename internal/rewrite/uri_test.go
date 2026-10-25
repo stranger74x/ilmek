@@ -301,3 +301,68 @@ func TestBodyPercentEncodedControlCharsAreNotPaths(t *testing.T) {
 		t.Errorf("Materialize called for non-paths: %q", *calls)
 	}
 }
+
+// A URI is only rewritten where the path mapping changes it. The rest keeps
+// the spelling its sender gave it - clients and servers disagree about which
+// characters to percent-encode, and either would get back a URI that is not
+// what it sent.
+func TestBodyKeepsSpellingOfTheUnchangedPart(t *testing.T) {
+	m := pathmap.New("/home/u/My Projects", "/workspace/x", "/cache/c")
+	cases := []struct {
+		name, in, dir, want string
+	}{
+		{
+			"parentheses stay literal next to an encoded space",
+			`{"uri":"file:///home/u/My%20Projects/app/(auth)/a%20b.go"}`, "c",
+			`{"uri":"file:///workspace/x/app/(auth)/a%20b.go"}`,
+		},
+		{
+			"encoded brackets stay encoded, parentheses stay literal",
+			`{"uri":"file:///workspace/x/(g)/%5Bid%5D.go"}`, "h",
+			`{"uri":"file:///home/u/My%20Projects/(g)/%5Bid%5D.go"}`,
+		},
+		{
+			"a stray percent sign is not turned into %25",
+			`{"uri":"file:///workspace/x/100%.go"}`, "h",
+			`{"uri":"file:///home/u/My%20Projects/100%.go"}`,
+		},
+		{
+			"a new prefix that needs it is encoded even if the sender wrote no percent",
+			`{"uri":"file:///workspace/x/a.go"}`, "h",
+			`{"uri":"file:///home/u/My%20Projects/a.go"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := ToContainer
+			if tc.dir == "h" {
+				dir = ToHost
+			}
+			if got := string(Body([]byte(tc.in), m, dir)); got != tc.want {
+				t.Errorf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBodyLeavesUntranslatedURIsByteIdentical(t *testing.T) {
+	m := pathmap.New("/home/u/proj", "/workspace", "/cache/c")
+	for _, in := range []string{
+		`{"uri":"file:///usr/include/a%20b(c)&.h"}`, // not under H or R: nothing to translate
+		`{"uri":"file:///usr\/include\/x.h"}`,       // JSON escapes the sender chose
+		`{"uri":"file:///a%0Ab"}`,                   // not a path at all
+	} {
+		if got := string(Body([]byte(in), m, ToContainer)); got != in {
+			t.Errorf("changed:\n in: %s\nout: %s", in, got)
+		}
+	}
+}
+
+func TestBodyRoundTripKeepsAnInProjectURI(t *testing.T) {
+	m := pathmap.New("/home/u/proj", "/workspace/proj", "/cache/c")
+	in := `{"uri":"file:///home/u/proj/src/(app)/%5Bid%5D/page%20x(1).tsx"}`
+	back := Body(Body([]byte(in), m, ToContainer), m, ToHost)
+	if string(back) != in {
+		t.Errorf("round trip changed it:\n in: %s\nout: %s", in, back)
+	}
+}
