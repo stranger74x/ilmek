@@ -9,12 +9,12 @@ go 1.25.0
 //   go get -tool github.com/nametake/golangci-lint-langserver@latest
 //
 // golangci-lint itself is NOT here - it's installed from its official
-// prebuilt binary release (dev-entrypoint.sh), not built from source
+// prebuilt binary release (dev-sync-tools.sh), not built from source
 // via go install: `go install` pulls its full source tree plus every
 // analyzer's own dependencies into GOMODCACHE and compiles all of it
 // just for one binary, where the release asset is already-linked and
 // self-contained - also golangci-lint's own documented preferred
-// install method. See dev-entrypoint.sh to bump its pinned version.
+// install method. See dev-sync-tools.sh to bump its pinned version.
 //
 // gopls deliberately lives in its own sibling module (../gopls) instead
 // of here - see that module's go.mod for why.
