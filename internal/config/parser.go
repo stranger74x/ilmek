@@ -27,7 +27,7 @@ import (
 
 // Doc is a parsed config file: section name -> key -> raw value.
 // The top-level (pre-section) keys live under the "" section. Array
-// values (see array.go) are stored as their raw, unparsed "[...]" text -
+// values (see ParseArray) are stored as their raw, unparsed "[...]" text -
 // callers that expect an array call ParseArray on the value themselves.
 type Doc map[string]map[string]string
 
@@ -125,9 +125,6 @@ func unquote(v string) string {
 	return v
 }
 
-// ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
-// in a Doc by Parse) into its string elements. Trailing commas and blank
-// entries are ignored, matching common hand-edited TOML-array habits.
 // ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
 // in a Doc by Parse) into its string elements. Trailing commas and blank
 // entries are ignored, matching common hand-edited TOML-array habits.

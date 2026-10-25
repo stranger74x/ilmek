@@ -23,14 +23,14 @@ const prefix = "lsp-universal-"
 //
 // Shape: lsp-universal-<slug>-<8 hex chars of sha256(abs path)>
 //
-// Uniqueness is guaranteed by the hash suffix alone: it's sha256 of the
-// full absolute path, so any two distinct paths get different 8-hex
-// suffixes no matter what their basenames look like or how the slug below
-// normalizes them. Two projects can never end up with the same container
-// name just because their basenames slugify to the same (or an empty)
-// string - unlike a naming scheme that relied on the slug alone for
-// uniqueness, where e.g. two non-ASCII basenames that both fully collapse
-// under an ASCII-only filter would collide.
+// Uniqueness comes from the hash suffix alone: it's sha256 of the full
+// absolute path (8 hex characters, so 32 bits: two different paths clash
+// only by a 1 in 4 billion chance), no matter what their basenames look
+// like or how the slug below normalizes them. Two projects can never end
+// up with the same container name just because their basenames slugify to
+// the same (or an empty) string - unlike a naming scheme that relied on
+// the slug alone for uniqueness, where e.g. two non-ASCII basenames that
+// both fully collapse under an ASCII-only filter would collide.
 //
 // OCI container names are restricted to [a-zA-Z0-9][a-zA-Z0-9_.-]* (no
 // non-Latin letters at all), so the slug itself is necessarily ASCII-only
@@ -53,13 +53,12 @@ func UniversalContainer(projectRoot string) (string, error) {
 	return prefix + slug + "-" + short, nil
 }
 
-// slugify lowercases and keeps any Unicode letter/digit, collapsing
-// everything else (including runs of it) to a single '-'. OCI container
-// names are still restricted to [a-zA-Z0-9_.-], so non-Latin letters that
-// survive here are transliteration-free but ASCII-invalid on their own -
-// this function additionally strips them to their ASCII-safe subset for the
-// final name, falling back to "project" only if nothing safe survives at
-// all (the hash suffix still makes the full name unique regardless).
+// slugify lowercases s and keeps only its ASCII letters and digits,
+// collapsing everything else (runs of it too) into a single '-'. OCI
+// container names allow only [a-zA-Z0-9_.-], so non-Latin letters cannot
+// be kept. The result is cut to 32 characters, and is "project" when
+// nothing is left. It is only there to make names readable: the hash
+// suffix is what tells them apart.
 func slugify(s string) string {
 	var b strings.Builder
 	prevDash := false

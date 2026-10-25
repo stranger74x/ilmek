@@ -48,7 +48,7 @@ func (e Engine) IsRunning(containerName string) bool {
 	return err == nil
 }
 
-// composeCmd returns the argv for a compose invocation, preferring the
+// composeBin returns the argv prefix for a compose invocation, preferring the
 // engine's own built-in compose subcommand ("podman compose") which is
 // what modern podman ships; callers needing podman-compose specifically can
 // set LSP_ADAPTER_COMPOSE_BIN.
@@ -59,11 +59,6 @@ func (e Engine) composeBin() []string {
 	return []string{e.Bin, "compose"}
 }
 
-// ComposeUp starts (or ensures running) the service defined in
-// composeFile, using containerName as both the compose project name and
-// the injected LSP_ADAPTER_CONTAINER_NAME so the compose file can pin
-// container_name to it, and projectRoot injected as
-// LSP_ADAPTER_PROJECT_ROOT for the bind-mount source.
 // ComposeUp starts (or ensures running) the service defined in
 // composeFile, using containerName as both the compose project name and
 // the injected LSP_ADAPTER_CONTAINER_NAME so the compose file can pin
