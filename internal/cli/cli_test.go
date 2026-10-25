@@ -287,3 +287,54 @@ func TestEditorEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestHelpGoesToStdout(t *testing.T) {
+	// `lsp-adapter help | grep run` must work, so asked-for help is on
+	// stdout; a mistake (no command, unknown command) stays on stderr.
+	capture := func(f **os.File, run func() int) (string, int) {
+		t.Helper()
+		orig := *f
+		defer func() { *f = orig }()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		*f = w
+		code := run()
+		w.Close()
+		var buf bytes.Buffer
+		buf.ReadFrom(r)
+		return buf.String(), code
+	}
+
+	out, code := capture(&os.Stdout, func() int { return Run([]string{"help"}) })
+	if code != 0 || !strings.Contains(out, "lsp-adapter run") {
+		t.Errorf("help: code %d, stdout %q", code, out)
+	}
+	for _, args := range [][]string{nil, {"nonsense"}} {
+		var code int
+		out, _ = capture(&os.Stdout, func() int {
+			_, code = capture(&os.Stderr, func() int { return Run(args) })
+			return code
+		})
+		if code != 1 || out != "" {
+			t.Errorf("Run(%q): code %d, stdout %q (want 1 and nothing)", args, code, out)
+		}
+	}
+}
+
+func TestWriteIfMissingNeverOverwrites(t *testing.T) {
+	path := t.TempDir() + "/f.toml"
+	if err := writeIfMissing(path, "default\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeIfMissing(path, "default\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "mine\n" {
+		t.Errorf("file now %q", got)
+	}
+}

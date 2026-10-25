@@ -72,29 +72,20 @@ func (e Engine) composeBin() []string {
 // sides need to agree on where the project actually ends up inside the
 // container.
 func (e Engine) ComposeUp(composeFile, containerName, projectRoot string) error {
-	argv := append(e.composeBin(),
-		"-f", composeFile,
-		"-p", containerName,
-		"up", "-d",
-	)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(),
-		"LSP_ADAPTER_CONTAINER_NAME="+containerName,
-		"LSP_ADAPTER_PROJECT_ROOT="+projectRoot,
-		"LSP_ADAPTER_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
-	)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return e.compose(composeFile, containerName, projectRoot, "up", "-d")
 }
 
 // ComposeDown tears down the compose project started by ComposeUp.
 func (e Engine) ComposeDown(composeFile, containerName, projectRoot string) error {
-	argv := append(e.composeBin(),
-		"-f", composeFile,
-		"-p", containerName,
-		"down",
-	)
+	return e.compose(composeFile, containerName, projectRoot, "down")
+}
+
+// compose runs one compose subcommand for composeFile as project
+// containerName, with the three LSP_ADAPTER_* variables the compose file
+// can refer to. Up and down share it so they can never disagree about them.
+func (e Engine) compose(composeFile, containerName, projectRoot string, sub ...string) error {
+	argv := append(e.composeBin(), "-f", composeFile, "-p", containerName)
+	argv = append(argv, sub...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(),
 		"LSP_ADAPTER_CONTAINER_NAME="+containerName,

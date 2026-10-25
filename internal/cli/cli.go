@@ -27,7 +27,7 @@ import (
 
 func Run(args []string) int {
 	if len(args) == 0 {
-		printUsage()
+		printUsage(os.Stderr)
 		return 1
 	}
 	cmd, rest := args[0], args[1:]
@@ -50,11 +50,11 @@ func Run(args []string) int {
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
 	case "help", "-h", "--help":
-		printUsage()
+		printUsage(os.Stdout) // asked for, so on stdout: `lsp-adapter help | grep run` works
 		return 0
 	default:
 		fmt.Fprintf(os.Stderr, "lsp-adapter: unknown command %q\n\n", cmd)
-		printUsage()
+		printUsage(os.Stderr)
 		return 1
 	}
 	if err != nil {
@@ -64,8 +64,8 @@ func Run(args []string) int {
 	return 0
 }
 
-func printUsage() {
-	fmt.Fprint(os.Stderr, `lsp-adapter - transparent podman-exec LSP bridge
+func printUsage(w io.Writer) {
+	fmt.Fprint(w, `lsp-adapter - transparent podman-exec LSP bridge
 
 Usage:
   lsp-adapter init                          create ~/.config/lsp-adapter, default config and shims
@@ -168,33 +168,22 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(rootPath); os.IsNotExist(err) {
-		if err := os.WriteFile(rootPath, []byte(defaultRootConfig), 0o644); err != nil {
-			return err
-		}
-		fmt.Println("wrote", rootPath)
-	}
-
 	defsPath, err := config.DefinitionsPath()
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(defsPath); os.IsNotExist(err) {
-		if err := os.WriteFile(defsPath, []byte(defaultDefinitions), 0o644); err != nil {
-			return err
-		}
-		fmt.Println("wrote", defsPath)
-	}
-
 	composePath, err := config.UniversalComposePath()
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(composePath); os.IsNotExist(err) {
-		if err := os.WriteFile(composePath, []byte(defaultUniversalCompose), 0o644); err != nil {
+	for _, f := range []struct{ path, content string }{
+		{rootPath, defaultRootConfig},
+		{defsPath, defaultDefinitions},
+		{composePath, defaultUniversalCompose},
+	} {
+		if err := writeIfMissing(f.path, f.content); err != nil {
 			return err
 		}
-		fmt.Println("wrote", composePath)
 	}
 
 	names, err := config.AllKnownBinaryNames("")
@@ -211,6 +200,19 @@ func cmdInit(args []string) error {
 		}
 	}
 	fmt.Printf("%s ready (%d shim(s) in %s)\n", dir, len(names), shimsDir)
+	return nil
+}
+
+// writeIfMissing creates path with content unless it already exists (an
+// existing file is yours, and is never touched).
+func writeIfMissing(path, content string) error {
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return err
+	}
+	fmt.Println("wrote", path)
 	return nil
 }
 
