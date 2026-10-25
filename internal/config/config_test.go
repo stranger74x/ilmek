@@ -411,3 +411,88 @@ lsps = ["gopls"]
 		t.Fatal("expected an error: gopls is defined by [gopls] and by [dev]")
 	}
 }
+
+func TestArrayElementsMayContainCommasAndBrackets(t *testing.T) {
+	doc, err := Parse(strings.NewReader(`
+[s]
+one = ["a,b", "c"]
+many = [
+  "x]y",   # a ] inside a string is not the end
+  "p # q",
+  "z",
+]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string][]string{
+		"one":  {"a,b", "c"},
+		"many": {"x]y", "p # q", "z"},
+	} {
+		raw, _ := doc.Get("s", key)
+		got, err := ParseArray(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestParseRejectsWhatItWouldMisread(t *testing.T) {
+	for name, src := range map[string]string{
+		"key set twice":        "[s]\nmount = \"/a\"\nmount = \"/b\"\n",
+		"top-level key twice":  "clangd = \"a:/x\"\nclangd = \"b:/y\"\n",
+		"section twice":        "[s]\nmount = \"/a\"\n[s]\nlsps = [\"x\"]\n",
+		"array of tables":      "[[s]]\nmount = \"/a\"\n",
+		"empty section name":   "[]\nmount = \"/a\"\n",
+		"unterminated array":   "[s]\nlsps = [\"a\",\n",
+		"section header junk":  "[s] x\n",
+		"line without a value": "[s]\nmount\n",
+	} {
+		if _, err := Parse(strings.NewReader(src)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// FuzzParse: config files are hand-edited, so Parse and ParseArray must turn
+// any text into a result or an error - never a panic or a hang.
+// Run it for longer with: go test -fuzz=FuzzParse ./internal/config
+func FuzzParse(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		"# only a comment\n",
+		"clangd = \"my-dev:/src\"\n",
+		"[universal]\nmount = \"/w/{name}\"\nlsps = [\"a\", \"b\"]  # two\n",
+		"[s]\nlsps = [\n  \"a,b\",\n  \"x]y\",\n]\n",
+		"[s]\nlsps = [\"unterminated\n",
+		"[[s]]\n",
+		"k = \"\\\"\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		doc, err := Parse(strings.NewReader(src))
+		if err != nil {
+			return
+		}
+		for _, keys := range doc {
+			for _, raw := range keys {
+				_, _ = ParseArray(raw)
+			}
+		}
+		_, _ = routesFromDoc(doc)
+	})
+}
+
+func TestEscapedQuoteDoesNotEndTheString(t *testing.T) {
+	doc, err := Parse(strings.NewReader("k = \"say \\\"hi\\\" # not a comment\"  # a comment\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := doc.Get("", "k"); got != `say "hi" # not a comment` {
+		t.Errorf("k = %q", got)
+	}
+}

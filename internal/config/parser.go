@@ -13,6 +13,13 @@
 // arrays) inside optional section headers, so a hand-rolled parser keeps
 // the binary dependency-free (no module fetch needed at build time) and
 // the file format easy to hand-edit.
+//
+// What it does read, it reads the way TOML does: strings are double-quoted
+// (a comma, a '#' or a ']' inside quotes is part of the string), a '#'
+// outside quotes starts a comment, and a key set twice or a section opened
+// twice is an error. What it does not: single-quoted strings, numbers,
+// nested tables, arrays of tables - a file that uses them fails loudly
+// instead of being half-understood.
 package config
 
 import (
@@ -58,9 +65,13 @@ func Parse(r io.Reader) (Doc, error) {
 				return nil, fmt.Errorf("line %d: malformed section header %q", lineNo, line)
 			}
 			section = strings.TrimSpace(line[1 : len(line)-1])
-			if _, ok := doc[section]; !ok {
-				doc[section] = map[string]string{}
+			if section == "" || strings.HasPrefix(section, "[") {
+				return nil, fmt.Errorf("line %d: unsupported section header %q", lineNo, line)
 			}
+			if _, ok := doc[section]; ok {
+				return nil, fmt.Errorf("line %d: section [%s] appears twice", lineNo, section)
+			}
+			doc[section] = map[string]string{}
 			continue
 		}
 		eq := strings.Index(line, "=")
@@ -70,14 +81,18 @@ func Parse(r io.Reader) (Doc, error) {
 		key := strings.TrimSpace(line[:eq])
 		val := strings.TrimSpace(line[eq+1:])
 
-		if strings.HasPrefix(val, "[") && !strings.Contains(val, "]") {
+		if _, dup := doc[section][key]; dup {
+			return nil, fmt.Errorf("line %d: key %q is set twice", lineNo, key)
+		}
+
+		if strings.HasPrefix(val, "[") && !arrayClosed(val) {
 			// Multi-line array: keep consuming lines until the closing
 			// bracket shows up, joining them with a space. This is the
 			// only continuation form the parser supports - everything
 			// else stays strictly one key=value per line.
 			var b strings.Builder
 			b.WriteString(val)
-			for !strings.Contains(b.String(), "]") {
+			for !arrayClosed(b.String()) {
 				if !scanner.Scan() {
 					return nil, fmt.Errorf("line %d: unterminated array for key %q", lineNo, key)
 				}
@@ -97,22 +112,39 @@ func Parse(r io.Reader) (Doc, error) {
 	return doc, nil
 }
 
+// indexOutsideStrings returns the index of the first target byte in s that
+// is not inside a double-quoted string, or -1. Inside a string a backslash
+// escapes the next byte.
+func indexOutsideStrings(s string, target byte) int {
+	inString := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inString && c == '\\':
+			i++ // skip the escaped byte
+		case c == '"':
+			inString = !inString
+		case c == target && !inString:
+			return i
+		}
+	}
+	return -1
+}
+
 // stripComment removes a "# comment" from the end of line (or the whole
 // line, if it is only a comment). A '#' inside a double-quoted string is
 // part of the string, not a comment.
 func stripComment(line string) string {
-	inString := false
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if inString && c == '\\' {
-			i++ // skip the escaped byte
-		} else if c == '"' {
-			inString = !inString
-		} else if c == '#' && !inString {
-			return strings.TrimSpace(line[:i])
-		}
+	if i := indexOutsideStrings(line, '#'); i >= 0 {
+		return strings.TrimSpace(line[:i])
 	}
 	return line
+}
+
+// arrayClosed reports whether the closing bracket of an array that started
+// in s has been seen (a ']' inside a string does not count).
+func arrayClosed(s string) bool {
+	return indexOutsideStrings(s, ']') >= 0
 }
 
 func unquote(v string) string {
@@ -146,7 +178,17 @@ func ParseArray(raw string) ([]string, error) {
 	if inner == "" {
 		return nil, nil
 	}
-	parts := strings.Split(inner, ",")
+	// Split at commas outside strings only: an element may contain one.
+	var parts []string
+	for rest := inner; ; {
+		i := indexOutsideStrings(rest, ',')
+		if i < 0 {
+			parts = append(parts, rest)
+			break
+		}
+		parts = append(parts, rest[:i])
+		rest = rest[i+1:]
+	}
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
