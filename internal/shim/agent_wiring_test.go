@@ -71,16 +71,16 @@ func runSession(t *testing.T, stdin string, cache *matcache.Cache, engine contai
 	mapper := pathmap.New("/home/user/proj", "/workspace", matcache.Root("testcontainer"))
 	done := make(chan error, 1)
 	go func() {
-		_, err := exec_(engine, "testcontainer", "tool", nil, mapper, cache)
+		_, err := proxyExec(engine, "testcontainer", "tool", nil, mapper, cache)
 		done <- err
 	}()
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("exec_: %v", err)
+			t.Fatalf("proxyExec: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("exec_ did not return")
+		t.Fatal("proxyExec did not return")
 	}
 }
 

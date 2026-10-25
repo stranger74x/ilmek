@@ -109,12 +109,12 @@ func TestExecCLIPassthroughAndArgRewrite(t *testing.T) {
 	engine := container.New(bin)
 	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
 
-	code, err := exec_(engine, "testcontainer", "prettier",
+	code, err := proxyExec(engine, "testcontainer", "prettier",
 		[]string{"--stdin-filepath", "/home/user/proj/src/x.js", "--compile-commands-dir=/home/user/proj/build"}, mapper, nil)
 	stdoutWrite.Close()
 
 	if err != nil {
-		t.Fatalf("exec_ returned error: %v", err)
+		t.Fatalf("proxyExec returned error: %v", err)
 	}
 	if code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -154,7 +154,7 @@ func writeFakePodman(t *testing.T) (bin, logFile string) {
 
 // withRedirectedStdio temporarily replaces os.Stdin with a pipe whose write
 // end the caller controls, and os.Stdout with a pipe that's drained into a
-// discard goroutine, restoring both on cleanup. This lets exec_ (which
+// discard goroutine, restoring both on cleanup. This lets proxyExec (which
 // always talks to the real os.Stdin/os.Stdout, matching production - a
 // shim's stdio IS the editor's LSP child stdio) be driven by the test.
 func withRedirectedStdio(t *testing.T) (stdinWrite *os.File) {
@@ -203,7 +203,7 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	defer func() { shutdownGrace, killGrace = origShutdown, origKill }()
 
 	stdinWrite := withRedirectedStdio(t)
-	// Write a minimal-but-real LSP frame before closing: exec_ now peeks
+	// Write a minimal-but-real LSP frame before closing: proxyExec now peeks
 	// stdin's first bytes to tell an LSP session apart from a plain CLI
 	// invocation (see execCLI), and a stream that never sent anything at
 	// all is indistinguishable from a CLI tool that doesn't use stdin -
@@ -224,7 +224,7 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	var code int
 	var runErr error
 	go func() {
-		code, runErr = exec_(engine, "testcontainer", "wedged-lsp", nil, mapper, nil)
+		code, runErr = proxyExec(engine, "testcontainer", "wedged-lsp", nil, mapper, nil)
 		close(done)
 	}()
 
@@ -232,11 +232,11 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	case <-done:
 		// good - did not deadlock
 	case <-time.After(5 * time.Second):
-		t.Fatal("exec_ deadlocked: did not return after the wedged process should have been force-killed")
+		t.Fatal("proxyExec deadlocked: did not return after the wedged process should have been force-killed")
 	}
 
 	if runErr != nil {
-		t.Logf("exec_ returned err=%v (expected for a SIGKILLed child): ok", runErr)
+		t.Logf("proxyExec returned err=%v (expected for a SIGKILLed child): ok", runErr)
 	}
 	if code == 0 {
 		t.Errorf("expected a non-zero exit code for a force-killed process, got 0")

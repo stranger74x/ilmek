@@ -43,7 +43,7 @@ type execResult struct {
 	err  error
 }
 
-// runOnTTY runs exec_ for a tool (the fake podman script) with a real
+// runOnTTY runs proxyExec for a tool (the fake podman script) with a real
 // pseudo-terminal as stdin, and returns the terminal's master side plus
 // a channel for the result. stdout and stderr go to /dev/null.
 func runOnTTY(t *testing.T, script string, args []string) (*os.File, <-chan execResult) {
@@ -71,7 +71,7 @@ func runOnTTY(t *testing.T, script string, args []string) (*os.File, <-chan exec
 	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
 	done := make(chan execResult, 1)
 	go func() {
-		code, err := exec_(engine, "testcontainer", "goimports", args, mapper, nil)
+		code, err := proxyExec(engine, "testcontainer", "goimports", args, mapper, nil)
 		done <- execResult{code, err}
 	}()
 	return ptyMaster, done
@@ -85,10 +85,10 @@ func TestTerminalStdinDoesNotBlockStart(t *testing.T) {
 	select {
 	case r := <-done:
 		if r.err != nil || r.code != 0 {
-			t.Fatalf("exec_ returned code=%d err=%v", r.code, r.err)
+			t.Fatalf("proxyExec returned code=%d err=%v", r.code, r.err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("exec_ is waiting for input on the terminal before starting the tool")
+		t.Fatal("proxyExec is waiting for input on the terminal before starting the tool")
 	}
 }
 
@@ -104,7 +104,7 @@ func TestSingleCtrlDEndsToolOnTTY(t *testing.T) {
 	select {
 	case r := <-done:
 		if r.err != nil || r.code != 0 {
-			t.Fatalf("exec_ returned code=%d err=%v", r.code, r.err)
+			t.Fatalf("proxyExec returned code=%d err=%v", r.code, r.err)
 		}
 	case <-time.After(4 * time.Second):
 		t.Fatal("one Ctrl-D did not end the tool")
@@ -128,8 +128,8 @@ func TestCtrlCOnRealTTY(t *testing.T) {
 
 	select {
 	case result := <-done:
-		t.Logf("exec_ returned code=%d err=%v", result.code, result.err)
+		t.Logf("proxyExec returned code=%d err=%v", result.code, result.err)
 	case <-time.After(4 * time.Second):
-		t.Fatal("exec_ did not return within 4s of Ctrl-C - reproduces the reported hang")
+		t.Fatal("proxyExec did not return within 4s of Ctrl-C - reproduces the reported hang")
 	}
 }

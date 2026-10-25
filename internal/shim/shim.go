@@ -4,7 +4,7 @@
 // target container via `podman exec`, and proxy stdio.
 //
 // Two invocation shapes share this one entry point, distinguished
-// automatically (not by config - see exec_) by the shape of the first
+// automatically (not by config - see proxyExec) by the shape of the first
 // bytes the editor sends:
 //
 //   - LSP: the editor speaks Content-Length-framed JSON-RPC. Stdio is
@@ -16,7 +16,7 @@
 //     external-formatter integration, which pipes the buffer through
 //     stdin/stdout with no framing at all. Stdio is passed through
 //     completely untouched; only the command's own arguments get path
-//     translation (see exec_), since some such tools take a file path as
+//     translation (see proxyExec), since some such tools take a file path as
 //     a flag value.
 package shim
 
@@ -47,7 +47,7 @@ const projectRootEnv = "LSP_ADAPTER_PROJECT_ROOT"
 // contentLengthPrefix is what every LSP message body's framing starts
 // with (case-insensitively, per the header spec), and what we peek stdin
 // for to tell an LSP session apart from a plain CLI invocation without
-// consuming/losing any bytes either way - see exec_.
+// consuming/losing any bytes either way - see proxyExec.
 const contentLengthPrefix = "content-length:"
 
 // shutdownGrace is how long we give the podman-exec'd LSP process to exit
@@ -124,7 +124,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	mapper := pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName))
 	mapper.Materialize = cache.EnsureLocal
 
-	return exec_(engine, containerName, binaryName, extraArgs, mapper, cache)
+	return proxyExec(engine, containerName, binaryName, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
@@ -158,7 +158,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 	return a
 }
 
-// exec_ actually spawns `<engine> exec -i <container> <binaryName> args...`
+// proxyExec actually spawns `<engine> exec -i <container> <binaryName> args...`
 // and proxies stdio through the rewrite pumps until the child exits.
 //
 // Shutdown/zombie handling, in order of escalation, all bounded by timeouts
@@ -185,7 +185,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     project's README for why that trade-off wasn't taken - so the
 //     documented recourse is `lsp-adapter down`, which is guaranteed to
 //     clean up everything inside the container regardless.
-func exec_(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+func proxyExec(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	engineBin := engine.Bin
 
 	// Argument path translation: any argument that is (or is a
@@ -335,7 +335,7 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 	// give the remote process shutdownGrace to exit on its own before we
 	// start forcing it. Runs concurrently with the pumps and is a no-op if
 	// pumpsDone fires first. watchdogDone only closes once escalate() (if
-	// it ran at all) has fully finished, so exec_ can wait on it and
+	// it ran at all) has fully finished, so proxyExec can wait on it and
 	// guarantee cleanup is complete before reaping/returning - not just
 	// that the local process is gone.
 	watchdogDone := make(chan struct{})
@@ -376,7 +376,7 @@ func exec_(engine container.Engine, containerName, binaryName string, extraArgs 
 // through stdin/stdout) as a plain, unrewritten passthrough: stdin,
 // stdout, and stderr are wired straight through to the podman exec'd
 // process, with no framing and no body rewriting - argv path translation
-// already happened in exec_ before cmd was built. The tool is expected to
+// already happened in proxyExec before cmd was built. The tool is expected to
 // run once and exit on its own, the same way it would if genuinely
 // installed on the host, so none of the LSP path's stdin-EOF-triggered
 // shutdown grace timer applies here (stdin closing is a CLI tool's normal,
@@ -416,7 +416,7 @@ func execCLI(engine container.Engine, binaryName string, cmd *exec.Cmd, stdin io
 		defer wg.Done()
 		select {
 		case <-sigCh:
-			// See the equivalent handler in exec_'s LSP path for why
+			// See the equivalent handler in proxyExec's LSP path for why
 			// closing stdin here matters on a real TTY (manual testing)
 			// even though it's a no-op for a real editor's pipe.
 			_ = os.Stdin.Close()
@@ -448,7 +448,7 @@ func execCLI(engine container.Engine, binaryName string, cmd *exec.Cmd, stdin io
 
 // escalate forcibly terminates a wedged session: SIGTERM the local process
 // group, wait killGrace, then SIGKILL it. It deliberately stops there - see
-// exec_'s doc comment for why there's no further in-container fallback.
+// proxyExec's doc comment for why there's no further in-container fallback.
 func escalate(binaryName string, pgid int, pumpsDone <-chan struct{}) {
 	fmt.Fprintf(os.Stderr, "lsp-adapter: %s did not exit within grace period, terminating\n", binaryName)
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)
