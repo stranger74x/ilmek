@@ -51,6 +51,7 @@ package matcache
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -79,6 +80,13 @@ var maxFileBytes int64 = agent.MaxFileBytes
 // likes, so the per-file limit alone would let it fill memory. A var so
 // tests can lower it.
 var maxTotalBytes int64 = 256 << 20
+
+// engineTimeout bounds one `cp` through the engine, start to last byte.
+// The language server's output waits for the fetch, so a stuck engine (a
+// paused container, a wedged daemon) must not be able to stall it for
+// good; the agent's requests are bounded the same way. A var so tests can
+// shorten it.
+var engineTimeout = 30 * time.Second
 
 const (
 	// maxSymlinkHops bounds how many symlinks in a row a fetch will follow.
@@ -260,7 +268,12 @@ func (c *Cache) fetchViaEngine(src, local string) error {
 // The engine process is always stopped and reaped before returning, so
 // reading a directory never means copying it.
 func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) {
-	cmd := exec.Command(c.engineBin, "cp", c.container+":"+src, "-")
+	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
+	defer cancel()
+	timedOut := func() error {
+		return fmt.Errorf("%s cp %s:%s: no answer within %v", c.engineBin, c.container, src, engineTimeout)
+	}
+	cmd := exec.CommandContext(ctx, c.engineBin, "cp", c.container+":"+src, "-")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -278,7 +291,11 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 	entry, nextErr := readTarEntry(stdout)
 	if nextErr != nil {
 		// Nothing usable on stdout: report why the engine failed.
-		if waitErr := cmd.Wait(); waitErr != nil {
+		waitErr := cmd.Wait()
+		if ctx.Err() != nil {
+			return "", timedOut()
+		}
+		if waitErr != nil {
 			return "", fmt.Errorf("%s cp %s:%s: %w: %s", c.engineBin, c.container, src, waitErr, strings.TrimSpace(stderr.String()))
 		}
 		return "", fmt.Errorf("%s cp %s:%s: no archive entry: %v", c.engineBin, c.container, src, nextErr)
@@ -290,7 +307,11 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		if entry.size > maxFileBytes {
 			return "", fmt.Errorf("%s:%s is %d bytes, over the %d byte limit", c.container, src, entry.size, maxFileBytes)
 		}
-		return "", c.store(local, entry.body, entry.size)
+		err := c.store(local, entry.body, entry.size)
+		if err != nil && ctx.Err() != nil {
+			err = timedOut()
+		}
+		return "", err
 	case '2': // symlink
 		target := entry.linkname
 		if !path.IsAbs(target) {

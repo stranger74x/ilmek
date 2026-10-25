@@ -267,6 +267,9 @@ one must not be able to use the cache to touch the host:
   likes). The cache directory is created private (`0700`), and lsp-adapter
   refuses to use one that is a symlink or belongs to another user - the
   name is predictable and `/tmp` is shared. `lsp-adapter clean` clears it.
+- The wait is bounded too: a `podman cp` that has not delivered the file
+  within 30 seconds is stopped, because the language server's output waits
+  for the fetch and a stuck engine must not stall it for good.
 
 **Deliberate limitation**: the cache is never invalidated (no mtime
 check) - if a file inside the container changes mid-session (e.g. a

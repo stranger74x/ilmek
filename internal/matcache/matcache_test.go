@@ -49,6 +49,7 @@ cp)
 	if [ "$3" = "-" ]; then
 		# cp <ctr>:<path> -  -> tar stream, like the real thing
 		echo "cp $2" >> "$LOGFILE"
+		[ -n "$FAKE_HANG_CP" ] && exec sleep 30 # a stuck engine
 		full="$FAKE_ROOT${2#*:}"
 		if [ ! -e "$full" ] && [ ! -L "$full" ]; then
 			echo "Error: no such file or directory" >&2
@@ -628,5 +629,27 @@ func TestCacheRefusesASymlinkedTopDirectory(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
 		t.Errorf("files were written through the symlink: %v", entries)
+	}
+}
+
+func TestEngineThatNeverAnswersDoesNotStallTheFetch(t *testing.T) {
+	f := newFakeContainer(t)
+	f.write(t, "/usr/include/x.h", "int x;\n")
+	t.Setenv("FAKE_HANG_CP", "1")
+	old := engineTimeout
+	engineTimeout = 300 * time.Millisecond
+	defer func() { engineTimeout = old }()
+
+	c := New(f.bin, "ctr")
+	start := time.Now()
+	_, err := c.EnsureLocal("/usr/include/x.h")
+	if err == nil || !strings.Contains(err.Error(), "no answer within") {
+		t.Fatalf("err = %v, want a timeout error", err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("gave up after %v", took)
+	}
+	if _, err := os.Stat(Root("ctr")); !os.IsNotExist(err) {
+		t.Errorf("a timed-out fetch must not leave directories behind, stat err = %v", err)
 	}
 }
