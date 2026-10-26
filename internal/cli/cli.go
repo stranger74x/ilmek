@@ -9,6 +9,7 @@ package cli
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -85,62 +86,54 @@ Usage:
 `)
 }
 
-// parseProjectFlag pulls an optional leading "--project DIR" (or
-// "--project=DIR"; defaults to cwd) off args, returning the resolved
-// absolute project root and whatever args remain. Parsing stops at the
-// first argument that is not a --project flag: for `run` that argument is
-// the command to launch (or the "--" before it, which is left in the
-// returned args for the caller to interpret), so a "--project" appearing
-// after it belongs to that command and is passed through untouched instead
-// of being swallowed.
-func parseProjectFlag(args []string) (string, []string, error) {
-	project := ""
-	i := 0
-loop:
-	for i < len(args) {
-		switch {
-		case args[i] == "--project":
-			if i+1 >= len(args) {
-				return "", nil, errors.New("--project requires a value")
-			}
-			project = args[i+1]
-			i += 2
-		case strings.HasPrefix(args[i], "--project="):
-			project = strings.TrimPrefix(args[i], "--project=")
-			i++
-		default:
-			break loop
-		}
-	}
-	if project == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", nil, err
-		}
-		project = cwd
-	}
-	abs, err := filepath.Abs(project)
-	if err != nil {
-		return "", nil, err
-	}
-	return abs, args[i:], nil
+// commandFlags is the flag set of one subcommand: always --project, plus
+// whatever the command registers on it before calling parse.
+type commandFlags struct {
+	*flag.FlagSet
+	project string
 }
 
-// parseProjectOnly is parseProjectFlag for commands that take nothing but
-// --project: anything left over is a mistake (a mistyped flag would
-// otherwise silently fall back to cwd), so it is rejected.
+func newFlags(cmd string) *commandFlags {
+	f := &commandFlags{FlagSet: flag.NewFlagSet(cmd, flag.ContinueOnError)}
+	f.SetOutput(io.Discard) // errors are reported once, by Run
+	f.StringVar(&f.project, "project", "", "")
+	return f
+}
+
+// parse reads args and returns the absolute project root (--project DIR or
+// --project=DIR; the current directory by default). Flags are only
+// recognized up to the first argument that is not one, or a "--": what
+// follows is left in Args(). For `run` that is the editor command, so a
+// "--project" after it belongs to the editor and is passed on untouched.
+func (f *commandFlags) parse(args []string) (string, error) {
+	if err := f.Parse(args); err != nil {
+		return "", err
+	}
+	if f.project == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		return cwd, nil
+	}
+	return filepath.Abs(f.project)
+}
+
+// parseProjectOnly is for commands that take nothing but --project:
+// anything left over is a mistake (a mistyped command word would otherwise
+// be silently ignored), so it is rejected.
 func parseProjectOnly(cmd string, args []string) (string, error) {
-	project, rest, err := parseProjectFlag(args)
+	f := newFlags(cmd)
+	project, err := f.parse(args)
 	if err != nil {
 		return "", err
 	}
-	if len(rest) > 0 {
-		return "", fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, rest[0])
+	if f.NArg() > 0 {
+		return "", fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, f.Arg(0))
 	}
 	return project, nil
 }
 
-// noArgs rejects any argument for commands that take none.
 func noArgs(cmd string, args []string) error {
 	if len(args) > 0 {
 		return fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, args[0])
@@ -286,29 +279,13 @@ func loadEngine() (container.Engine, error) {
 	return container.New(root.OCIEngine), nil
 }
 
-func cmdUp(args []string) error {
-	project, err := parseProjectOnly("up", args)
-	if err != nil {
-		return err
-	}
-	name, err := naming.UniversalContainer(project)
-	if err != nil {
-		return err
-	}
-	composePath, err := config.UniversalComposePath()
-	if err != nil {
-		return err
-	}
-	engine, err := loadEngine()
-	if err != nil {
-		return err
-	}
-	fmt.Printf("starting universal container %q for %s\n", name, project)
-	return engine.ComposeUp(composePath, name, project)
-}
+func cmdUp(args []string) error   { return cmdCompose("up", args) }
+func cmdDown(args []string) error { return cmdCompose("down", args) }
 
-func cmdDown(args []string) error {
-	project, err := parseProjectOnly("down", args)
+// cmdCompose starts ("up") or stops ("down") the universal container of a
+// project.
+func cmdCompose(verb string, args []string) error {
+	project, err := parseProjectOnly(verb, args)
 	if err != nil {
 		return err
 	}
@@ -323,6 +300,10 @@ func cmdDown(args []string) error {
 	engine, err := loadEngine()
 	if err != nil {
 		return err
+	}
+	if verb == "up" {
+		fmt.Printf("starting universal container %q for %s\n", name, project)
+		return engine.ComposeUp(composePath, name, project)
 	}
 	fmt.Printf("stopping universal container %q for %s\n", name, project)
 	return engine.ComposeDown(composePath, name, project)
@@ -337,18 +318,16 @@ func cmdDown(args []string) error {
 // falls back to the universal table, which is what makes the universal
 // environment usable with no per-project setup.
 func cmdStatus(args []string) error {
+	f := newFlags("status")
 	all := false
-	rest := make([]string, 0, len(args))
-	for _, a := range args {
-		if a == "--all" || a == "-a" {
-			all = true
-			continue
-		}
-		rest = append(rest, a)
-	}
-	project, err := parseProjectOnly("status", rest)
+	f.BoolVar(&all, "all", false, "")
+	f.BoolVar(&all, "a", false, "")
+	project, err := f.parse(args)
 	if err != nil {
 		return err
+	}
+	if f.NArg() > 0 {
+		return fmt.Errorf("status: unexpected argument %q (see `lsp-adapter help`)", f.Arg(0))
 	}
 	universal, err := naming.UniversalContainer(project)
 	if err != nil {
@@ -491,14 +470,12 @@ func shimState(in statusInput, name string) string {
 // so there is nothing to leave behind or leak as a zombie once the editor
 // itself exits.
 func cmdRun(args []string) error {
-	project, rest, err := parseProjectFlag(args)
+	f := newFlags("run")
+	project, err := f.parse(args) // an optional "--" before the command is consumed here
 	if err != nil {
 		return err
 	}
-	// allow an optional "--" separator before the command
-	if len(rest) > 0 && rest[0] == "--" {
-		rest = rest[1:]
-	}
+	rest := f.Args()
 	if len(rest) == 0 {
 		return errors.New("usage: lsp-adapter run [--project DIR] [--] <editor> [args...]")
 	}

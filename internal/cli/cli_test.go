@@ -14,6 +14,11 @@ import (
 func TestParseProjectFlag(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
+	parse := func(args []string) (string, []string, error) {
+		f := newFlags("test")
+		project, err := f.parse(args)
+		return project, f.Args(), err
+	}
 
 	tests := []struct {
 		name        string
@@ -21,28 +26,27 @@ func TestParseProjectFlag(t *testing.T) {
 		wantProject string
 		wantRest    []string
 	}{
-		{"no args defaults to cwd", nil, cwd, []string{}},
-		{"flag before separator", []string{"--project", "/p", "--", "ed"}, "/p", []string{"--", "ed"}},
-		{"flag only", []string{"--project", "/p"}, "/p", []string{}},
+		{"no args defaults to cwd", nil, cwd, nil},
+		{"flag before separator (the separator is consumed)", []string{"--project", "/p", "--", "ed"}, "/p", []string{"ed"}},
+		{"flag only", []string{"--project", "/p"}, "/p", nil},
 		{"= form", []string{"--project=/p", "ed"}, "/p", []string{"ed"}},
 		{"no separator: parsing stops at the command", []string{"ed", "--project", "/x"}, cwd, []string{"ed", "--project", "/x"}},
 		{
 			"--project after separator belongs to the command",
 			[]string{"--", "ed", "--project", "/x", "b"},
 			cwd,
-			[]string{"--", "ed", "--project", "/x", "b"},
+			[]string{"ed", "--project", "/x", "b"},
 		},
 		{
 			"both: ours before, theirs after",
 			[]string{"--project", "/p", "--", "ed", "--project", "/x"},
 			"/p",
-			[]string{"--", "ed", "--project", "/x"},
+			[]string{"ed", "--project", "/x"},
 		},
-		{"unknown flag is left for the caller", []string{"--proect", "/x"}, cwd, []string{"--proect", "/x"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			project, rest, err := parseProjectFlag(tt.args)
+			project, rest, err := parse(tt.args)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,17 +62,25 @@ func TestParseProjectFlag(t *testing.T) {
 		})
 	}
 
-	if _, _, err := parseProjectFlag([]string{"--project"}); err == nil {
-		t.Error("expected an error for --project without a value")
+	// A mistake is reported, not guessed at.
+	for name, args := range map[string][]string{
+		"--project without a value": {"--project"},
+		"a mistyped flag":           {"--proect", "/x"},
+	} {
+		if _, _, err := parse(args); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
 	}
 }
 
 func TestParseProjectOnlyRejectsLeftovers(t *testing.T) {
 	t.Chdir(t.TempDir())
-	// a mistyped flag must not silently fall back to cwd
-	_, err := parseProjectOnly("up", []string{"--proect", "/x"})
-	if err == nil || !strings.Contains(err.Error(), `"--proect"`) {
-		t.Fatalf("err = %v, want unexpected-argument error naming --proect", err)
+	// a mistyped flag or a stray word must not silently fall back to cwd
+	if _, err := parseProjectOnly("up", []string{"--proect", "/x"}); err == nil || !strings.Contains(err.Error(), "proect") {
+		t.Fatalf("mistyped flag: err = %v, want an error naming it", err)
+	}
+	if _, err := parseProjectOnly("up", []string{"stray"}); err == nil || !strings.Contains(err.Error(), `"stray"`) {
+		t.Fatalf("stray word: err = %v, want an unexpected-argument error", err)
 	}
 	if _, err := parseProjectOnly("up", []string{"--project", "/p"}); err != nil {
 		t.Fatalf("valid invocation rejected: %v", err)
