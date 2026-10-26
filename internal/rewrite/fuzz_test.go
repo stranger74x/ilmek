@@ -41,7 +41,7 @@ func FuzzBody(f *testing.F) {
 			// is clean and absolute; the cache turns it down without touching
 			// the engine.) The cache checks again, but a reference like that
 			// should never get that far.
-			if !strings.HasPrefix(p, "/") || hasControlChars(p) ||
+			if !strings.HasPrefix(p, "/") || pathmap.HasControlChars(p) ||
 				(path.Clean(p) != p && path.Clean(p)+"/" != p) {
 				t.Errorf("Materialize was handed %q", p)
 			}

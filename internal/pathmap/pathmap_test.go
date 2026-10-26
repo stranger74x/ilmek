@@ -154,3 +154,19 @@ func TestToHostLeavesNonAbsolutePathsAlone(t *testing.T) {
 		t.Errorf("non-absolute path was altered: %q", got)
 	}
 }
+
+func TestHasControlChars(t *testing.T) {
+	for s, want := range map[string]bool{
+		"/home/u/proj/a.go": false,
+		"/tmp/ünïcode ok":   false,
+		"a\nb":              true,
+		"a\tb":              true,
+		"a\x00b":            true,
+		"a\x7fb":            true,
+		"":                  false,
+	} {
+		if got := HasControlChars(s); got != want {
+			t.Errorf("HasControlChars(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

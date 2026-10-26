@@ -68,6 +68,7 @@ import (
 	"time"
 
 	"lsp-adapter/internal/agent"
+	"lsp-adapter/internal/pathmap"
 )
 
 // maxFileBytes caps one materialized file. Source files and headers are
@@ -202,10 +203,8 @@ func cleanContainerPath(p string) (string, error) {
 	if !strings.HasPrefix(p, "/") {
 		return "", fmt.Errorf("refusing to materialize %q: not an absolute path", p)
 	}
-	for i := 0; i < len(p); i++ {
-		if p[i] < 0x20 || p[i] == 0x7f {
-			return "", fmt.Errorf("refusing to materialize %q: contains a control character", p)
-		}
+	if pathmap.HasControlChars(p) {
+		return "", fmt.Errorf("refusing to materialize %q: contains a control character", p)
 	}
 	clean := path.Clean(p)
 	if clean == "/" {

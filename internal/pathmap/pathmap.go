@@ -125,3 +125,17 @@ func cleanAbs(p string) string {
 	}
 	return cleaned
 }
+
+// HasControlChars reports whether s contains a C0 control character or
+// DEL. A real path or URI never does (even a newline in a file name is not
+// something to map), so text that does is not treated as one: it is log
+// output or a message that merely looks like a path. One rule, used by
+// everything that decides whether a string is a path.
+func HasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}

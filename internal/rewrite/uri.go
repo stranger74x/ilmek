@@ -101,7 +101,7 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 
 		literal := body[start : end+1] // includes both quotes
 		var uri string
-		if err := json.Unmarshal(literal, &uri); err != nil || hasControlChars(uri) {
+		if err := json.Unmarshal(literal, &uri); err != nil || pathmap.HasControlChars(uri) {
 			// Not a valid JSON string, or text that is clearly not a URI
 			// (a real one never carries a raw newline/tab/NUL) - pass
 			// through unchanged rather than guessing.
@@ -138,16 +138,6 @@ func isEscapedQuote(body []byte, at int) bool {
 	return n%2 == 1
 }
 
-// hasControlChars reports whether s contains a C0 control character or DEL.
-func hasControlChars(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7f {
-			return true
-		}
-	}
-	return false
-}
-
 // findStringEnd returns the index of the unescaped closing '"' for a JSON
 // string whose content starts at from (i.e. body[from-1] == '"'), honoring
 // backslash escaping (a backslash always escapes exactly the next byte).
@@ -182,7 +172,7 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 	// A raw newline, tab or NUL (possible here through %0A and friends) is
 	// not part of any real path: the URI is text, not a reference to a file.
 	// Leave it exactly as it came, and never hand it on as a path.
-	if hasControlChars(path) {
+	if pathmap.HasControlChars(path) {
 		return nil, false
 	}
 
