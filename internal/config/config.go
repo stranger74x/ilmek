@@ -60,42 +60,27 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".config", "lsp-adapter"), nil
 }
 
-// ShimsDir returns ~/.config/lsp-adapter/shims.
-func ShimsDir() (string, error) {
+// inDir is the path of name inside ~/.config/lsp-adapter.
+func inDir(name string) (string, error) {
 	d, err := Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "shims"), nil
+	return filepath.Join(d, name), nil
 }
 
+// ShimsDir returns ~/.config/lsp-adapter/shims.
+func ShimsDir() (string, error) { return inDir("shims") }
+
 // RootConfigPath returns ~/.config/lsp-adapter/config.toml.
-func RootConfigPath() (string, error) {
-	d, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, "config.toml"), nil
-}
+func RootConfigPath() (string, error) { return inDir("config.toml") }
 
 // DefinitionsPath returns ~/.config/lsp-adapter/definitions.toml (the
 // universal, machine-wide LSP routing table).
-func DefinitionsPath() (string, error) {
-	d, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, "definitions.toml"), nil
-}
+func DefinitionsPath() (string, error) { return inDir("definitions.toml") }
 
 // UniversalComposePath returns ~/.config/lsp-adapter/universal-compose.yaml.
-func UniversalComposePath() (string, error) {
-	d, err := Dir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, "universal-compose.yaml"), nil
-}
+func UniversalComposePath() (string, error) { return inDir("universal-compose.yaml") }
 
 // LoadRoot loads the top-level engine settings.
 func LoadRoot() (Root, error) {
@@ -227,13 +212,9 @@ func parseShorthand(value string) (Route, error) {
 	return Route{Container: parts[0], Mount: parts[1]}, nil
 }
 
-// LoadUniversal loads ~/.config/lsp-adapter/definitions.toml. A missing
-// file is not an error - it just yields an empty table.
-func LoadUniversal() (map[string]Route, error) {
-	path, err := DefinitionsPath()
-	if err != nil {
-		return nil, err
-	}
+// loadRoutes reads the routing table in the file at path. A file that does
+// not exist is an empty table, not an error.
+func loadRoutes(path string) (map[string]Route, error) {
 	doc, err := ParseFile(path)
 	if os.IsNotExist(err) {
 		return map[string]Route{}, nil
@@ -244,19 +225,20 @@ func LoadUniversal() (map[string]Route, error) {
 	return routesFromDoc(doc)
 }
 
-// LoadProject loads <projectRoot>/.lsp-adapter.toml. A missing file is not
-// an error - it just yields an empty table (project relies purely on the
-// universal definitions).
-func LoadProject(projectRoot string) (map[string]Route, error) {
-	path := filepath.Join(projectRoot, ProjectConfigFile)
-	doc, err := ParseFile(path)
-	if os.IsNotExist(err) {
-		return map[string]Route{}, nil
-	}
+// LoadUniversal loads ~/.config/lsp-adapter/definitions.toml (empty table
+// if there is none).
+func LoadUniversal() (map[string]Route, error) {
+	path, err := DefinitionsPath()
 	if err != nil {
 		return nil, err
 	}
-	return routesFromDoc(doc)
+	return loadRoutes(path)
+}
+
+// LoadProject loads <projectRoot>/.lsp-adapter.toml (empty table if there
+// is none: the project then relies purely on the universal definitions).
+func LoadProject(projectRoot string) (map[string]Route, error) {
+	return loadRoutes(filepath.Join(projectRoot, ProjectConfigFile))
 }
 
 // Where a resolved route was defined.
@@ -276,16 +258,19 @@ type SourcedRoute struct {
 
 // ResolveSourced loads the universal table and layers the project-specific
 // table on top of it (project entries win on a per-binary-name basis), per
-// the "proje özel olan evrenseli ezer" rule, remembering where each
-// surviving entry came from. The result is sorted by binary name.
+// the "project overrides universal" rule, remembering where each surviving
+// entry came from. An empty projectRoot means no project table. The result
+// is sorted by binary name.
 func ResolveSourced(projectRoot string) ([]SourcedRoute, error) {
 	universal, err := LoadUniversal()
 	if err != nil {
 		return nil, fmt.Errorf("loading universal definitions: %w", err)
 	}
-	project, err := LoadProject(projectRoot)
-	if err != nil {
-		return nil, fmt.Errorf("loading project definitions: %w", err)
+	project := map[string]Route{}
+	if projectRoot != "" {
+		if project, err = LoadProject(projectRoot); err != nil {
+			return nil, fmt.Errorf("loading project definitions: %w", err)
+		}
 	}
 	merged := make(map[string]SourcedRoute, len(universal)+len(project))
 	for name, route := range universal {
@@ -315,33 +300,17 @@ func Resolve(projectRoot string) (map[string]Route, error) {
 	return merged, nil
 }
 
-// AllKnownBinaryNames returns every LSP binary name mentioned across the
-// universal table and (optionally) a project table - used by `init`/`sync`
-// to know what symlinks need to exist in the shared shims dir.
+// AllKnownBinaryNames returns, sorted, every LSP binary name mentioned in
+// the universal table and (if projectRoot is not empty) a project table -
+// what `init`/`sync` need to know to create the shims.
 func AllKnownBinaryNames(projectRoot string) ([]string, error) {
-	universal, err := LoadUniversal()
+	routes, err := ResolveSourced(projectRoot)
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	names := make([]string, 0, len(universal))
-	for name := range universal {
-		if !seen[name] {
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
-	if projectRoot != "" {
-		project, err := LoadProject(projectRoot)
-		if err != nil {
-			return nil, err
-		}
-		for name := range project {
-			if !seen[name] {
-				seen[name] = true
-				names = append(names, name)
-			}
-		}
+	names := make([]string, len(routes))
+	for i, r := range routes {
+		names[i] = r.Name
 	}
 	return names, nil
 }

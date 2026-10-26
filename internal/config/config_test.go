@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -494,5 +496,31 @@ func TestEscapedQuoteDoesNotEndTheString(t *testing.T) {
 	}
 	if got, _ := doc.Get("", "k"); got != `say "hi" # not a comment` {
 		t.Errorf("k = %q", got)
+	}
+}
+
+func TestAllKnownBinaryNamesIsSortedAndMergesBothTables(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	project := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(xdg, "lsp-adapter", "definitions.toml"), "zls = \"universal:/w\"\ngopls = \"universal:/w\"\n")
+	write(filepath.Join(project, ProjectConfigFile), "clangd = \"dev:/src\"\ngopls = \"dev:/src\"\n")
+
+	got, err := AllKnownBinaryNames(project)
+	if err != nil || strings.Join(got, ",") != "clangd,gopls,zls" {
+		t.Errorf("with a project: %v, %v", got, err)
+	}
+	got, err = AllKnownBinaryNames("") // `init`: no project yet
+	if err != nil || strings.Join(got, ",") != "gopls,zls" {
+		t.Errorf("without a project: %v, %v", got, err)
 	}
 }
