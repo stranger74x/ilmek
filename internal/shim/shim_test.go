@@ -203,9 +203,9 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	defer func() { shutdownGrace, killGrace = origShutdown, origKill }()
 
 	stdinWrite := withRedirectedStdio(t)
-	// Write a minimal-but-real LSP frame before closing: proxyExec now peeks
+	// Write a minimal-but-real LSP frame before closing: proxyExec peeks
 	// stdin's first bytes to tell an LSP session apart from a plain CLI
-	// invocation (see execCLI), and a stream that never sent anything at
+	// invocation (see proxyExec), and a stream that never sent anything at
 	// all is indistinguishable from a CLI tool that doesn't use stdin -
 	// which correctly does NOT get this stdin-EOF-triggered grace timer.
 	// A real editor always sends at least this much before anything else

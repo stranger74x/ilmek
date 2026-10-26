@@ -22,6 +22,7 @@ package shim
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -158,306 +159,203 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 	return a
 }
 
-// proxyExec actually spawns `<engine> exec -i <container> <binaryName> args...`
-// and proxies stdio through the rewrite pumps until the child exits.
+// proxyExec runs `<engine> exec -i <container> <binaryName> args...` and
+// proxies stdio until the process exits: through the rewrite pumps for an
+// LSP session, untouched for a CLI tool. Only the arguments are translated
+// in both cases (see rewriteArg), since CLI tools sometimes take a path as
+// a flag value; for an LSP server this is a no-op.
 //
-// Shutdown/zombie handling, in order of escalation, all bounded by timeouts
-// so nothing can hang the shim (or the podman exec session) forever:
+// Ending a session, in order of escalation (see session):
 //
-//  1. Normal path: editor sends LSP shutdown+exit, server exits on its own,
-//     its stdout closes, our pumps finish, cmd.Wait() reaps it immediately.
-//  2. Editor dies/closes stdin without a clean LSP shutdown: our stdin pump
-//     sees EOF and closes the podman exec process's stdin, which *should*
-//     make the in-container server exit too - but isn't guaranteed to. A
-//     shutdownGrace timer starts the moment stdin closes; if the stdout
-//     pump hasn't also finished by then, we escalate.
-//  3. We (the shim) are sent SIGINT/SIGTERM directly: same escalation path
-//     is armed immediately instead of waiting on stdin EOF.
-//  4. Escalation: SIGTERM the local process group, wait killGrace, then
-//     SIGKILL it. This is deliberately the last step: killing the local
-//     `podman exec` client is not guaranteed to also kill the *remote*
-//     process it was attached to inside the container (that depends on
-//     how the engine implements exec sessions), so in the rare case
-//     where the remote side doesn't exit on its own once the connection
-//     drops, a lingering process can be left running in the container.
-//     There's no engine-agnostic, name-based way to reach in and clean
-//     that up without risking signalling an unrelated process - see the
-//     project's README for why that trade-off wasn't taken - so the
-//     documented recourse is `lsp-adapter down`, which is guaranteed to
-//     clean up everything inside the container regardless.
+//  1. Normal: the editor sends shutdown+exit, the server exits, its stdout
+//     closes, the pumps finish, Wait reaps it.
+//  2. The editor goes away without that (stdin EOF): the server *should*
+//     exit once its stdin closes, but nothing guarantees it, so the grace
+//     timer starts. A CLI tool is exempt: stdin closing is how it learns
+//     it has all its input, not a sign anything died.
+//  3. The shim is sent SIGINT/SIGTERM: the same timer is armed at once.
+//  4. Escalation: SIGTERM the local process group, then SIGKILL. That
+//     kills the local `podman exec` client; whether the remote process
+//     dies with it depends on the engine, and there is no engine-agnostic,
+//     name-based way to reach in without risking an unrelated process (see
+//     the README), so the documented recourse is `lsp-adapter down`.
 func proxyExec(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
-	engineBin := engine.Bin
-
-	// Argument path translation: any argument that is (or is a
-	// path-segment descendant of) the host project root or the local
-	// cache root gets rewritten to its container-side equivalent - as a
-	// whole argument, or after an "=" for flag=value syntax - via the
-	// exact same Mapper.ToContainer logic the JSON URI rewriter uses
-	// (see rewriteArg). This is unconditional and safe for every other
-	// argument - flags, plain values, anything not matching those
-	// prefixes - because ToContainer already leaves non-matching strings
-	// untouched (see pathmap.go's hasPrefixSegment). It mainly matters
-	// for CLI-mode tools below, which sometimes take a path as a
-	// positional argument or flag value (e.g. a formatter's
-	// --stdin-filepath, or a linter's --compile-commands-dir=...); LSP
-	// servers are normally launched with no meaningful positional
-	// arguments, so this is a no-op there.
-	rewrittenArgs := make([]string, len(extraArgs))
-	for i, a := range extraArgs {
-		rewrittenArgs[i] = rewriteArg(a, mapper)
+	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
+	for _, a := range extraArgs {
+		args = append(args, rewriteArg(a, mapper))
 	}
+	cmd := exec.Command(engine.Bin, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
+	cmd.Stderr = os.Stderr                                // server logs and tool diagnostics pass through untouched
 
-	// -w <mapper.C> starts the process with its cwd at the project root
-	// INSIDE the container (mapper.C is exactly that path). Both LSPs and
-	// CLI tools generally expect to be launched at the project root
-	// rather than an arbitrary container default working_dir, and relying
-	// on the container image's own default (or whatever `working_dir:`
-	// the compose file happens to set) would silently break the moment
-	// those two didn't agree with the route's configured mount point.
-	argv := append([]string{"exec", "-i", "-w", mapper.C, containerName, binaryName}, rewrittenArgs...)
-	cmd := exec.Command(engineBin, argv...)
+	stdin := bufio.NewReader(os.Stdin)
+	isLSP := !stdinIsCharDevice() && startsLikeLSP(stdin)
 
-	// New process group so we can reliably signal the whole subtree
-	// (podman exec's own client process plus anything it spawns locally)
-	// on shutdown, instead of leaving orphans behind. Shared by both the
-	// LSP and CLI paths below.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-
-	// Peek (not consume) stdin's first bytes to tell whether the editor
-	// is speaking LSP's Content-Length-framed JSON-RPC, or this is a
-	// plain CLI invocation (e.g. a formatter piping a buffer through
-	// stdin/stdout with no framing). Whichever branch runs below still
-	// sees these exact bytes - Peek doesn't lose them. Not done on a
-	// terminal: see stdinIsCharDevice.
-	stdinReader := bufio.NewReader(os.Stdin)
-	isLSP := false
-	if !stdinIsCharDevice() {
-		peeked, _ := stdinReader.Peek(len(contentLengthPrefix))
-		isLSP = strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+	// stdin goes through a pipe we feed ourselves, not through cmd.Stdin:
+	// with a reader that is not an *os.File, cmd.Wait waits for os/exec's
+	// own copy goroutine, which on a terminal stays blocked in Read until
+	// someone types - so a tool that finished long ago would not return.
+	toTool, err := cmd.StdinPipe()
+	if err != nil {
+		return 1, err
+	}
+	var fromTool io.Reader
+	if isLSP {
+		if fromTool, err = cmd.StdoutPipe(); err != nil {
+			return 1, err
+		}
+	} else {
+		cmd.Stdout = os.Stdout
+	}
+	if err := cmd.Start(); err != nil {
+		return 1, fmt.Errorf("starting %s exec: %w", engine.Bin, err)
 	}
 
 	if !isLSP {
-		return execCLI(engine, binaryName, cmd, stdinReader)
+		s := newSession(binaryName, cmd.Process.Pid, 0)
+		go func() {
+			_, _ = io.Copy(toTool, stdin)
+			_ = toTool.Close()
+		}()
+		err := cmd.Wait()
+		s.finish()
+		return exitStatus(engine.Bin, err)
 	}
 
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return 1, err
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return 1, err
-	}
-	cmd.Stderr = os.Stderr // LSP server logs pass through untouched
-
-	if err := cmd.Start(); err != nil {
-		return 1, fmt.Errorf("starting %s exec: %w", engineBin, err)
-	}
-
-	// LSP sessions fetch out-of-project files all the time, so they get
-	// the in-container agent (started in the background, after the
-	// server's own exec so it doesn't compete with it for the engine).
-	// CLI-mode tools don't, so they never reach this point. The agent is
-	// stopped when the session ends.
+	// LSP sessions fetch out-of-project files all the time, so they get the
+	// in-container agent (started after the server's own exec so it does not
+	// compete with it for the engine, and stopped when the session ends).
 	if cache != nil {
 		cache.StartAgent()
 		defer cache.Close()
 	}
+	s := newSession(binaryName, cmd.Process.Pid, shutdownGrace)
+	pumpLSP(s, stdin, toTool, fromTool, mapper)
+	s.finish() // before Wait: an escalation in progress must complete first
+	return exitStatus(engine.Bin, cmd.Wait())
+}
 
-	shutdown := make(chan struct{})
-	var shutdownOnce sync.Once
-	armShutdown := func() { shutdownOnce.Do(func() { close(shutdown) }) }
+// startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP
+// client starts with a Content-Length header, anything else is a plain CLI
+// invocation (a formatter getting a buffer on stdin, say).
+func startsLikeLSP(r *bufio.Reader) bool {
+	peeked, _ := r.Peek(len(contentLengthPrefix))
+	return strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+}
 
-	// Declared here (rather than right before the watchdog below) so the
-	// signal-handling goroutine can also select on it - without that, a
-	// session that ends normally without ever receiving a signal would
-	// leave this goroutine blocked on sigCh forever (harmless in
-	// practice since the whole process exits shortly after anyway, but
-	// worth avoiding for the same reason execCLI's equivalent goroutine
-	// does the same thing).
-	pumpsDone := make(chan struct{})
-
-	// External signal (editor/session tearing us down directly) arms the
-	// same escalation path as a stdin EOF would.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		select {
-		case <-sigCh:
-			// Closing stdin here is a no-op for a real editor (its side
-			// is a pipe, where the pump's Read() is already unblocked
-			// by armShutdown's own EOF path below) - it only matters
-			// for manual terminal testing: on a real TTY, one Ctrl-D
-			// only satisfies one blocked Read(), so the editor->LSP
-			// pump's own Read() call can be left waiting on a second
-			// EOF that never comes, the same failure mode execCLI's
-			// equivalent handler closes stdin to avoid.
-			_ = os.Stdin.Close()
-			armShutdown()
-		case <-pumpsDone:
-		}
-	}()
-	defer signal.Stop(sigCh)
-
+// pumpLSP forwards messages both ways, rewriting paths, until both
+// directions are finished. When the editor's side ends, the tool's stdin is
+// closed and the session's grace timer starts.
+func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Reader, mapper pathmap.Mapper) {
 	var wg sync.WaitGroup
 	wg.Add(2)
-
-	// editor -> LSP (outgoing): rewrite host paths to container paths
-	go func() {
+	go func() { // editor -> server: host paths become container paths
 		defer wg.Done()
-		defer stdinPipe.Close()
-		defer armShutdown() // editor's side is done, start the grace clock
-		framing.Pump(stdinReader, stdinPipe,
+		defer toTool.Close()
+		defer s.arm()
+		framing.Pump(in, toTool,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
-			func(err error) { fmt.Fprintf(os.Stderr, "lsp-adapter: editor->lsp: %v\n", err) },
-		)
+			func(err error) { fmt.Fprintf(os.Stderr, "lsp-adapter: editor->lsp: %v\n", err) })
 	}()
-
-	// LSP -> editor (incoming): rewrite container paths to host paths
-	go func() {
+	go func() { // server -> editor: container paths become host paths
 		defer wg.Done()
-		framing.Pump(bufio.NewReader(stdoutPipe), os.Stdout,
+		framing.Pump(bufio.NewReader(fromTool), os.Stdout,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
 			func(err error) {
 				if err != io.EOF {
 					fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
 				}
-			},
-		)
+			})
 	}()
-
-	go func() {
-		wg.Wait()
-		close(pumpsDone)
-	}()
-
-	// Escalation watchdog: once shutdown is armed (stdin EOF or a signal),
-	// give the remote process shutdownGrace to exit on its own before we
-	// start forcing it. Runs concurrently with the pumps and is a no-op if
-	// pumpsDone fires first. watchdogDone only closes once escalate() (if
-	// it ran at all) has fully finished, so proxyExec can wait on it and
-	// guarantee cleanup is complete before reaping/returning - not just
-	// that the local process is gone.
-	watchdogDone := make(chan struct{})
-	go func() {
-		defer close(watchdogDone)
-		select {
-		case <-pumpsDone:
-			return
-		case <-shutdown:
-		}
-		select {
-		case <-pumpsDone:
-			return
-		case <-time.After(shutdownGrace):
-		}
-		escalate(binaryName, cmd.Process.Pid, pumpsDone)
-	}()
-
-	<-pumpsDone
-	<-watchdogDone
-
-	// cmd.Wait() reaps the child so it never lingers as a zombie, and
-	// gives us its real exit code to propagate to the editor. By the time
-	// pumpsDone has fired the process is either already gone (normal path)
-	// or was just force-killed by escalate() above, so this should return
-	// promptly either way.
-	err = cmd.Wait()
-	if err == nil {
-		return 0, nil
-	}
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		return exitErr.ExitCode(), nil
-	}
-	return 1, fmt.Errorf("waiting for %s exec: %w", engineBin, err)
+	wg.Wait()
 }
 
-// execCLI runs a non-LSP invocation (e.g. a formatter piping a buffer
-// through stdin/stdout) as a plain, unrewritten passthrough: stdin,
-// stdout, and stderr are wired straight through to the podman exec'd
-// process, with no framing and no body rewriting - argv path translation
-// already happened in proxyExec before cmd was built. The tool is expected to
-// run once and exit on its own, the same way it would if genuinely
-// installed on the host, so none of the LSP path's stdin-EOF-triggered
-// shutdown grace timer applies here (stdin closing is a CLI tool's normal,
-// expected way to learn it has all its input, not a sign anything died).
-//
-// A signal sent to the shim itself (the editor cancelling the operation)
-// still escalates through the same escalate() the LSP path uses, so a
-// wedged formatter can't be left running or orphaned.
-func execCLI(engine container.Engine, binaryName string, cmd *exec.Cmd, stdin io.Reader) (int, error) {
-	engineBin := engine.Bin
-	// stdin goes through a pipe we feed ourselves, not through cmd.Stdin:
-	// with a reader that is not an *os.File, cmd.Wait waits for os/exec's
-	// own copy goroutine, which on a terminal stays blocked in Read until
-	// someone types - so a tool that finished long ago would not return.
-	stdinPipe, err := cmd.StdinPipe()
-	if err != nil {
-		return 1, err
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Start(); err != nil {
-		return 1, fmt.Errorf("starting %s exec: %w", engineBin, err)
-	}
-	go func() {
-		_, _ = io.Copy(stdinPipe, stdin)
-		_ = stdinPipe.Close()
-	}()
-
-	done := make(chan struct{})
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		select {
-		case <-sigCh:
-			// See the equivalent handler in proxyExec's LSP path for why
-			// closing stdin here matters on a real TTY (manual testing)
-			// even though it's a no-op for a real editor's pipe.
-			_ = os.Stdin.Close()
-			escalate(binaryName, cmd.Process.Pid, done)
-		case <-done:
-		}
-	}()
-
-	waitErr := cmd.Wait()
-	close(done)
-	// Wait for the signal-handling goroutine to fully finish, not just be
-	// notified via done, before returning: without this, the goroutine
-	// can outlive this function call. Harmless for a real invocation
-	// (the whole process exits right after anyway), but this function
-	// can be called more than once within a single process (our own test
-	// suite does exactly that), where a still-running leaked goroutine
-	// from one call reading a package-level var like killGrace can race
-	// against a later call's use of it.
-	wg.Wait()
-
+// exitStatus turns what cmd.Wait returned into the shim's own exit code.
+func exitStatus(engineBin string, waitErr error) (int, error) {
 	if waitErr == nil {
 		return 0, nil
 	}
-	if exitErr, ok := waitErr.(*exec.ExitError); ok {
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
 		return exitErr.ExitCode(), nil
 	}
 	return 1, fmt.Errorf("waiting for %s exec: %w", engineBin, waitErr)
 }
 
-// escalate forcibly terminates a wedged session: SIGTERM the local process
-// group, wait killGrace, then SIGKILL it. It deliberately stops there - see
-// proxyExec's doc comment for why there's no further in-container fallback.
-func escalate(binaryName string, pgid int, pumpsDone <-chan struct{}) {
-	fmt.Fprintf(os.Stderr, "lsp-adapter: %s did not exit within grace period, terminating\n", binaryName)
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+// session watches one running process and forcibly ends it when it has to:
+// SIGTERM to its process group, then SIGKILL after killGrace. It stops
+// watching when finish is called.
+//
+// Ending is triggered by arm - called when the editor's side goes away, and
+// by a SIGINT/SIGTERM sent to the shim itself - and happens grace later,
+// unless the process has left by then. (A signal also closes our stdin:
+// harmless for an editor's pipe, but on a real terminal a blocked Read
+// would otherwise wait for a second Ctrl-D that never comes.)
+type session struct {
+	name  string // the tool's name, for messages
+	pgid  int
+	grace time.Duration
 
+	armed   chan struct{}
+	armOnce sync.Once
+	done    chan struct{}
+	sigCh   chan os.Signal
+	wg      sync.WaitGroup // the watching goroutines
+}
+
+func newSession(name string, pid int, grace time.Duration) *session {
+	s := &session{
+		name: name, pgid: pid, grace: grace,
+		armed: make(chan struct{}),
+		done:  make(chan struct{}),
+		sigCh: make(chan os.Signal, 1),
+	}
+	signal.Notify(s.sigCh, syscall.SIGINT, syscall.SIGTERM)
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		select {
+		case <-s.sigCh:
+			_ = os.Stdin.Close()
+			s.arm()
+		case <-s.done:
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		select {
+		case <-s.armed:
+		case <-s.done:
+			return
+		}
+		select {
+		case <-time.After(s.grace):
+		case <-s.done:
+			return
+		}
+		s.escalate()
+	}()
+	return s
+}
+
+// arm starts the countdown to ending the process.
+func (s *session) arm() { s.armOnce.Do(func() { close(s.armed) }) }
+
+// finish says the process is done (or done for): the watching stops, and
+// finish returns once any escalation in progress has completed.
+func (s *session) finish() {
+	close(s.done)
+	signal.Stop(s.sigCh)
+	s.wg.Wait()
+}
+
+func (s *session) escalate() {
+	fmt.Fprintf(os.Stderr, "lsp-adapter: %s did not exit within grace period, terminating\n", s.name)
+	_ = syscall.Kill(-s.pgid, syscall.SIGTERM)
 	select {
-	case <-pumpsDone:
+	case <-s.done:
 		return
 	case <-time.After(killGrace):
 	}
-
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = syscall.Kill(-s.pgid, syscall.SIGKILL)
 }
