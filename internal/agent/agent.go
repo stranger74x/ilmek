@@ -37,16 +37,11 @@ package agent
 import (
 	"bufio"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
-	"time"
 )
 
 const (
@@ -180,100 +175,4 @@ func writeResponse(bw *bufio.Writer, id uint32, status byte, payload []byte) err
 		return err
 	}
 	return bw.Flush()
-}
-
-// FileError is a request the agent answered with an error: this file
-// could not be served, but the agent itself is healthy.
-type FileError struct{ Msg string }
-
-func (e *FileError) Error() string { return e.Msg }
-
-// Timeouts, vars so tests can shorten them.
-var (
-	// StartTimeout bounds the wait for the agent's Hello.
-	StartTimeout = 5 * time.Second
-	// FetchTimeout bounds one request/response round trip. A wedged (or
-	// hostile) agent must not be able to stall the language server's
-	// output stream.
-	FetchTimeout = 10 * time.Second
-	// CloseGrace is how long Close waits for the agent to exit on its own
-	// after its stdin closes before killing it.
-	CloseGrace = time.Second
-)
-
-// process is what a Client needs from the started agent process (see
-// cmdProc in client.go for the *exec.Cmd adapter).
-type process interface {
-	Kill() error
-	Wait() error
-}
-
-// Client talks to a started agent. Requests are serialized.
-type Client struct {
-	proc process
-	in   io.WriteCloser
-	out  *bufio.Reader
-
-	mu     sync.Mutex // serializes requests; guards nextID
-	nextID uint32
-
-	// dead is atomic, not under mu: Close must be able to mark it (and
-	// then kill a stuck agent) while a Fetch is blocked holding mu.
-	dead atomic.Bool
-
-	closeOnce sync.Once
-}
-
-// ErrDead is returned by Fetch once the agent has failed or been closed.
-var ErrDead = errors.New("agent is not running")
-
-// pruneSuperseded removes the copies of the agent that older builds left
-// next to self. The shim injects the binary under a name derived from its
-// content, so every rebuild adds a file (about 4 MB) to the container's
-// /tmp; without this a development container collects them. Only files
-// named exactly like an injected agent (prefix + 12 hex digits) and older
-// than self are touched, and nothing is touched unless self itself is
-// named like one. Deleting a copy that is still running is safe (the
-// process keeps its inode); a later session of that older build simply
-// injects it again. Errors are ignored: this is housekeeping.
-func pruneSuperseded(self string) {
-	if !isAgentFileName(filepath.Base(self)) {
-		return
-	}
-	selfInfo, err := os.Stat(self)
-	if err != nil {
-		return
-	}
-	dir := filepath.Dir(self)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.Name() == filepath.Base(self) || !isAgentFileName(e.Name()) {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		if info.ModTime().Before(selfInfo.ModTime()) {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
-}
-
-// isAgentFileName reports whether name is NamePrefix followed by exactly
-// twelve lowercase hex digits - the shape of every injected copy.
-func isAgentFileName(name string) bool {
-	rest, ok := strings.CutPrefix(name, NamePrefix)
-	if !ok || len(rest) != 12 {
-		return false
-	}
-	for _, c := range rest {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
 }

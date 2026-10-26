@@ -3,13 +3,60 @@ package agent
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// FileError is a request the agent answered with an error: this file
+// could not be served, but the agent itself is healthy.
+type FileError struct{ Msg string }
+
+func (e *FileError) Error() string { return e.Msg }
+
+// Timeouts, vars so tests can shorten them.
+var (
+	// StartTimeout bounds the wait for the agent's Hello.
+	StartTimeout = 5 * time.Second
+	// FetchTimeout bounds one request/response round trip. A wedged (or
+	// hostile) agent must not be able to stall the language server's
+	// output stream.
+	FetchTimeout = 10 * time.Second
+	// CloseGrace is how long Close waits for the agent to exit on its own
+	// after its stdin closes before killing it.
+	CloseGrace = time.Second
+)
+
+// process is what a Client needs from the started agent process (see
+// cmdProc in client.go for the *exec.Cmd adapter).
+type process interface {
+	Kill() error
+	Wait() error
+}
+
+// Client talks to a started agent. Requests are serialized.
+type Client struct {
+	proc process
+	in   io.WriteCloser
+	out  *bufio.Reader
+
+	mu     sync.Mutex // serializes requests; guards nextID
+	nextID uint32
+
+	// dead is atomic, not under mu: Close must be able to mark it (and
+	// then kill a stuck agent) while a Fetch is blocked holding mu.
+	dead atomic.Bool
+
+	closeOnce sync.Once
+}
+
+// ErrDead is returned by Fetch once the agent has failed or been closed.
+var ErrDead = errors.New("agent is not running")
 
 // maxStderrKept bounds how much of the agent's stderr is remembered: enough
 // to say why it failed to start ("exec format error", "no such file"),
