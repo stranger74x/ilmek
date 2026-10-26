@@ -149,11 +149,7 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	shimsDir, err := config.ShimsDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(shimsDir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 
@@ -183,17 +179,40 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	self, err := os.Executable()
+	shimsDir, _, err := syncShims(names)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if err := ensureShim(shimsDir, self, name); err != nil {
-			return err
-		}
-	}
 	fmt.Printf("%s ready (%d shim(s) in %s)\n", dir, len(names), shimsDir)
 	return nil
+}
+
+// syncShims makes sure the shims directory (created if needed) holds a
+// shim for every one of names, says so for each it had to create or fix,
+// and returns the directory and how many that was.
+func syncShims(names []string) (shimsDir string, added int, err error) {
+	shimsDir, err = config.ShimsDir()
+	if err != nil {
+		return "", 0, err
+	}
+	if err := os.MkdirAll(shimsDir, 0o755); err != nil {
+		return "", 0, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", 0, err
+	}
+	for _, name := range names {
+		changed, err := ensureShim(shimsDir, self, name)
+		if err != nil {
+			return "", 0, fmt.Errorf("shimming %q: %w", name, err)
+		}
+		if changed {
+			fmt.Printf("shimmed %s\n", filepath.Join(shimsDir, name))
+			added++
+		}
+	}
+	return shimsDir, added, nil
 }
 
 // writeIfMissing creates path with content unless it already exists (an
@@ -224,29 +243,9 @@ func cmdSync(args []string) error {
 	if err != nil {
 		return err
 	}
-	shimsDir, err := config.ShimsDir()
+	_, added, err := syncShims(names)
 	if err != nil {
 		return err
-	}
-	if err := os.MkdirAll(shimsDir, 0o755); err != nil {
-		return err
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-
-	added := 0
-	for _, name := range names {
-		link := filepath.Join(shimsDir, name)
-		before, _ := os.Readlink(link) // "" if it doesn't exist yet
-		if err := ensureShim(shimsDir, self, name); err != nil {
-			return fmt.Errorf("shimming %q: %w", name, err)
-		}
-		if before != self {
-			fmt.Printf("shimmed %s\n", link)
-			added++
-		}
 	}
 
 	if added == 0 {
@@ -257,18 +256,19 @@ func cmdSync(args []string) error {
 	return nil
 }
 
-func ensureShim(shimsDir, target, name string) error {
+// ensureShim makes shimsDir/name a symlink to target, and reports whether
+// it had to create or fix it.
+func ensureShim(shimsDir, target, name string) (changed bool, err error) {
 	link := filepath.Join(shimsDir, name)
-	existing, err := os.Readlink(link)
-	if err == nil {
+	if existing, err := os.Readlink(link); err == nil {
 		if existing == target {
-			return nil // already correct
+			return false, nil
 		}
 		if err := os.Remove(link); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return os.Symlink(target, link)
+	return true, os.Symlink(target, link)
 }
 
 func loadEngine() (container.Engine, error) {
