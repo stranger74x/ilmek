@@ -1,0 +1,105 @@
+package shim
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"lsp-adapter/internal/container"
+	"lsp-adapter/internal/pathmap"
+)
+
+// Tests for how a session ends, for both kinds of invocation (an LSP
+// session and a plain CLI tool): exit codes come through, and a process
+// that ignores everything is still stopped when we are told to stop.
+
+const lspFrame = "Content-Length: 2\r\n\r\n{}"
+
+// podmanRunning returns a fake engine whose `exec -i` runs body (shell).
+func podmanRunning(t *testing.T, body string) container.Engine {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "podman")
+	script := "#!/bin/sh\nif [ \"$1\" = exec ] && [ \"$2\" = -i ]; then\n" + body + "\nelif [ \"$1\" = inspect ]; then echo 1; exit 0\nfi\nexit 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return container.New(bin)
+}
+
+type sessionResult struct {
+	code int
+	err  error
+}
+
+func startSession(t *testing.T, engine container.Engine) <-chan sessionResult {
+	t.Helper()
+	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
+	done := make(chan sessionResult, 1)
+	go func() {
+		code, err := proxyExec(engine, "ctr", "tool", nil, mapper, nil)
+		done <- sessionResult{code, err}
+	}()
+	return done
+}
+
+func waitFor(t *testing.T, done <-chan sessionResult, what string) sessionResult {
+	t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: proxyExec did not return", what)
+		return sessionResult{}
+	}
+}
+
+func fastGraces(t *testing.T) {
+	t.Helper()
+	oldShutdown, oldKill := shutdownGrace, killGrace
+	shutdownGrace, killGrace = 200*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { shutdownGrace, killGrace = oldShutdown, oldKill })
+}
+
+func TestExitCodeIsPassedOn(t *testing.T) {
+	for name, tc := range map[string]struct{ stdin string }{
+		"cli": {"just some text\n"},
+		"lsp": {lspFrame},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stdin := withRedirectedStdio(t)
+			stdin.WriteString(tc.stdin)
+			stdin.Close()
+			r := waitFor(t, startSession(t, podmanRunning(t, "cat >/dev/null; exit 4")), name)
+			if r.err != nil || r.code != 4 {
+				t.Errorf("got code %d, err %v; want 4, nil", r.code, r.err)
+			}
+		})
+	}
+}
+
+// A signal sent to the shim (the editor cancelling) must end a process that
+// ignores both a closed stdin and SIGTERM - for a CLI tool at once, for an
+// LSP session after the grace period.
+func TestSignalStopsAWedgedProcess(t *testing.T) {
+	fastGraces(t)
+	const wedged = `trap '' TERM; while true; do :; done`
+	for name, tc := range map[string]struct{ stdin string }{
+		"cli": {"just some text\n"},
+		"lsp": {lspFrame},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stdin := withRedirectedStdio(t)
+			stdin.WriteString(tc.stdin) // stdin stays open: only the signal ends this
+			done := startSession(t, podmanRunning(t, wedged))
+			time.Sleep(250 * time.Millisecond) // let the process start
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			if r := waitFor(t, done, name); r.code == 0 {
+				t.Errorf("a killed process reported exit code 0")
+			}
+		})
+	}
+}
