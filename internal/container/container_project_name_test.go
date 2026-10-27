@@ -7,49 +7,51 @@ import (
 	"testing"
 )
 
-func TestComposeUpInjectsProjectName(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "podman")
-	script := "#!/bin/sh\nenv | grep LSP_ADAPTER_ >> \"$OUTFILE\"\nexit 0\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outFile := filepath.Join(dir, "env.log")
-	t.Setenv("OUTFILE", outFile)
+// Up and down both go through one compose call: the project name, the
+// container name and the project root reach the compose file the same way,
+// and only the subcommand differs.
+func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
+	const name, compose = "lsp-universal-backend-abc123", "compose.yaml"
+	for _, tc := range []struct {
+		verb        string
+		run         func(Engine, string) error
+		root        string
+		wantSubcmd  string
+		wantProject string
+	}{
+		{"up", func(e Engine, root string) error { return e.ComposeUp(compose, name, root) },
+			"/home/user/projects/backend", "-p " + name + " up -d", "backend"},
+		// a trailing slash on the root must not leak into the basename
+		{"down", func(e Engine, root string) error { return e.ComposeDown(compose, name, root) },
+			"/home/user/projects/backend/", "-p " + name + " down", "backend"},
+	} {
+		t.Run(tc.verb, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "podman")
+			script := "#!/bin/sh\necho \"argv: $*\" >> \"$OUTFILE\"\nenv | grep LSP_ADAPTER_ >> \"$OUTFILE\"\nexit 0\n"
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			outFile := filepath.Join(dir, "out.log")
+			t.Setenv("OUTFILE", outFile)
 
-	e := New(bin)
-	if err := e.ComposeUp("compose.yaml", "lsp-universal-backend-abc123", "/home/user/projects/backend"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(outFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(got), "LSP_ADAPTER_PROJECT_NAME=backend") {
-		t.Errorf("expected LSP_ADAPTER_PROJECT_NAME=backend in env, got:\n%s", got)
-	}
-}
-
-func TestComposeDownInjectsProjectName(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "podman")
-	script := "#!/bin/sh\nenv | grep LSP_ADAPTER_ >> \"$OUTFILE\"\nexit 0\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outFile := filepath.Join(dir, "env.log")
-	t.Setenv("OUTFILE", outFile)
-
-	e := New(bin)
-	if err := e.ComposeDown("compose.yaml", "lsp-universal-backend-abc123", "/home/user/projects/backend/"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(outFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// trailing slash on project root must not leak into the basename
-	if !strings.Contains(string(got), "LSP_ADAPTER_PROJECT_NAME=backend") {
-		t.Errorf("expected LSP_ADAPTER_PROJECT_NAME=backend in env, got:\n%s", got)
+			if err := tc.run(New(bin), tc.root); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(outFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				"-f " + compose + " " + tc.wantSubcmd,
+				"LSP_ADAPTER_PROJECT_NAME=" + tc.wantProject,
+				"LSP_ADAPTER_CONTAINER_NAME=" + name,
+				"LSP_ADAPTER_PROJECT_ROOT=" + tc.root,
+			} {
+				if !strings.Contains(string(got), want) {
+					t.Errorf("missing %q in:\n%s", want, got)
+				}
+			}
+		})
 	}
 }
