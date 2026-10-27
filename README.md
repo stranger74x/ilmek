@@ -93,6 +93,9 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
 
+(`make install` runs the build line above; `make help` lists the other
+shortcuts: `make test` before a commit, `make fuzz`, `make live`.)
+
 (`-trimpath` and `-s -w` only make the file smaller and independent of the
 build directory; the same commit built the same way gives the same binary,
 which matters because the agent copy inside a container is named after the
@@ -501,6 +504,7 @@ itself.
 
 ```sh
 go test ./...
+make test       # before a commit: gofmt, go vet, and the tests with -race
 ```
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
