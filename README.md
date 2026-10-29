@@ -82,9 +82,18 @@ universal one** (regardless of which form either uses).
 
 These files are read by a small parser of our own, not a full TOML one:
 `#` comments, double-quoted strings and arrays of them (also spread over
-several lines). A key set twice, a section opened twice, single-quoted
-strings, numbers or anything else it does not understand is an error with
-the line number, never a guess.
+several lines). A key set twice, a section opened twice, a value that is
+not exactly one double-quoted string (an unterminated quote, single quotes,
+a bare word), numbers or anything else it does not understand is an error
+with the line number, never a guess. The same goes for a key it does not
+know (`moutn`), a `mount` that is not an absolute path (or is just `/`), and
+a container name that is not a valid one.
+
+A program name becomes a file in the shims directory, and a project's
+`.lsp-adapter.toml` may come from a repository you did not write, so names
+are checked: no `/` (a name like `../../.local/bin/git` would make `sync`
+plant a link outside the shims directory), and not `lsp-adapter` or
+`lsp-adapter-agent-...`, which the binary answers to itself.
 
 ## Install
 

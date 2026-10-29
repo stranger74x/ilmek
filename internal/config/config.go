@@ -1,11 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"lsp-adapter/internal/agent"
 )
 
 // ProjectConfigFile is the filename looked for at a project root.
@@ -15,6 +18,71 @@ const ProjectConfigFile = ".lsp-adapter.toml"
 // per-project universal container (name derived deterministically from the
 // project root - see internal/naming).
 const UniversalKeyword = "universal"
+
+// SelfName is the name the binary answers to as the CLI (see main).
+const SelfName = "lsp-adapter"
+
+// checkKeys fails on any key in section that is not one of allowed. A
+// misspelled key ("moutn") would otherwise be ignored without a word, and
+// the setting it was meant to carry would quietly stay at its default.
+func checkKeys(doc Doc, section string, allowed ...string) error {
+	keys := make([]string, 0, len(doc[section]))
+	for k := range doc[section] {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		known := false
+		for _, a := range allowed {
+			known = known || k == a
+		}
+		if !known {
+			return fmt.Errorf("unknown key %q (expected %s)", k, strings.Join(allowed, ", "))
+		}
+	}
+	return nil
+}
+
+// checkBinaryName rejects names that cannot be a shim. The name becomes a
+// file in the shims directory, and a project's .lsp-adapter.toml may come
+// from a repository that is not yours: "../../.local/bin/git" must not
+// make `sync` plant a link outside that directory. A shim also can only be
+// reached by its plain file name, and two names are taken by the binary
+// itself (the CLI and the in-container agent).
+func checkBinaryName(name string) error {
+	switch {
+	case name == "" || name == "." || name == "..", strings.ContainsAny(name, "/\x00"):
+		return fmt.Errorf("%q is not a usable program name (no empty names, no \"/\")", name)
+	case name == SelfName, strings.HasPrefix(name, agent.NamePrefix):
+		return fmt.Errorf("%q is reserved for lsp-adapter itself", name)
+	}
+	return nil
+}
+
+// checkContainer accepts UniversalKeyword or an OCI container name:
+// [a-zA-Z0-9][a-zA-Z0-9_.-]*.
+func checkContainer(name string) error {
+	for i, c := range name {
+		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !alnum && (i == 0 || !strings.ContainsRune("_.-", c)) {
+			return fmt.Errorf("%q is not a container name", name)
+		}
+	}
+	if name == "" {
+		return fmt.Errorf("the container name is empty")
+	}
+	return nil
+}
+
+// checkMount requires an absolute in-container path other than "/": a
+// relative one never matches the absolute paths a server sends, and "/"
+// has no project directory to map.
+func checkMount(mount string) error {
+	if !strings.HasPrefix(mount, "/") || strings.Trim(mount, "/") == "" {
+		return fmt.Errorf("mount %q must be an absolute path inside the container, not \"/\"", mount)
+	}
+	return nil
+}
 
 // Route describes where a single LSP binary name should be routed.
 type Route struct {
@@ -93,7 +161,13 @@ func LoadRoot() (Root, error) {
 		return Root{OCIEngine: "podman"}, nil
 	}
 	if err != nil {
-		return Root{}, err
+		return Root{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := checkKeys(doc, "", "oci_engine"); err != nil {
+		return Root{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if sections := doc.Sections(); len(sections) > 0 {
+		return Root{}, fmt.Errorf("%s: unexpected section [%s]", path, sections[0])
 	}
 	return Root{
 		OCIEngine: doc.GetDefault("", "oci_engine", "podman"),
@@ -149,6 +223,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 	sort.Strings(shorthand) // so an error always names the same entry first
 	for _, name := range shorthand {
 		route, err := parseShorthand(doc[""][name])
+		if err == nil {
+			err = checkBinaryName(name)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -161,6 +238,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 	// error rather than a coin toss.
 	definedIn := map[string]string{}
 	define := func(binaryName, section string, route Route) error {
+		if err := checkBinaryName(binaryName); err != nil {
+			return fmt.Errorf("[%s]: %w", section, err)
+		}
 		if prev, ok := definedIn[binaryName]; ok && prev != section {
 			return fmt.Errorf("%q is defined in both [%s] and [%s]", binaryName, prev, section)
 		}
@@ -171,9 +251,15 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 
 	for _, name := range doc.Sections() {
 		if lspsRaw, ok := doc.Get(name, "lsps"); ok {
+			if err := checkKeys(doc, name, "mount", "lsps"); err != nil {
+				return nil, fmt.Errorf("[%s]: %w", name, err)
+			}
 			mount, ok := doc.Get(name, "mount")
 			if !ok {
 				return nil, fmt.Errorf("[%s]: block form (has 'lsps') requires 'mount'", name)
+			}
+			if err := errors.Join(checkContainer(name), checkMount(mount)); err != nil {
+				return nil, fmt.Errorf("[%s]: %w", name, err)
 			}
 			binaries, err := ParseArray(lspsRaw)
 			if err != nil {
@@ -186,6 +272,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 			}
 			continue
 		}
+		if err := checkKeys(doc, name, "container", "mount"); err != nil {
+			return nil, fmt.Errorf("[%s]: %w", name, err)
+		}
 		container, ok := doc.Get(name, "container")
 		if !ok {
 			return nil, fmt.Errorf(
@@ -194,6 +283,9 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 		mount, ok := doc.Get(name, "mount")
 		if !ok {
 			return nil, fmt.Errorf("[%s]: missing required key 'mount'", name)
+		}
+		if err := errors.Join(checkContainer(container), checkMount(mount)); err != nil {
+			return nil, fmt.Errorf("[%s]: %w", name, err)
 		}
 		if err := define(name, name, Route{Container: container, Mount: mount}); err != nil {
 			return nil, err
@@ -204,12 +296,15 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 
 // parseShorthand parses the "container:mount" fast-path syntax.
 func parseShorthand(value string) (Route, error) {
-	parts := strings.SplitN(value, ":", 2)
-	if len(parts) != 2 || parts[0] == "" || !strings.HasPrefix(parts[1], "/") {
+	container, mount, ok := strings.Cut(value, ":")
+	if !ok {
 		return Route{}, fmt.Errorf(
 			`expected "container:/path/inside/container" shorthand, got %q`, value)
 	}
-	return Route{Container: parts[0], Mount: parts[1]}, nil
+	if err := errors.Join(checkContainer(container), checkMount(mount)); err != nil {
+		return Route{}, err
+	}
+	return Route{Container: container, Mount: mount}, nil
 }
 
 // loadRoutes reads the routing table in the file at path. A file that does

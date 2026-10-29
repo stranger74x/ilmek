@@ -85,24 +85,22 @@ func Parse(r io.Reader) (Doc, error) {
 			return nil, fmt.Errorf("line %d: key %q is set twice", lineNo, key)
 		}
 
-		if strings.HasPrefix(val, "[") && !arrayClosed(val) {
-			// Multi-line array: keep consuming lines until the closing
-			// bracket shows up, joining them with a space. This is the
-			// only continuation form the parser supports - everything
-			// else stays strictly one key=value per line.
-			var b strings.Builder
-			b.WriteString(val)
-			for !arrayClosed(b.String()) {
+		if strings.HasPrefix(val, "[") {
+			// An array may continue on the following lines until its
+			// closing bracket - the only continuation the parser supports;
+			// everything else is strictly one key = value per line.
+			for !arrayClosed(val) {
 				if !scanner.Scan() {
 					return nil, fmt.Errorf("line %d: unterminated array for key %q", lineNo, key)
 				}
 				lineNo++
-				b.WriteString(" ")
-				b.WriteString(stripComment(strings.TrimSpace(scanner.Text())))
+				val += " " + stripComment(strings.TrimSpace(scanner.Text()))
 			}
-			val = b.String()
 		} else {
-			val = unquote(val)
+			var err error
+			if val, err = unquoteString(val); err != nil {
+				return nil, fmt.Errorf("line %d: key %q: %w", lineNo, key, err)
+			}
 		}
 		doc[section][key] = val
 	}
@@ -147,28 +145,28 @@ func arrayClosed(s string) bool {
 	return indexOutsideStrings(s, ']') >= 0
 }
 
-func unquote(v string) string {
-	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
-		if s, err := strconv.Unquote(v); err == nil {
-			return s
-		}
-		return v[1 : len(v)-1]
+// unquoteString reads s as exactly one double-quoted string. Anything else
+// is an error: an unterminated quote, text after the closing quote, a
+// single-quoted or bare value. Taking those "as they are" would hand a
+// quote character or a stray word on as part of the value.
+func unquoteString(s string) (string, error) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", fmt.Errorf("expected a double-quoted string, got %s", s)
 	}
-	return v
+	v, err := strconv.Unquote(s)
+	if err != nil {
+		return "", fmt.Errorf("malformed string %s", s)
+	}
+	return v, nil
 }
 
 // ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
 // in a Doc by Parse) into its string elements. Trailing commas and blank
 // entries are ignored, matching common hand-edited TOML-array habits.
 //
-// Unlike Get/GetDefault's underlying unquote (which tolerates odd input
-// on a single scalar value and just does its best), each element here
-// must be a well-formed quoted string on its own - a missing comma
-// between two entries silently merges them into one "a\" \"b"-shaped
-// chunk under the lenient parser, which is exactly the kind of mistake
-// worth erroring on loudly (it produces a garbage binary/route name
-// otherwise, not an empty or missing one, so nothing else downstream
-// would catch it either).
+// Each element must be a well-formed quoted string on its own: a missing
+// comma between two entries would otherwise merge them into one garbage
+// name that nothing downstream could tell from a real one.
 func ParseArray(raw string) ([]string, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
@@ -195,10 +193,9 @@ func ParseArray(raw string) ([]string, error) {
 		if p == "" {
 			continue // trailing comma
 		}
-		s, err := strconv.Unquote(p)
+		s, err := unquoteString(p)
 		if err != nil {
-			return nil, fmt.Errorf(
-				"malformed array element %s (missing a comma between two entries?): %w", p, err)
+			return nil, fmt.Errorf("bad array element %s (missing a comma between two entries?)", p)
 		}
 		out = append(out, s)
 	}

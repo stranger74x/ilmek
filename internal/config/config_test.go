@@ -214,6 +214,12 @@ func TestParseRejectsWhatItWouldMisread(t *testing.T) {
 		"unterminated array":   "[s]\nlsps = [\"a\",\n",
 		"section header junk":  "[s] x\n",
 		"line without a value": "[s]\nmount\n",
+		// A value must be exactly one double-quoted string: these used to
+		// be taken as they were, quote characters and all, into a route.
+		"unterminated string":   "[s]\nmount = \"/workspace\n",
+		"single-quoted string":  "[s]\nmount = '/workspace'\n",
+		"bare word":             "[s]\nmount = /workspace\n",
+		"text after the string": "[s]\nmount = \"/workspace\" junk\n",
 	} {
 		if _, err := Parse(strings.NewReader(src)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -319,8 +325,23 @@ func TestRoutesFromConfigText(t *testing.T) {
 			map[string]Route{"rust-analyzer": universalW}},
 		"shorthand, literal container": {`clangd = "my-project-dev:/src"`,
 			map[string]Route{"clangd": devSrc}},
-		"shorthand without a colon":       {`clangd = "universal"`, nil},
-		"shorthand with a relative mount": {`clangd = "universal:workspace"`, nil},
+		"shorthand without a colon":        {`clangd = "universal"`, nil},
+		"shorthand with a relative mount":  {`clangd = "universal:workspace"`, nil},
+		"shorthand with the root as mount": {`clangd = "universal:/"`, nil},
+		"single-quoted element":            {"[universal]\nmount = \"/w\"\nlsps = ['gopls']\n", nil},
+		"text after the array":             {"[universal]\nmount = \"/w\"\nlsps = [\"gopls\"] junk\n", nil},
+		"shorthand with a bad container":   {`clangd = "my container:/src"`, nil},
+		"block with a relative mount":      {"[universal]\nmount = \"workspace\"\nlsps = [\"gopls\"]\n", nil},
+		"block with an unknown key":        {"[universal]\nmount = \"/w\"\nlsps = [\"gopls\"]\nmoutn = \"/x\"\n", nil},
+		"expanded with an unknown key":     {"[clangd]\ncontainer = \"universal\"\nmount = \"/w\"\nmoutn = \"/x\"\n", nil},
+		"expanded with an array container": {"[clangd]\ncontainer = [\"a\"]\nmount = \"/w\"\n", nil},
+		// Names become files in the shims directory (see checkBinaryName).
+		"name that climbs out of the shims dir": {"[universal]\nmount = \"/w\"\nlsps = [\"../../.local/bin/git\"]\n", nil},
+		"shorthand name with a slash":           {`"a/b" = "universal:/w"`, nil},
+		"section name with a slash":             {"[../evil]\ncontainer = \"universal\"\nmount = \"/w\"\n", nil},
+		"empty name":                            {"[universal]\nmount = \"/w\"\nlsps = [\"\"]\n", nil},
+		"the CLI's own name":                    {"[universal]\nmount = \"/w\"\nlsps = [\"lsp-adapter\"]\n", nil},
+		"the agent's name":                      {"[universal]\nmount = \"/w\"\nlsps = [\"lsp-adapter-agent-0123456789ab\"]\n", nil},
 		"block: the section is the container": {"[universal]\nmount = \"/workspace/{name}\"\nlsps = [\"yaml-language-server\", \"bash-language-server\"]\n",
 			map[string]Route{
 				"yaml-language-server": {Container: "universal", Mount: "/workspace/{name}"},
@@ -378,6 +399,26 @@ func TestResolveMount(t *testing.T) {
 	} {
 		if got := (Route{Container: "universal", Mount: tc.mount}).ResolveMount(tc.root); got != tc.want {
 			t.Errorf("ResolveMount(%q, %q) = %q, want %q", tc.mount, tc.root, got, tc.want)
+		}
+	}
+}
+
+// A misspelled setting must fail loudly, not leave the default in force.
+func TestLoadRootRejectsWhatItWouldIgnore(t *testing.T) {
+	for name, src := range map[string]string{
+		"misspelled key":     "oci_engin = \"docker\"\n",
+		"unexpected section": "[engine]\noci_engine = \"docker\"\n",
+	} {
+		dir := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		if err := os.MkdirAll(filepath.Join(dir, "lsp-adapter"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "lsp-adapter", "config.toml"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if root, err := LoadRoot(); err == nil {
+			t.Errorf("%s: accepted, engine %q", name, root.OCIEngine)
 		}
 	}
 }

@@ -22,20 +22,14 @@ import (
 
 	"lsp-adapter/internal/agent"
 	"lsp-adapter/internal/cli"
+	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/shim"
 )
-
-// selfNames are the argv[0] basenames that mean "run as the CLI" rather
-// than "run as a shim for an LSP of this name". A real LSP is never
-// plausibly going to be named exactly this, so this is unambiguous.
-var selfNames = map[string]bool{
-	"lsp-adapter": true,
-}
 
 func main() {
 	invokedAs := filepath.Base(os.Args[0])
 
-	if selfNames[invokedAs] {
+	if invokedAs == config.SelfName {
 		os.Exit(cli.Run(os.Args[1:]))
 	}
 
