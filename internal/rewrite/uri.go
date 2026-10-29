@@ -65,15 +65,32 @@ const (
 var firstToContainerMessage = true
 
 // Body rewrites every file:// URI found in a raw JSON-RPC message body.
+// A body with nothing to rewrite is returned as it is, not copied: most of
+// the bytes that pass through (completion lists, semantic tokens) hold no
+// URI at all, and they can be large.
 //
 // On the first ToContainer message only, it also nulls out the
 // initialize request's processId field (see StripProcessID) - folded in
 // here, rather than left as a separate call the caller has to remember to
 // wire up, so every existing call site gets the fix automatically.
 func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
+	if bytes.Contains(body, marker) {
+		body = rewriteURIs(body, m, dir)
+	}
+	if dir == ToContainer && firstToContainerMessage {
+		firstToContainerMessage = false
+		body = StripProcessID(body, dir)
+	}
+	return body
+}
+
+// rewriteURIs is the scan behind Body: it finds every quoted file:// URI
+// and translates it, copying everything else as it is.
+func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 	var out bytes.Buffer
-	i := 0    // start of the part of body not yet written to out
-	from := 0 // where to resume searching for the next marker
+	out.Grow(len(body) + 64) // the translated path is rarely much longer than the original
+	i := 0                   // start of the part of body not yet written to out
+	from := 0                // where to resume searching for the next marker
 	for {
 		idx := bytes.Index(body[from:], marker)
 		if idx < 0 {
@@ -115,13 +132,7 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 		i = end + 1
 		from = i
 	}
-	result := out.Bytes()
-
-	if dir == ToContainer && firstToContainerMessage {
-		firstToContainerMessage = false
-		result = StripProcessID(result, dir)
-	}
-	return result
+	return out.Bytes()
 }
 
 // isEscapedQuote reports whether the quote at body[at] is escaped, i.e.

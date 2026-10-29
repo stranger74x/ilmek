@@ -366,3 +366,32 @@ func TestBodyRoundTripKeepsAnInProjectURI(t *testing.T) {
 		t.Errorf("round trip changed it:\n in: %s\nout: %s", in, back)
 	}
 }
+
+// A message with nothing to translate is passed on as it is - not copied.
+// Most of what flows through (completions, semantic tokens) is like that,
+// and it can be large.
+func TestBodyWithoutURIIsNotCopied(t *testing.T) {
+	firstToContainerMessage = false
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	body := []byte(`{"jsonrpc":"2.0","id":1,"result":{"items":[1,2,3]}}`)
+	for _, dir := range []Direction{ToContainer, ToHost} {
+		if got := Body(body, m, dir); &got[0] != &body[0] || len(got) != len(body) {
+			t.Errorf("direction %d: the body was copied or changed: %s", dir, got)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() { Body(body, m, ToHost) }); n != 0 {
+		t.Errorf("%v allocations for a body with no URI, want 0", n)
+	}
+}
+
+// The processId fix must not depend on the message holding a URI: skipping
+// the scan for a body without one must not skip it too.
+func TestProcessIDIsNulledWhenTheFirstMessageHasNoURI(t *testing.T) {
+	firstToContainerMessage = true
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	body := []byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":4242,"capabilities":{}}}`)
+	want := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":null,"capabilities":{}}}`
+	if got := string(Body(body, m, ToContainer)); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
