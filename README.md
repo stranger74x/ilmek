@@ -452,8 +452,12 @@ doesn't react to its stdin closing or to SIGTERM, `cmd.Wait()` can block
 forever (this was the deadlock risk in an earlier Rust attempt at this
 same design). The current mechanism escalates in stages:
 
-1. The editor closes stdin (or the shim receives SIGINT/SIGTERM) → a
-   5-second grace period starts.
+1. The editor closes stdin (or the shim receives SIGINT/SIGTERM), or the
+   server's output ends because it exited or crashed → a 5-second grace
+   period starts. In the last case the shim also stops reading the
+   editor and exits at once with the server's exit code: the editor
+   learns the server is gone from the shim's exit, never from a pipe that
+   quietly stays open.
 2. If the LSP hasn't exited on its own by then: SIGTERM to the local
    process group, wait 2 more seconds.
 3. Still not exited: SIGKILL the process group (uncatchable). This is

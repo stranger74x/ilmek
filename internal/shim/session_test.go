@@ -103,3 +103,20 @@ func TestSignalStopsAWedgedProcess(t *testing.T) {
 		})
 	}
 }
+
+// A language server that exits on its own (crash, or a library that quits
+// when it thinks its client is gone) must end the shim too, even though
+// the editor keeps its pipe open and has nothing more to say. Otherwise
+// the editor sees a live pipe and never learns the server is gone.
+func TestLSPSessionEndsWhenTheServerExits(t *testing.T) {
+	fastGraces(t)
+	stdinWrite := withRedirectedStdio(t)
+	if _, err := stdinWrite.WriteString(lspFrame); err != nil { // delivered while the server is still up
+		t.Fatal(err)
+	}
+	// stdinWrite stays open: the editor is still connected.
+	done := startSession(t, podmanRunning(t, "sleep 0.2; exit 3"))
+	if r := waitFor(t, done, "server exited, editor still connected"); r.code != 3 || r.err != nil {
+		t.Errorf("got code %d, err %v; want the server's exit code 3", r.code, r.err)
+	}
+}
