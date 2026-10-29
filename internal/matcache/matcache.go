@@ -164,7 +164,8 @@ func New(engineBin, container string) *Cache {
 // EnsureLocal returns the host path for containerPath, fetching it out of
 // the container the first time it's asked for (per Cache instance) and
 // just returning the already-known path on every subsequent call for the
-// same path. A failed fetch is remembered for a short while and returns
+// same path - as long as the copy is still on disk, else it is fetched
+// again. A failed fetch is remembered for a short while and returns
 // the same error without touching the engine again.
 func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	clean, err := cleanContainerPath(containerPath)
@@ -180,7 +181,10 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	defer c.mu.Unlock()
 
 	if c.seen[clean] {
-		return local, nil
+		if _, err := os.Stat(local); err == nil {
+			return local, nil
+		}
+		delete(c.seen, clean) // gone since (`lsp-adapter clean`, a tmp cleaner): fetch it again
 	}
 	if f, ok := c.failed[clean]; ok && time.Since(f.at) < c.failTTL {
 		return "", f.err

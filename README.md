@@ -283,6 +283,11 @@ one must not be able to use the cache to touch the host:
   within 30 seconds is stopped, because the language server's output waits
   for the fetch and a stuck engine must not stall it for good.
 
+A copy that has disappeared since (`lsp-adapter clean` run while an
+editor is open, or something else emptying `/tmp`) is fetched again the
+next time it is asked for, so a long-lived session never hands the editor
+a path with no file behind it.
+
 **Deliberate limitation**: the cache is never invalidated (no mtime
 check) - if a file inside the container changes mid-session (e.g. a
 dependency upgrade), the cached copy can go stale. Kept intentionally

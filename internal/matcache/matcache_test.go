@@ -183,6 +183,37 @@ func TestEnsureLocalIsCachedAcrossCalls(t *testing.T) {
 	}
 }
 
+// `lsp-adapter clean` (or anything else that empties /tmp) can run while an
+// editor session lives on. The session must not keep handing out the path
+// of a copy that is gone: the editor would be sent to a file that does not
+// exist, for as long as the session lasts.
+func TestEnsureLocalFetchesAgainWhenTheCopyIsGone(t *testing.T) {
+	f := newFakeContainer(t)
+	f.write(t, "/usr/include/stdio.h", "x")
+
+	c := New(f.bin, "mycontainer")
+	local, err := c.EnsureLocal("/usr/include/stdio.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CleanAll(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := c.EnsureLocal("/usr/include/stdio.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != local {
+		t.Errorf("path changed: %q, then %q", local, again)
+	}
+	if _, err := os.Stat(again); err != nil {
+		t.Errorf("the path handed out does not exist: %v", err)
+	}
+	if n := f.calls(t); n != 2 {
+		t.Errorf("expected a second engine invocation after the clean, got %d in all", n)
+	}
+}
+
 func TestEnsureLocalSamePathIsDeterministic(t *testing.T) {
 	f := newFakeContainer(t)
 	f.write(t, "/usr/include/stdio.h", "x")
