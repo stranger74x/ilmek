@@ -37,16 +37,15 @@ fuzz: ## fuzz the three parsers for FUZZTIME each (default 30s)
 	go test -run xxx -fuzz=FuzzReadTarEntry -fuzztime=$(FUZZTIME) ./internal/matcache
 	go test -run xxx -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/config
 
-live-build: ## in the dev container: build ./live.test and ./lsp-adapter, so `make live` works on a host without Go
+live-build: ## in the dev container: build ./live.test and ./lsp-adapter for `make live` on the host
 	CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
 	$(GOBUILD) -o lsp-adapter .
 
-live: ## tests against a real container: make live CONTAINER=lsp-adapter-dev
+live: ## tests against a real container: make live CONTAINER=lsp-adapter-dev (after `make live-build`)
 	@[ -n "$(CONTAINER)" ] || { echo "usage: make live CONTAINER=<running container name>"; exit 1; }
-	@if command -v go >/dev/null; then run='go test -count=1 -v -run TestLive ./internal/matcache'; \
-	else [ -x live.test ] && [ -x lsp-adapter ] || { echo "no Go here: run 'make live-build' in the dev container first"; exit 1; }; \
-	run='LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter ./live.test -test.v -test.run TestLive'; fi; \
-	LSP_ADAPTER_LIVE_CONTAINER=$(CONTAINER) bash -c "$$run" 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
+	@[ -x live.test ] && [ -x lsp-adapter ] || { echo "run 'make live-build' in the dev container first"; exit 1; }
+	@LSP_ADAPTER_LIVE_CONTAINER=$(CONTAINER) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
+		./live.test -test.v -test.run TestLive 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
 
 clean: ## remove the built binaries
 	rm -f lsp-adapter live.test

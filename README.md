@@ -569,12 +569,13 @@ keeps the output short; the `live:` lines are the measurements):
 make live CONTAINER=lsp-adapter-dev
 ```
 
-The engine is on your host and Go may only be in the dev container, so no
-Go is needed on the host: run `make live-build` once in the dev container
-(it leaves a static `live.test` and `lsp-adapter` in the project directory,
-which is the same directory on the host), then `make live ...` on the host
-runs those. Run `make live-build` again after changing the code, or the
-host runs the old tests.
+The engine is on your host and Go is in the dev container, so the tests are
+compiled there: run `make live-build` once in the dev container (it leaves a
+static `live.test` and the `lsp-adapter` it injects in the project
+directory, which is the same directory on the host), then `make live ...` on
+the host runs those. There is no other way to run them, so it never depends
+on which Go the host has. Run `make live-build` again after changing the
+code, or the host runs the old tests.
 
 They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and
