@@ -234,9 +234,17 @@ func proxyExec(engine container.Engine, containerName, binaryName string, extraA
 		defer cache.Close()
 	}
 	s := newSession(binaryName, cmd.Process.Pid, shutdownGrace)
+	// An editor that is gone must show up as a failed write to it, not kill
+	// us on the spot (the default for a broken pipe on stdout) before the
+	// cleanup below. Notify, not Ignore: a child would inherit "ignored".
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	pumpLSP(s, stdin, toTool, fromTool, mapper)
-	s.finish() // before Wait: an escalation in progress must complete first
-	return exitStatus(engine.Bin, cmd.Wait())
+	// Wait first, then finish: a pump can end while the server is still
+	// alive (the editor's pipe broke), and the countdown it armed is what
+	// bounds this Wait. finish then waits for an escalation still running.
+	waitErr := cmd.Wait()
+	s.finish()
+	return exitStatus(engine.Bin, waitErr)
 }
 
 // startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP

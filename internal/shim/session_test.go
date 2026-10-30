@@ -120,3 +120,28 @@ func TestLSPSessionEndsWhenTheServerExits(t *testing.T) {
 		t.Errorf("got code %d, err %v; want the server's exit code 3", r.code, r.err)
 	}
 }
+
+// An editor that is gone shows up as a broken pipe on the shim's stdout.
+// The session must still end the server, even one that ignores SIGTERM and
+// never stops writing: the pump that fails to write ends first, so what
+// bounds the wait for the server is the countdown, not the pumps.
+func TestLSPSessionEndsWhenTheEditorsPipeBreaks(t *testing.T) {
+	fastGraces(t)
+	stdinWrite := withRedirectedStdio(t)
+	if _, err := stdinWrite.WriteString(lspFrame); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe() // an output pipe with nobody reading it
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	os.Stdout = w // restored by withRedirectedStdio's cleanup
+	t.Cleanup(func() { w.Close() })
+
+	wedged := `trap '' TERM; while true; do printf 'Content-Length: 2\r\n\r\n{}'; done`
+	done := startSession(t, podmanRunning(t, wedged))
+	if r := waitFor(t, done, "editor's pipe broken, server wedged"); r.code == 0 {
+		t.Errorf("a force-killed server should not give exit code 0")
+	}
+}

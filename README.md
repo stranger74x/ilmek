@@ -483,7 +483,10 @@ notice and exit on its own.
 shim): the write end of the pipe the shim reads stdin from closes along
 with the editor, and the kernel delivers that to the shim as EOF - which
 triggers the exact same chain as an ordinary "editor closed stdin." No
-signal needed.
+signal needed. If the server happens to be writing at that moment, the
+shim's own write to the dead editor fails; that is caught (SIGPIPE is not
+allowed to kill the shim on the spot, which would skip this whole chain)
+and starts the same countdown.
 
 **The real limit**: killing the local `podman exec` client is not
 guaranteed to also kill the *remote* process it was attached to inside
