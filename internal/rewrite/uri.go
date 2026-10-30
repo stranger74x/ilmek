@@ -27,6 +27,7 @@ package rewrite
 import (
 	"bytes"
 	"encoding/json"
+	"lsp-adapter/internal/trace"
 	"strings"
 
 	"lsp-adapter/internal/pathmap"
@@ -125,6 +126,9 @@ func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 			// through unchanged rather than guessing.
 			out.Write(literal)
 		} else if rewritten, changed := rewriteURI(uri, m, dir); changed {
+			if trace.On {
+				trace.Logf("%s %s -> %s", dirName(dir), literal, rewritten)
+			}
 			out.Write(rewritten)
 		} else {
 			out.Write(literal) // nothing to translate: keep the sender's exact bytes
@@ -348,11 +352,22 @@ func StripProcessID(body []byte, dir Direction) []byte {
 		return body
 	}
 
+	if trace.On && string(body[valueStart:valueEnd]) != "null" {
+		trace.Logf("initialize: processId %s set to null", body[valueStart:valueEnd])
+	}
 	var out bytes.Buffer
 	out.Write(body[:valueStart])
 	out.WriteString("null")
 	out.Write(body[valueEnd:])
 	return out.Bytes()
+}
+
+// dirName is a Direction as the trace shows it.
+func dirName(dir Direction) string {
+	if dir == ToContainer {
+		return "to-container"
+	}
+	return "to-host"
 }
 
 // rootPathMarker anchors the scan on the "rootPath" key.
@@ -393,6 +408,7 @@ func rewriteRootPath(body []byte, m pathmap.Mapper) []byte {
 	if err != nil {
 		return body
 	}
+	trace.Logf("initialize: rootPath %q -> %q", path, mapped)
 	out := make([]byte, 0, len(body)+len(quoted))
 	out = append(out, body[:i]...)
 	out = append(out, quoted...)

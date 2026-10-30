@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"lsp-adapter/internal/trace"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -76,6 +77,7 @@ var killGrace = 2 * time.Second
 // problems) - those are reported distinctly so main can print something
 // actionable instead of just "exit status 1".
 func Run(binaryName string, extraArgs []string) (int, error) {
+	trace.SetName(binaryName)
 	projectRoot := os.Getenv(projectRootEnv)
 	if projectRoot == "" {
 		return 1, fmt.Errorf(
@@ -124,6 +126,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	cache := matcache.New(engine.Bin, containerName)
 	mapper := pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName))
 	mapper.Materialize = cache.EnsureLocal
+	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", containerName, engine.Bin, projectRoot, mapper.C, mapper.R)
 
 	return proxyExec(engine, containerName, binaryName, extraArgs, mapper, cache)
 }
@@ -189,6 +192,7 @@ func proxyExec(engine container.Engine, containerName, binaryName string, extraA
 	for _, a := range extraArgs {
 		args = append(args, rewriteArg(a, mapper))
 	}
+	trace.Logf("running %s %s", engine.Bin, strings.Join(args, " "))
 	cmd := exec.Command(engine.Bin, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
 	cmd.Stderr = os.Stderr                                // server logs and tool diagnostics pass through untouched
@@ -224,7 +228,7 @@ func proxyExec(engine container.Engine, containerName, binaryName string, extraA
 		}()
 		err := cmd.Wait()
 		s.finish()
-		return exitStatus(engine.Bin, err)
+		return tracedExit(binaryName, engine.Bin, err)
 	}
 
 	// LSP sessions fetch out-of-project files all the time, so they get the
@@ -245,7 +249,7 @@ func proxyExec(engine container.Engine, containerName, binaryName string, extraA
 	// bounds this Wait. finish then waits for an escalation still running.
 	waitErr := cmd.Wait()
 	s.finish()
-	return exitStatus(engine.Bin, waitErr)
+	return tracedExit(binaryName, engine.Bin, waitErr)
 }
 
 // startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP
@@ -264,6 +268,7 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 	go func() { // editor -> server: host paths become container paths
 		defer toTool.Close()
 		defer s.arm()
+		defer trace.Logf("the editor's side ended")
 		framing.Pump(in, toTool,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
 			func(err error) {
@@ -279,6 +284,7 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 	// pipe an editor hands a child) and which stays open as long as the
 	// editor does.
 	defer s.arm() // server gone or editor unreachable: start the countdown
+	defer trace.Logf("the server's output ended")
 	framing.Pump(bufio.NewReader(fromTool), os.Stdout,
 		func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
 		func(err error) {
@@ -286,6 +292,14 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 				fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
 			}
 		})
+}
+
+// tracedExit is exitStatus plus a line in the trace, which is how a session's
+// end shows up there: the code is the server's own (137: it was killed).
+func tracedExit(binaryName, engineBin string, waitErr error) (int, error) {
+	code, err := exitStatus(engineBin, waitErr)
+	trace.Logf("%s exited with code %d", binaryName, code)
+	return code, err
 }
 
 // exitStatus turns what cmd.Wait returned into the shim's own exit code.

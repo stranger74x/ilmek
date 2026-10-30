@@ -1,10 +1,12 @@
 package rewrite
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
 	"lsp-adapter/internal/pathmap"
+	"lsp-adapter/internal/trace"
 )
 
 func TestBodyToContainer(t *testing.T) {
@@ -427,5 +429,28 @@ func TestRootPathIsLeftAloneAfterTheFirstMessage(t *testing.T) {
 	body := `{"method":"workspace/didChangeConfiguration","params":{"rootPath":"/home/user/proj"}}`
 	if got := string(Body([]byte(body), m, ToContainer)); got != body {
 		t.Errorf("changed a later message: %s", got)
+	}
+}
+
+// With the trace on, every translation is told: what a path was and what it
+// became is the first thing to look at when a jump goes to the wrong place.
+func TestTraceShowsWhatWasRewritten(t *testing.T) {
+	var buf bytes.Buffer
+	oldOn, oldOut := trace.On, trace.Out
+	t.Cleanup(func() { trace.On, trace.Out = oldOn, oldOut })
+	trace.On, trace.Out = true, &buf
+
+	firstToContainerMessage = true
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	Body([]byte(`{"method":"initialize","params":{"processId":7,"rootPath":"/home/user/proj","rootUri":"file:///home/user/proj"}}`), m, ToContainer)
+
+	for _, want := range []string{
+		`to-container "file:///home/user/proj" -> "file:///workspace"`,
+		`initialize: rootPath "/home/user/proj" -> "/workspace"`,
+		`initialize: processId 7 set to null`,
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("the trace lacks %q; it is:\n%s", want, buf.String())
+		}
 	}
 }

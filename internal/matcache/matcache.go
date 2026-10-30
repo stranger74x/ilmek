@@ -58,6 +58,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"lsp-adapter/internal/trace"
 	"os"
 	"os/exec"
 	"path"
@@ -233,14 +234,27 @@ func within(root, p string) bool {
 // the session; one that merely can't serve this file is asked no more
 // about it - the engine gets the final word, so the two paths can never
 // disagree about whether a file is readable.
-func (c *Cache) fetch(src, local string) error {
+func (c *Cache) fetch(src, local string) (err error) {
+	start, via := time.Now(), "engine"
+	defer func() {
+		if trace.On {
+			res := "ok"
+			if err != nil {
+				res = err.Error()
+			}
+			trace.Logf("fetch %s via %s in %v: %s", src, via, time.Since(start).Round(time.Microsecond), res)
+		}
+	}()
 	if cl := c.agent.Load(); cl != nil {
-		data, err := cl.Fetch(src, maxFileBytes)
-		if err == nil {
+		data, aerr := cl.Fetch(src, maxFileBytes)
+		if aerr == nil {
+			via = "agent"
 			return c.store(local, bytes.NewReader(data), int64(len(data)))
 		}
+		trace.Logf("the agent could not serve %s (%v), asking the engine", src, aerr)
 		var fileErr *agent.FileError
-		if !errors.As(err, &fileErr) && c.agent.CompareAndSwap(cl, nil) {
+		if !errors.As(aerr, &fileErr) && c.agent.CompareAndSwap(cl, nil) {
+			trace.Logf("the agent is dropped: its answer was not a file error")
 			go cl.Close()
 		}
 	}
@@ -435,6 +449,7 @@ func (c *Cache) StartAgent() {
 		return
 	}
 	go func() {
+		start := time.Now()
 		cl, err := c.startAgent()
 		if err != nil {
 			// Fetching still works through the engine, just slower - but a
@@ -443,6 +458,7 @@ func (c *Cache) StartAgent() {
 			fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
 			return
 		}
+		trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))
 		c.agent.Store(cl)
 		if c.closing.Load() { // Close ran while we were starting up
 			if c.agent.CompareAndSwap(cl, nil) {
@@ -520,5 +536,6 @@ func (c *Cache) Close() {
 	c.closing.Store(true)
 	if cl := c.agent.Swap(nil); cl != nil {
 		cl.Close()
+		trace.Logf("the agent stopped")
 	}
 }
