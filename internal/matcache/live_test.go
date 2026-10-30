@@ -37,8 +37,11 @@ import (
 // correctly (files, symlinks, directories, missing files), that the agent can
 // be injected, started and used in this container, that it returns exactly
 // what `cat` does, that it is faster, that it is gone after Close, and that
-// the cache tree is clean afterwards. Nothing is left in the container except
-// what normal use leaves too: the injected agent file in /tmp.
+// the cache tree is clean afterwards - and, with the built binary run as an
+// editor runs it (live_shim_test.go), that the shim ends when its server is
+// killed and when the editor closes, with no server or agent left behind.
+// Nothing is left in the container except what normal use leaves too: the
+// injected agent file in /tmp.
 
 type live struct {
 	engine, ctr, dir string
@@ -55,16 +58,24 @@ func engineOut(t *testing.T, engine string, args ...string) string {
 	return string(out)
 }
 
-func newLive(t *testing.T) *live {
+// liveTarget is the engine and container the live tests run against.
+func liveTarget(t *testing.T) (engine, ctr string) {
 	t.Helper()
-	ctr := os.Getenv("LSP_ADAPTER_LIVE_CONTAINER")
+	ctr = os.Getenv("LSP_ADAPTER_LIVE_CONTAINER")
 	if ctr == "" {
 		t.Skip("set LSP_ADAPTER_LIVE_CONTAINER=<a running container> to test against a real engine")
 	}
-	l := &live{engine: "podman", ctr: ctr, dir: "/usr/local/go/src/os", want: map[string]string{}}
+	engine = "podman"
 	if e := os.Getenv("LSP_ADAPTER_LIVE_ENGINE"); e != "" {
-		l.engine = e
+		engine = e
 	}
+	return engine, ctr
+}
+
+func newLive(t *testing.T) *live {
+	t.Helper()
+	engine, ctr := liveTarget(t)
+	l := &live{engine: engine, ctr: ctr, dir: "/usr/local/go/src/os", want: map[string]string{}}
 	if d := os.Getenv("LSP_ADAPTER_LIVE_DIR"); d != "" {
 		l.dir = d
 	}

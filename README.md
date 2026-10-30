@@ -610,8 +610,19 @@ They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and
 started in that container, that it returns exactly what `cat` returns, how
 much faster it is than `cp`, that it is gone after the session, and that the
-cache stays clean. If the agent cannot run there, the test says why. Set
-`LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
+cache stays clean. If the agent cannot run there, the test says why.
+
+One more test runs the built `lsp-adapter` the way an editor does, under a
+program's name and over pipes to a real `podman exec`, with `cat` as the
+"language server" (it hands every message back). It checks the two ends of
+a session that the other tests can only imitate: the server is killed while
+the editor stays connected (the shim must exit, with a failing code, so the
+editor is told), and the editor closes (the shim and server must end). Either
+way no server or agent may be left in the container. The server runs in a
+directory of its own, made for the test and removed afterwards, which is how
+the test finds its own process and never touches anything else.
+
+Set `LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
 `LSP_ADAPTER_LIVE_ENGINE` to use another engine.
 
 ## Developing lsp-adapter itself

@@ -22,7 +22,7 @@ install: ## build and put it in PREFIX (default ~/.local/bin)
 	$(GOBUILD) -o $(PREFIX)/lsp-adapter .
 
 # One line per package plus every failure and its messages; the rest is hidden.
-FILTER := grep -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:'
+FILTER := grep -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 
 test: ## everything before a commit: gofmt, vet, tests with -race (short output)
 	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted:"; echo "$$out"; exit 1; }
@@ -45,7 +45,7 @@ live: ## tests against a real container: make live CONTAINER=lsp-adapter-dev (af
 	@[ -n "$(CONTAINER)" ] || { echo "usage: make live CONTAINER=<running container name>"; exit 1; }
 	@[ -x live.test ] && [ -x lsp-adapter ] || { echo "run 'make live-build' in the dev container first"; exit 1; }
 	@LSP_ADAPTER_LIVE_CONTAINER=$(CONTAINER) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
-		./live.test -test.v -test.run TestLive 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
+		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 clean: ## remove the built binaries
 	rm -f lsp-adapter live.test
