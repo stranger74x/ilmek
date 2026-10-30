@@ -340,8 +340,12 @@ approach above already closes off the actual risk a full parse would catch
 contain `file://` rather than every message - so this was the practical
 choice.
 
-The same message body pass also handles one unrelated fix: on a
-session's first editor→LSP message (the `initialize` request), its
+The same message body pass also handles two fixes unrelated to URIs. Both
+apply to a session's first editor→LSP message (the `initialize` request).
+One is `rootPath`, the old plain-path twin of `rootUri` that some servers
+still read (Helix sends it for pyright, by its own comment): it is not a
+URI, so the scan above cannot see it, and it is translated to the
+container's path like the rest. The other: its
 `processId` field is rewritten to `null`. Several Node-based LSP servers
 poll that PID as a liveness check on their client; since the editor's PID
 doesn't exist in the container's PID namespace, the check always fails

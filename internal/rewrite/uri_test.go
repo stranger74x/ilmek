@@ -395,3 +395,37 @@ func TestProcessIDIsNulledWhenTheFirstMessageHasNoURI(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The initialize request carries the project root twice: as rootUri, which
+// the URI scan translates, and as rootPath, a plain path it cannot see. A
+// server that reads rootPath (pyright does) must get the container's path.
+func TestRootPathIsTranslatedInTheFirstMessage(t *testing.T) {
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	for name, c := range map[string]struct{ in, want string }{
+		"under the project":   {`"rootPath":"/home/user/proj"`, `"rootPath":"/workspace"`},
+		"a sub directory":     {`"rootPath": "/home/user/proj/sub dir"`, `"rootPath": "/workspace/sub dir"`},
+		"outside the project": {`"rootPath":"/somewhere/else"`, `"rootPath":"/somewhere/else"`},
+		"null":                {`"rootPath":null`, `"rootPath":null`},
+		"not there":           {`"rootUri":null`, `"rootUri":null`},
+		"not a string":        {`"rootPath":5`, `"rootPath":5`},
+		"cut off":             {`"rootPath":"/home/user/proj`, `"rootPath":"/home/user/proj`},
+	} {
+		firstToContainerMessage = true
+		body := `{"method":"initialize","params":{"processId":7,` + c.in + `,"capabilities":{}}}`
+		want := `{"method":"initialize","params":{"processId":null,` + c.want + `,"capabilities":{}}}`
+		if got := string(Body([]byte(body), m, ToContainer)); got != want {
+			t.Errorf("%s:\n got  %s\n want %s", name, got, want)
+		}
+	}
+}
+
+// Only the first message is the initialize request: a later one that happens
+// to hold a "rootPath" key (a server's own setting, say) is none of our business.
+func TestRootPathIsLeftAloneAfterTheFirstMessage(t *testing.T) {
+	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
+	firstToContainerMessage = false
+	body := `{"method":"workspace/didChangeConfiguration","params":{"rootPath":"/home/user/proj"}}`
+	if got := string(Body([]byte(body), m, ToContainer)); got != body {
+		t.Errorf("changed a later message: %s", got)
+	}
+}

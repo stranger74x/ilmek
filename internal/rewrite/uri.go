@@ -69,17 +69,18 @@ var firstToContainerMessage = true
 // the bytes that pass through (completion lists, semantic tokens) hold no
 // URI at all, and they can be large.
 //
-// On the first ToContainer message only, it also nulls out the
-// initialize request's processId field (see StripProcessID) - folded in
-// here, rather than left as a separate call the caller has to remember to
-// wire up, so every existing call site gets the fix automatically.
+// On the first ToContainer message only, it also fixes two fields of the
+// initialize request: processId is nulled (see StripProcessID) and rootPath
+// is translated (see rewriteRootPath) - folded in here, rather than left as
+// separate calls the caller has to remember to wire up, so every existing
+// call site gets the fix automatically.
 func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 	if bytes.Contains(body, marker) {
 		body = rewriteURIs(body, m, dir)
 	}
 	if dir == ToContainer && firstToContainerMessage {
 		firstToContainerMessage = false
-		body = StripProcessID(body, dir)
+		body = rewriteRootPath(StripProcessID(body, dir), m)
 	}
 	return body
 }
@@ -352,6 +353,50 @@ func StripProcessID(body []byte, dir Direction) []byte {
 	out.WriteString("null")
 	out.Write(body[valueEnd:])
 	return out.Bytes()
+}
+
+// rootPathMarker anchors the scan on the "rootPath" key.
+var rootPathMarker = []byte(`"rootPath"`)
+
+// rewriteRootPath translates the initialize request's rootPath, the plain
+// path (not a URI) that older clients send next to rootUri and that some
+// servers still read - Helix sends it for pyright, by its own comment. It is
+// the one host path in a message that the file:// scan cannot see. Only a
+// string that the mapper actually changes is touched; null, a missing key or
+// a path outside the project stay as they are.
+func rewriteRootPath(body []byte, m pathmap.Mapper) []byte {
+	idx := bytes.Index(body, rootPathMarker)
+	if idx < 0 {
+		return body
+	}
+	i := skipJSONSpace(body, idx+len(rootPathMarker))
+	if i >= len(body) || body[i] != ':' {
+		return body // malformed; leave untouched
+	}
+	i = skipJSONSpace(body, i+1)
+	if i >= len(body) || body[i] != '"' {
+		return body // null (or not a string): nothing to translate
+	}
+	end, ok := findStringEnd(body, i+1)
+	if !ok {
+		return body
+	}
+	var path string
+	if json.Unmarshal(body[i:end+1], &path) != nil || pathmap.HasControlChars(path) {
+		return body
+	}
+	mapped := m.ToContainer(path)
+	if mapped == path {
+		return body
+	}
+	quoted, err := json.Marshal(mapped)
+	if err != nil {
+		return body
+	}
+	out := make([]byte, 0, len(body)+len(quoted))
+	out = append(out, body[:i]...)
+	out = append(out, quoted...)
+	return append(out, body[end+1:]...)
 }
 
 // skipJSONSpace advances past JSON's insignificant whitespace (space, tab,
