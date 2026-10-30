@@ -55,6 +55,22 @@ func waitFor(t *testing.T, done <-chan sessionResult, what string) sessionResult
 	}
 }
 
+// blockingStdin makes os.Stdin a plain blocking pipe, like the one an editor
+// hands a child process, and returns the editor's end. Unlike the pipes of
+// os.Pipe, a Read on it cannot be freed by closing it, so a test using it
+// shows whether a session really ends without the editor's help.
+func blockingStdin(t *testing.T) (editorEnd *os.File) {
+	t.Helper()
+	var fds [2]int
+	if err := syscall.Pipe(fds[:]); err != nil {
+		t.Fatal(err)
+	}
+	r, w := os.NewFile(uintptr(fds[0]), "stdin"), os.NewFile(uintptr(fds[1]), "editor")
+	os.Stdin = r // put back by withRedirectedStdio's cleanup, which must have run first
+	t.Cleanup(func() { w.Close() })
+	return w
+}
+
 func fastGraces(t *testing.T) {
 	t.Helper()
 	oldShutdown, oldKill := shutdownGrace, killGrace
@@ -110,7 +126,8 @@ func TestSignalStopsAWedgedProcess(t *testing.T) {
 // the editor sees a live pipe and never learns the server is gone.
 func TestLSPSessionEndsWhenTheServerExits(t *testing.T) {
 	fastGraces(t)
-	stdinWrite := withRedirectedStdio(t)
+	withRedirectedStdio(t)
+	stdinWrite := blockingStdin(t)
 	if _, err := stdinWrite.WriteString(lspFrame); err != nil { // delivered while the server is still up
 		t.Fatal(err)
 	}
@@ -127,7 +144,8 @@ func TestLSPSessionEndsWhenTheServerExits(t *testing.T) {
 // bounds the wait for the server is the countdown, not the pumps.
 func TestLSPSessionEndsWhenTheEditorsPipeBreaks(t *testing.T) {
 	fastGraces(t)
-	stdinWrite := withRedirectedStdio(t)
+	withRedirectedStdio(t)
+	stdinWrite := blockingStdin(t)
 	if _, err := stdinWrite.WriteString(lspFrame); err != nil {
 		t.Fatal(err)
 	}

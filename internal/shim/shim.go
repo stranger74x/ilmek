@@ -173,10 +173,11 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     exit once its stdin closes, but nothing guarantees it, so the grace
 //     timer starts. A CLI tool is exempt: stdin closing is how it learns
 //     it has all its input, not a sign anything died.
-//  3. The server exits (or crashes) by itself: its stdout closes, so we stop
-//     reading the editor, and the same timer covers a server that closed its
-//     output but is not really gone. Without this the shim would sit on the
-//     editor's stdin, and the editor would not learn the server had died.
+//  3. The server exits (or crashes) by itself: its stdout closes, which ends
+//     the session at once - nothing waits for the editor, whose pipe stays
+//     open and cannot be interrupted. The same timer covers a server that
+//     closed its output but is not really gone. Without this the shim would
+//     sit there, and the editor would not learn the server had died.
 //  4. The shim is sent SIGINT/SIGTERM: the same timer is armed at once.
 //  5. Escalation: SIGTERM the local process group, then SIGKILL. That
 //     kills the local `podman exec` client; whether the remote process
@@ -255,38 +256,36 @@ func startsLikeLSP(r *bufio.Reader) bool {
 	return strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
 }
 
-// pumpLSP forwards messages both ways, rewriting paths, until both
-// directions are finished. When the editor's side ends, the tool's stdin is
-// closed and the session's grace timer starts. When the tool's side ends
-// (it exited, or crashed), reading the editor stops too: the editor has
-// nobody left to talk to, and only our exit tells it so.
+// pumpLSP forwards messages both ways, rewriting paths, until the server's
+// output ends: the server exited, crashed, or was stopped. When the editor's
+// side ends first, the tool's stdin is closed and the session's grace timer
+// starts, and the server's output ends when it exits (or is killed).
 func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Reader, mapper pathmap.Mapper) {
-	var wg sync.WaitGroup
-	wg.Add(2)
 	go func() { // editor -> server: host paths become container paths
-		defer wg.Done()
 		defer toTool.Close()
 		defer s.arm()
 		framing.Pump(in, toTool,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
 			func(err error) {
-				if !errors.Is(err, os.ErrClosed) { // our own interrupt, not a fault
+				if !errors.Is(err, os.ErrClosed) { // our own close on a signal, not a fault
 					fmt.Fprintf(os.Stderr, "lsp-adapter: editor->lsp: %v\n", err)
 				}
 			})
 	}()
-	go func() { // server -> editor: container paths become host paths
-		defer wg.Done()
-		defer s.interrupt() // a server that is gone must not leave us waiting for the editor
-		framing.Pump(bufio.NewReader(fromTool), os.Stdout,
-			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
-			func(err error) {
-				if !errors.Is(err, io.EOF) {
-					fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
-				}
-			})
-	}()
-	wg.Wait()
+	// server -> editor: container paths become host paths. Its end is the
+	// end of the session, so it runs here and nothing waits for the other
+	// direction: that one may be blocked reading the editor's stdin, which
+	// nothing can interrupt (closing it does not free a Read on the plain
+	// pipe an editor hands a child) and which stays open as long as the
+	// editor does.
+	defer s.arm() // server gone or editor unreachable: start the countdown
+	framing.Pump(bufio.NewReader(fromTool), os.Stdout,
+		func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
+		func(err error) {
+			if !errors.Is(err, io.EOF) {
+				fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
+			}
+		})
 }
 
 // exitStatus turns what cmd.Wait returned into the shim's own exit code.
@@ -305,10 +304,11 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 // SIGTERM to its process group, then SIGKILL after killGrace. It stops
 // watching when finish is called.
 //
-// Ending is triggered by arm - called when the editor's side goes away - or
-// by interrupt - called when the server's output ends, or a SIGINT/SIGTERM
-// is sent to the shim itself - and happens grace later, unless the process
-// has left by then.
+// Ending is triggered by arm - called when the editor's side goes away, when
+// the server's output ends, or when a SIGINT/SIGTERM is sent to the shim
+// itself - and happens grace later, unless the process has left by then. (A
+// signal also closes our stdin: it frees a Read where Go can, which is not
+// the case for the plain pipe of an editor.)
 type session struct {
 	name  string // the tool's name, for messages
 	pgid  int
@@ -334,7 +334,8 @@ func newSession(name string, pid int, grace time.Duration) *session {
 		defer s.wg.Done()
 		select {
 		case <-s.sigCh:
-			s.interrupt()
+			_ = os.Stdin.Close()
+			s.arm()
 		case <-s.done:
 		}
 	}()
@@ -357,16 +358,6 @@ func newSession(name string, pid int, grace time.Duration) *session {
 
 // arm starts the countdown to ending the process.
 func (s *session) arm() { s.armOnce.Do(func() { close(s.armed) }) }
-
-// interrupt is for when nothing more can come of what the editor still
-// has to say - a signal arrived, or the server's output is over: it stops
-// reading the editor (so a pump blocked on it returns) and starts the
-// countdown. Closing stdin on a real terminal also frees a Read that would
-// otherwise wait for a second Ctrl-D that never comes.
-func (s *session) interrupt() {
-	_ = os.Stdin.Close()
-	s.arm()
-}
 
 // finish says the process is done (or done for): the watching stops, and
 // finish returns once any escalation in progress has completed.
