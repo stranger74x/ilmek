@@ -566,8 +566,15 @@ a normal `go test` never touches your containers. One command (the `grep`
 keeps the output short; the `live:` lines are the measurements):
 
 ```sh
-LSP_ADAPTER_LIVE_CONTAINER=lsp-adapter-dev go test -count=1 -v -run TestLive ./internal/matcache 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
+make live CONTAINER=lsp-adapter-dev
 ```
+
+The engine is on your host and Go may only be in the dev container, so no
+Go is needed on the host: run `make live-build` once in the dev container
+(it leaves a static `live.test` and `lsp-adapter` in the project directory,
+which is the same directory on the host), then `make live ...` on the host
+runs those. Run `make live-build` again after changing the code, or the
+host runs the old tests.
 
 They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and

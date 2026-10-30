@@ -20,12 +20,19 @@ import (
 // touches your containers. Run them with one command (the grep keeps the
 // output short; "live:" lines carry the measurements):
 //
-//	LSP_ADAPTER_LIVE_CONTAINER=lsp-adapter-dev go test -count=1 -v -run TestLive ./internal/matcache 2>&1 | grep -E '^(--- |PASS|FAIL|ok)|live:'
+//	make live CONTAINER=lsp-adapter-dev
 //
-// Optional: LSP_ADAPTER_LIVE_ENGINE (default podman) and LSP_ADAPTER_LIVE_DIR
-// (a directory inside the container whose files are fetched; default
-// /usr/local/go/src/os, the standard-library package that used to take
-// seconds).
+// With Go on the machine that has the engine, that is `go test` underneath.
+// Without it (the engine is on the host, Go only in the dev container), run
+// `make live-build` in the container first: it leaves a static ./live.test
+// and ./lsp-adapter in the project directory, which is the same directory
+// on the host, and `make live` on the host then runs those.
+//
+// Optional: LSP_ADAPTER_LIVE_ENGINE (default podman), LSP_ADAPTER_LIVE_BIN
+// (a prebuilt lsp-adapter to inject instead of building one) and
+// LSP_ADAPTER_LIVE_DIR (a directory inside the container whose files are
+// fetched; default /usr/local/go/src/os, the standard-library package that
+// used to take seconds).
 //
 // What they check on the real thing: that `cp <ctr>:<path> -` output is read
 // correctly (files, symlinks, directories, missing files), that the agent can
@@ -143,16 +150,25 @@ func TestLiveEnginePath(t *testing.T) {
 	t.Logf("live: symlink %s is followed correctly", link)
 }
 
-// buildShippedBinary builds the binary the way it is built for real use, so
-// what is injected into the container is the actual artifact.
-func buildShippedBinary(t *testing.T) string {
+// shippedBinary is the binary that gets injected into the container, so the
+// test runs on the actual artifact. It is LSP_ADAPTER_LIVE_BIN when that is
+// set - how these tests run on a host without Go, from a test binary built
+// elsewhere (`make live-build`) - and otherwise built here the way a release
+// is built.
+func shippedBinary(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("LSP_ADAPTER_LIVE_BIN"); bin != "" {
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatalf("LSP_ADAPTER_LIVE_BIN: %v", err)
+		}
+		return bin
+	}
 	out := filepath.Join(t.TempDir(), "lsp-adapter")
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, ".")
 	cmd.Dir = filepath.Join("..", "..")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building the binary: %v\n%s", err, b)
+		t.Fatalf("building the binary (no Go here? set LSP_ADAPTER_LIVE_BIN, see `make live-build`): %v\n%s", err, b)
 	}
 	return out
 }
@@ -164,7 +180,7 @@ func agentVisibleInTop(engine, ctr string) bool {
 
 func TestLiveAgent(t *testing.T) {
 	l := newLive(t)
-	bin := buildShippedBinary(t)
+	bin := shippedBinary(t)
 
 	// engine baseline on a fresh cache
 	engineTime := l.fetchAll(t, New(l.engine, l.ctr), "engine")
