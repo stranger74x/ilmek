@@ -31,7 +31,7 @@ func readTarEntry(r io.Reader) (tarEntry, error) {
 	tr := tar.NewReader(r)
 	for skipped := 0; ; skipped++ {
 		hdr, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return tarEntry{}, errEmptyTar
 		}
 		if err != nil {

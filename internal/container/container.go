@@ -5,6 +5,7 @@ package container
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,8 +99,9 @@ func (e Engine) compose(composeFile, containerName, projectRoot string, sub ...s
 }
 
 func wrapStderr(err error) error {
-	if ee, ok := err.(*exec.ExitError); ok {
-		return fmt.Errorf("%s: %s", err, bytes.TrimSpace(ee.Stderr))
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(ee.Stderr)) // %w: callers can still ask for the exit code
 	}
 	return err
 }

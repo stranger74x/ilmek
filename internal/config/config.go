@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -157,7 +158,7 @@ func LoadRoot() (Root, error) {
 		return Root{}, err
 	}
 	doc, err := ParseFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return Root{OCIEngine: "podman"}, nil
 	}
 	if err != nil {
@@ -311,7 +312,7 @@ func parseShorthand(value string) (Route, error) {
 // not exist is an empty table, not an error.
 func loadRoutes(path string) (map[string]Route, error) {
 	doc, err := ParseFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]Route{}, nil
 	}
 	if err != nil {

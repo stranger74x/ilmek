@@ -281,7 +281,7 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 		framing.Pump(bufio.NewReader(fromTool), os.Stdout,
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
 			func(err error) {
-				if err != io.EOF {
+				if !errors.Is(err, io.EOF) {
 					fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
 				}
 			})

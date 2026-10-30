@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,7 +219,7 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 // writeIfMissing creates path with content unless it already exists (an
 // existing file is yours, and is never touched).
 func writeIfMissing(path, content string) error {
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

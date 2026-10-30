@@ -153,7 +153,8 @@ func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
 
 	data, err := c.roundTrip(path, maxBytes)
 	if err != nil {
-		if _, isFile := err.(*FileError); !isFile {
+		var fileErr *FileError
+		if !errors.As(err, &fileErr) {
 			c.dead.Store(true)
 			_ = c.proc.Kill()
 		}

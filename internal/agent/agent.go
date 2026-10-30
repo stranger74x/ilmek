@@ -37,6 +37,7 @@ package agent
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -90,7 +91,7 @@ func Serve(in io.Reader, out io.Writer) error {
 	for {
 		var hdr [8]byte
 		if _, err := io.ReadFull(br, hdr[:]); err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return nil // stdin closed: the shim is gone, so are we
 			}
 			return fmt.Errorf("reading request: %w", err)

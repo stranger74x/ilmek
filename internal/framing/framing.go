@@ -8,6 +8,7 @@ package framing
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -34,7 +35,7 @@ func readHeaderLine(r *bufio.Reader) (string, error) {
 		if len(line) > maxHeaderLine {
 			return "", fmt.Errorf("header line over %d bytes", maxHeaderLine)
 		}
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue // a longer line than the buffer: keep reading, within the limit
 		}
 		return string(line), err
@@ -49,7 +50,7 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	for {
 		line, err := readHeaderLine(r)
 		if err != nil {
-			if err == io.EOF && line == "" {
+			if errors.Is(err, io.EOF) && line == "" {
 				return nil, io.EOF
 			}
 			return nil, err
@@ -80,7 +81,7 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	var body bytes.Buffer
 	body.Grow(min(contentLength, 1<<20))
 	if _, err := io.CopyN(&body, r, int64(contentLength)); err != nil {
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF // the header promised more than came
 		}
 		return nil, err
@@ -114,7 +115,7 @@ func Pump(src io.Reader, dst io.Writer, rewrite RewriteFunc, onErr func(error)) 
 	for {
 		body, err := ReadMessage(r)
 		if err != nil {
-			if err != io.EOF {
+			if !errors.Is(err, io.EOF) {
 				onErr(err)
 			}
 			return

@@ -3,6 +3,7 @@ package framing
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
@@ -129,3 +130,24 @@ func TestReadMessageLongButAllowedHeaderLine(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+// A reader may report the end of the stream as an error that wraps io.EOF.
+// That is still the end, not a fault to report: a wrapped EOF must end the
+// pump quietly, as the plain one does.
+func TestPumpTreatsAWrappedEOFAsTheEnd(t *testing.T) {
+	src := io.MultiReader(
+		strings.NewReader("Content-Length: 2\r\n\r\n{}"),
+		errReader{fmt.Errorf("the pipe closed: %w", io.EOF)},
+	)
+	var out bytes.Buffer
+	Pump(src, &out, func(b []byte) []byte { return b }, func(err error) {
+		t.Errorf("reported as a fault: %v", err)
+	})
+	if got := out.String(); got != "Content-Length: 2\r\n\r\n{}" {
+		t.Errorf("forwarded %q", got)
+	}
+}
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }

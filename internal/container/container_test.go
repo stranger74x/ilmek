@@ -1,8 +1,11 @@
 package container
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +55,19 @@ func TestIsRunningFalseForZeroPID(t *testing.T) {
 	e := writeFakeEngine(t, "0")
 	if e.IsRunning("mycontainer") {
 		t.Error("expected IsRunning to be false for a stopped container (PID 0)")
+	}
+}
+
+// wrapStderr adds what the engine printed to the error, and must leave the
+// exit code reachable for whoever asks with errors.As.
+func TestWrapStderrKeepsTheExitCode(t *testing.T) {
+	_, err := exec.Command("sh", "-c", "echo boom >&2; exit 3").Output()
+	got := wrapStderr(err)
+	if !strings.Contains(got.Error(), "boom") {
+		t.Errorf("the engine's message is missing: %v", got)
+	}
+	var ee *exec.ExitError
+	if !errors.As(got, &ee) || ee.ExitCode() != 3 {
+		t.Errorf("the exit code cannot be reached from %v", got)
 	}
 }
