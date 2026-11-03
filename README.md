@@ -180,7 +180,9 @@ running; it doesn't probe the LSP inside it.
 
 `lsp-adapter version` prints the build the binary was made from - the
 shims are all symlinks to one binary, so "which one am I actually
-running" is a fair question.
+running" is a fair question. `make build` stamps it from `git describe`:
+`v0.1.0` for a build from a release tag, `v0.1.0-3-g1a2b3c4` three commits
+after it, with `-dirty` added when the tree has uncommitted changes.
 
 ## cwd is unreliable - the project root travels via an env var instead
 

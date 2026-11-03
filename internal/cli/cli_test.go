@@ -350,3 +350,14 @@ func TestWriteIfMissingNeverOverwrites(t *testing.T) {
 		t.Errorf("file now %q", got)
 	}
 }
+
+// A version stamped at build time (a release tag) is what the binary says it
+// is, not the commit hash the toolchain recorded.
+func TestStampedVersionWins(t *testing.T) {
+	old := stampedVersion
+	t.Cleanup(func() { stampedVersion = old })
+	stampedVersion = "v1.2.3"
+	if v := versionString(); !strings.HasPrefix(v, "lsp-adapter v1.2.3 (") {
+		t.Errorf("versionString() = %q", v)
+	}
+}

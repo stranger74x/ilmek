@@ -8,7 +8,11 @@ PREFIX   ?= $(HOME)/.local/bin
 FUZZTIME ?= 30s
 
 # Static, and the same file for the same commit (see "Install" in the README).
-GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
+# These use = and not := on purpose: they are only evaluated by the commands
+# that build, so `make help` and the host-side commands never run git or go.
+MODULE  = $(shell sed -n 's/^module //p' go.mod)
+VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
+GOBUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)"
 
 .PHONY: help build install test test-full fuzz live live-build clean
 

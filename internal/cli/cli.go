@@ -559,7 +559,13 @@ func cmdVersion(args []string) error {
 	return nil
 }
 
-// versionString reads what the Go toolchain stamped into the binary: the
+// stampedVersion is set at build time (`make build` passes -X with the output of
+// `git describe`): a tag such as v0.1.0 for a release, or the tag plus the
+// commits since it. Empty in any other kind of build.
+var stampedVersion string
+
+// versionString says which build this is: the stamped version when there is
+// one, else what the Go toolchain recorded in the binary: the
 // VCS revision (plus a +dirty mark for uncommitted changes) for a `go
 // build` inside the repo, else the module version (`go install ...@vX`).
 func versionString() string {
@@ -577,7 +583,9 @@ func versionString() string {
 		}
 	}
 	version := info.Main.Version
-	if rev != "" {
+	if stampedVersion != "" {
+		version = stampedVersion
+	} else if rev != "" {
 		if len(rev) > 7 {
 			rev = rev[:7]
 		}
