@@ -20,13 +20,13 @@ import (
 // touches your containers. Run them with one command (the grep keeps the
 // output short; "live:" lines carry the measurements):
 //
-//	make live CONTAINER=lsp-adapter-dev
+//	make test-container                      (against the dev container)
+//	make test-container TARGET=<container>   (against another one)
 //
-// The engine is on the host and Go only in the dev container, so the tests
-// are compiled there: `make live-build` leaves a static ./live.test and the
-// ./lsp-adapter it injects in the project directory, which is the same
-// directory on the host, and `make live` runs them there. One way to run
-// them, whatever Go the host has (none needed).
+// The engine is on the host and Go only in the dev container, so the command
+// builds a static ./live.test and the ./lsp-adapter it injects there, through
+// the engine, and then runs them on the host. One way to run them, whatever
+// Go the host has (none is needed).
 //
 // Optional: LSP_ADAPTER_LIVE_ENGINE (default podman) and LSP_ADAPTER_LIVE_DIR
 // (a directory inside the container whose files are fetched; default
@@ -161,12 +161,12 @@ func TestLiveEnginePath(t *testing.T) {
 }
 
 // shippedBinary is the binary that gets injected into the container: the
-// one `make live-build` built, so the test runs on the actual artifact.
+// one `make test-container` built, so the test runs on the actual artifact.
 func shippedBinary(t *testing.T) string {
 	t.Helper()
 	bin := os.Getenv("LSP_ADAPTER_LIVE_BIN")
 	if bin == "" {
-		t.Fatal("set LSP_ADAPTER_LIVE_BIN to the built lsp-adapter (`make live-build`, then `make live`)")
+		t.Fatal("set LSP_ADAPTER_LIVE_BIN to the built lsp-adapter (`make test-container` builds it and passes it on)")
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Fatalf("LSP_ADAPTER_LIVE_BIN: %v", err)

@@ -102,8 +102,19 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
 
-(`make install` runs the build line above; `make help` lists the other
-shortcuts: `make test` before a commit, `make fuzz`, `make live`.)
+(`make help` lists the shortcuts. Run on the host, `make install` builds the
+binary in the dev container through the engine and copies it to
+`~/.local/bin`, all in one command. `make build`, `make test` (before a
+commit) and `make fuzz` run inside the dev container, because Go lives only
+there and the Go on a host can be another version; on the host they stop and
+say what to do.)
+
+How `make` knows where it is: `compose.yaml` sets `LSP_ADAPTER_IN_DEV=1` in
+the dev container, and nowhere else is it set. Commands that need Go run only
+where it is set, and the commands that need the container engine
+(`install`, `test-container`) only where it is not. `make where` shows what
+it sees. To build somewhere else on purpose:
+`make build LSP_ADAPTER_IN_DEV=1`.
 
 (`-trimpath` and `-s -w` only make the file smaller and independent of the
 build directory; the same commit built the same way gives the same binary,
@@ -593,20 +604,19 @@ and only LSP sessions may start one.
 
 There are also **live tests** that run the real code against a real
 container instead of stand-ins. They are skipped unless you ask for them, so
-a normal `go test` never touches your containers. One command (the `grep`
-keeps the output short; the `live:` lines are the measurements):
+a normal `go test` never touches your containers. One command, run on the host (the output is filtered to stay short; the
+`live:` lines are the measurements):
 
 ```sh
-make live CONTAINER=lsp-adapter-dev
+make test-container
 ```
 
-The engine is on your host and Go is in the dev container, so the tests are
-compiled there: run `make live-build` once in the dev container (it leaves a
-static `live.test` and the `lsp-adapter` it injects in the project
-directory, which is the same directory on the host), then `make live ...` on
-the host runs those. There is no other way to run them, so it never depends
-on which Go the host has. Run `make live-build` again after changing the
-code, or the host runs the old tests.
+It builds the tests and the binary they inject into the container, in the dev
+container through the engine, then runs them on the host against that same
+container. To test another container: `make test-container TARGET=<name>`. A
+failing test shows its reason and the command exits with an error. `ENGINE`
+(default `podman`) is the only other setting; the dev container's name and
+mount path are fixed at the top of the Makefile and match `compose.yaml`.
 
 They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and
@@ -646,6 +656,11 @@ podman exec -it lsp-adapter-dev sh -c '
 podman restart lsp-adapter-dev   # bootstrap: installs whatever's now pinned but missing
 lsp-adapter run editor
 ```
+
+`compose.yaml` also sets `LSP_ADAPTER_IN_DEV=1`, which is how the Makefile
+knows it is inside this container (see "Install" above). Changing
+`compose.yaml` needs the container recreated (`podman compose down`, then
+`up -d`); `podman restart` does not apply a new environment.
 
 A few things worth knowing if you're trying to understand *why* it's
 shaped this way, not just trying to use it:
