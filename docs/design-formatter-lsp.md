@@ -1,0 +1,304 @@
+# Design note: formatters as a language server, project root from `initialize`
+
+Status: draft. The decisions below were agreed in discussion; nothing is
+implemented yet. Where something is only a proposed default, or still has to
+be checked, it says so (see "Open questions"). Everything else is settled.
+
+Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
+comes later as one mechanical patch (binary, shims directory, config and
+cache directories, `LSP_ADAPTER_*` variables, the agent prefix).
+
+## 1. Why
+
+A shim can be called by an editor in two ways today: as a language server
+(long running, speaks LSP), and as a command-line tool (a formatter reads
+text on stdin and writes the result on stdout).
+
+The command-line way has a hole that cannot be fixed from inside the tool: a
+call carries no project information. Helix, for example, gives a formatter
+only the text on stdin. So the shim guesses the project from an environment
+variable set by `lsp-adapter run`. That guess is wrong as soon as one editor
+session touches two projects, and it is wrong silently, which breaks the
+"fail loudly" rule. Everything in the tool depends on knowing the project
+root, so this is its weakest point.
+
+Goal: every call carries its own project information, so nothing is guessed.
+
+## 2. Decisions
+
+**D1. Remove command-line mode.** Shims are only for language servers.
+Debug adapters (DAP) stay out of scope, as the README already says.
+
+**D2. The project root comes from `initialize`.** The shim reads the editor's
+`initialize` request before it starts the server (it buffers the message and
+replays it), and finds the project like this:
+
+- start from the root the editor reports (`rootUri` or `workspaceFolders`);
+- search upward for the nearest `.lsp-adapter.toml`; that file's directory is
+  the project root. The editor's root is a *language* root (for example the
+  `go.mod` directory) and may be a subdirectory, so it is only the starting
+  point;
+- no file found: use the universal definitions, with the editor's root as the
+  project root. `lsp-shim up` creates a project file when there should be one;
+- several workspace folders that resolve to different routes, a null root, or
+  a folder added later that resolves differently: a loud error, because one
+  server process lives in one container;
+- the `LSP_ADAPTER_PROJECT_ROOT` variable becomes an optional override. If it
+  disagrees with the editor's root, that is an error, never a silent choice;
+- `lsp-adapter run` stays as it is for now. Whether it goes away later is
+  open: the answer may just be "make your own shortcut", documented. Editors
+  started in other ways (a Flatpak, a distrobox) are a reason not to hurry.
+
+This also removes the "one project per editor session" limit, which even
+Helix can hit by opening a file from another repository.
+
+**D3. Formatting is a language server too: one host-side LSP.** The editor
+config has a single entry (one program name) that is added to every language
+that needs it. It contains no project paths, so it is the same for every
+project and every clone.
+
+The formatter LSP, running on the host:
+
+- advertises only document formatting, with full text sync;
+- keeps each open buffer (didOpen, didChange, didClose), keyed by file;
+- on a formatting request, picks the command by the file's name (see D5), has
+  it run (D4), and turns the result into text edits with a line diff, using
+  whole-line ranges, so there is no column or encoding arithmetic and the
+  cursor does not jump;
+- answers every request it does not know with "method not found", and
+  handles shutdown and exit, so the editor never waits;
+- turns problems into editor-visible errors: no pattern matches the file, the
+  formatter fails (an excerpt of its stderr), the container is not running
+  (with a hint), or the time limit passed. The buffer is never changed on an
+  error;
+- sends an empty edit list if the output equals the input.
+
+Each format has a time limit: 5 seconds by default, and `format-timeout` in
+the container's table changes it (see D5). Normal formatters take well under a
+second, so the limit is there for a hung one: it kills the command and the
+editor gets an error. The limit covers the formatter run only; planting and
+starting the worker has its own, longer one (to settle when building).
+
+Full text sync is enough for now: it is what a command-line formatter got on
+stdin anyway. Incremental sync is a possible later improvement.
+
+**D4. The in-container worker.** The host LSP plants this same binary in the
+container, using the same injection as the agent (a hash-named file, copied
+with `cp`), and runs it there with `exec -i`. It is not an LSP: a request
+carries a command, its arguments, a working directory and input; the answer
+is an exit code, stdout and stderr.
+
+- It starts lazily, the first time a file whose name maps to that container is
+  formatted. Containers that are not running are never touched.
+- A format is then a local process start inside the container (milliseconds),
+  not a `podman exec`.
+- It ends with the session (stdin closes), like everything else, and kills
+  its child on a time limit or a cancel. If it dies, it is restarted on the
+  next request, with a short backoff.
+- Failing to plant it is an error with the reason; there is no silent
+  fallback. A container with a read-only or `noexec` `/tmp` needs a
+  configurable directory.
+- Paths and arguments are passed as separate values, never pasted into a
+  shell string. A command that wants a shell says so explicitly.
+- Settled: one in-container helper does both jobs, with two kinds of request
+  (fetch a file, run a command). It is the same planted binary that the agent
+  is today, so a container needs only one planted file per version. The
+  formatter session and an LSP session each start their own helper; they do
+  not share one.
+
+**D5. Config and routing.** Formatters live inside the container's table,
+next to `mount` and `lsps`, in a sub-table named `format`. Each line is a
+filename pattern and the command for it:
+
+    [universal]
+    mount          = "/workspace/{name}"
+    lsps           = ["gopls", "clangd"]
+    format-timeout = "5s"                      # optional, 5s by default
+
+    [universal.format]
+    "*.go"       = ["gofumpt"]
+    "Dockerfile" = ["dockerfmt"]
+    "*.py"       = ["black", "-q", "--stdin-filename", "{path}", "-"]
+    "*.xyz"      = ["xyz-fmt", "{file}"]       # edits {file} in place
+
+The syntax is illustrative in its details, but the shape is settled. Why this
+shape and not an array of `{ target, command }` entries: it needs no inline
+tables or arrays of tables, which the parser does not read and would be the
+most error-prone thing to add; the same pattern twice in one section is the
+duplicate-key error the parser already gives; and it is valid TOML, so editors
+highlight it.
+
+- A pattern matches the file's name only (`*.go`, `Dockerfile`, `Makefile`),
+  never a directory part; a pattern with `/` is a config error. Pattern keys
+  must be quoted. The command is a list of arguments, never a shell string; a
+  command that wants a shell says so (`["sh", "-c", "a | b"]`).
+- Mode comes from the command, with no extra key. With neither placeholder
+  the buffer goes to stdin and the result comes from stdout. `{path}` is the
+  file's real path in the container, for tools that pick a language or config
+  from the path (`--stdin-filepath {path}`). `{file}` is the path of a writable
+  copy the wrapper makes; the tool edits it in place, and the wrapper reads it
+  back as the result (copy mode, see section 3).
+- The working directory is the project root inside the container.
+- Settled rules, with the one refinement marked: the same pattern twice in one
+  file is an error; a project entry beats a universal one; two containers
+  claiming the same pattern in one effective config is an error. Proposed,
+  to confirm: when different patterns match one file, the longest pattern wins
+  (the more specific one); equal length is an error naming both.
+- Parser impact is small: a section named `X.format` belongs to container `X`
+  (so a container named `*.format` is rejected, and a container whose name has
+  a dot is quoted as TOML says), keys are unquoted from their quotes, and the
+  values are flat string arrays, which are already supported.
+
+**D6. The agent stays a materializer, one per session, started when needed.**
+Most sessions never need one (a diagnostics-only linter, for example). The
+agent starts when the first message contains a path outside the project, and
+that message waits briefly (about 200-500 ms) for it before falling back to
+`cp`. There is no shared host service or reference counting: it would add
+election, exit races, version skew and detached-process logging to save a few
+small processes. Revisit only if measurements show those processes matter.
+
+**D7. Security model: control-plane files are read-only in containers.**
+
+Rule: anything the host reads as configuration, or executes, or uses to start
+the container, must not be writable from inside the container.
+
+Because the project directory is a read-write bind mount, a compromised
+process in the container (a malicious dependency, which is the case this
+setup is built against) can write any file in it. Overlay these read-only:
+
+- the whole `.git` directory. Writable `.git/config` lets a repo make a plain
+  `git status` on the host run a command (`core.fsmonitor`) and makes hooks
+  run from any directory (`core.hooksPath`), which bypasses a read-only
+  `.git/hooks`. Tested with git 2.43;
+- compose files and the scripts that start or sync the container;
+- the project's `.lsp-adapter.toml`: it decides what runs in which container;
+- editor project settings (`.helix/`, `.vscode/`, `.zed/`) and `.envrc`,
+  where used. They can define commands the editor or shell runs on the host
+  (to verify per editor).
+
+Overlays apply only inside the container; the host edits these files freely.
+
+A read-only project as a whole is not workable: source-changing tools
+(`go mod tidy`, generators, formatters run by hand), build outputs the host
+needs (`make build` writes `./lsp-adapter`), and tools that write into the
+project (Rust `target/`, Node `node_modules`, Python caches, clangd's index).
+So the layers are:
+
+1. control-plane files read-only (above);
+2. artifact directories as named volumes mounted over those subdirectories
+   (untrusted by nature, invisible to the host; ownership under rootless
+   keep-id may need the `:U` option);
+3. commands that change source or produce host-visible output run on purpose
+   in a second, on-demand service with the same image and a writable mount.
+
+lsp-shim works with any of this. It recommends the layout in the README and
+a `SECURITY.md`, and `up` may later print or generate the overlay lines. No
+trust database is planned.
+
+**D8. Editors.** Helix first, and prove the whole flow there before anything
+else. What was verified in the editors' docs:
+
+- Helix: a `formatter` entry beats LSP formatting and only gets stdin/stdout,
+  so the `formatter` entry is removed for languages that use the formatter
+  LSP; for each request the first server in the list that supports it is
+  used; `only-features` and `except-features` limit what a server does; one
+  instance is started when several languages share a server.
+- Neovim: one config can list several filetypes; by default a client is
+  reused when its name and root directory match.
+- VS Code: the extension starts the language client and decides how many
+  sessions exist; of several formatters for a language the best-matching one
+  is used, and the user picks a default formatter. A real extension is needed
+  and is a later goal.
+- Zed: servers are defined by an extension manifest (static); users order
+  servers per language with `language_servers`. Not verified: whether a
+  server can be defined by settings alone.
+
+Sessions may or may not be shared between languages, depending on the editor
+(the LSP standard does not decide it). The design does not depend on it: a
+session routes by file, so one session for three languages and three sessions
+work the same.
+
+Editors that can only call an external formatter command are not supported for
+formatting for now; they get a clear message. A command that prints the
+editor-side snippet (Helix `languages.toml`, Neovim Lua, Zed JSON) from the
+config is an idea for later.
+
+**D9. The project file: `up` and `down`.** The project root is the directory
+of `.lsp-adapter.toml` (D2). `lsp-adapter up` writes the file when a project
+has none, and its first line is a marker comment. `down` deletes the file only
+if it still is exactly what `up` wrote, and refuses otherwise, so it can never
+remove something you edited. A plain empty file would give `down` no way to
+know. This does not help when the editor sends no root at all: that case is a
+loud error (D2). What `up` writes besides the marker is open (see section 5).
+
+**D10. Diagnostics (linters) are out of scope.** Not worth it: formatting
+replaced command-line mode, while diagnostics replace nothing and need a
+parser for every linter's output, a dozen settings, position conversion,
+cancellation and clearing of old results. They already work through ordinary
+routes: `efm-langserver` (Helix's docs configure it with
+`only-features = ["diagnostics", "format"]`), a linter's own LSP mode, or a
+dedicated server such as `golangci-lint-langserver`. A recipe in the README is
+the support. If it is ever built, the smallest honest version is: lint on save
+only, one file, whole-line ranges, a regex with named groups for gcc-like
+output, a severity map, old results cleared on every run, no project-wide
+mode. A later `[X.lint]` table next to `[X.format]` would break nothing.
+
+## 3. Read-only mounts and `copy` mode
+
+Copy mode is the command containing `{file}` (see D5). With the project
+mounted read-only, a copy cannot be written next to the original. It goes in a writable scratch directory inside the project tree, so
+formatters still find their config by walking up. Config rules that match by
+path (for example prettier `overrides`) may then behave differently. So `copy`
+stays a rare fallback, `stdout` the default, and the scratch location a
+documented setting. The copy keeps the original extension, is deleted right
+after each format, and leftovers are swept when a session starts. `up` can
+add the pattern to `.git/info/exclude`.
+
+## 4. Not changing, not doing
+
+- no daemon, no shared agent service;
+- no Windows or macOS for now;
+- no linters or diagnostics (D10);
+- no incremental sync, no range formatting, for now;
+- debug adapters stay out of scope.
+
+## 5. Open questions
+
+Settled in discussion and no longer open: the overlap and override rules, the
+config shape (D5), the time limit (5 s), writing our own line diff, one
+helper for both jobs (D4), `run` staying for now, `up` and `down` (D9),
+diagnostics out of scope (D10).
+
+Still open:
+
+- confirm the longest-pattern rule for different patterns matching one file
+  (D5);
+- what `up` writes besides the marker comment (it may need nothing more if an
+  empty project file means "the universal definitions apply here");
+- the time limit's real fit: measure the formatters on real projects during
+  the prototype; the limit for planting and starting the worker;
+- build with `.git` mounted read-only: does version stamping still work (it
+  only reads, but test it);
+- named-volume ownership under rootless keep-id (the `:U` option);
+- how Helix's own request timeout compares with ours (not verified);
+- not verified in the editors: how Neovim picks the client that formats;
+  whether a VS Code extension can ship a default formatter for a language;
+  whether Zed accepts a server defined only in settings; Emacs;
+- whether anyone still runs a non-formatter command-line tool through shims
+  (likely not);
+- the final name (working name `lsp-shim`, and the rename happens after the
+  prototype and before publishing) and whether `run` goes away later.
+
+## 6. Order of work
+
+1. Prototype in Helix: one formatter, `stdout` mode, one container. This
+   proves the flow (text sync, diff, cursor, errors, timing) before the rest.
+2. Root from `initialize` (D2). `run` becomes optional.
+3. The formatter LSP and the worker (D3, D4, D5), with live tests: a format
+   round trip, a stopped container, a killed worker, a failing formatter.
+4. Lazy agent start (D6).
+5. Remove command-line mode, update the README.
+6. `up` and `down`, the editor snippets and the security documentation.
+
+Each step is its own patch with tests, as before. The rename to the final
+name happens once, separately.
