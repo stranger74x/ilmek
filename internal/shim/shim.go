@@ -70,17 +70,24 @@ var shutdownGrace = 5 * time.Second
 // for the same test-speed reason; production default is 2s.
 var killGrace = 2 * time.Second
 
-// Run executes shim mode for binaryName (the LSP command the editor thinks
-// it is launching), forwarding extraArgs to the real in-container binary.
-// It returns the process exit code to use, and an error only for setup
-// failures that never got as far as spawning the LSP (routing/config
-// problems) - those are reported distinctly so main can print something
-// actionable instead of just "exit status 1".
-func Run(binaryName string, extraArgs []string) (int, error) {
-	trace.SetName(binaryName)
+// Target is where a program runs and how paths map between the editor's
+// side and the container's: the answer to "which project, which container"
+// for one program name. Resolve builds it; the shim and the formatter server
+// both start from it.
+type Target struct {
+	Engine      container.Engine
+	Container   string // the container's real name (not the "universal" keyword)
+	ProjectRoot string // the project's directory on the host, absolute
+	Mapper      pathmap.Mapper
+}
+
+// Resolve finds the route for binaryName in the project named by
+// LSP_ADAPTER_PROJECT_ROOT. It does not look at whether the container runs:
+// what to do about that depends on the caller.
+func Resolve(binaryName string) (Target, error) {
 	projectRoot := os.Getenv(projectRootEnv)
 	if projectRoot == "" {
-		return 1, fmt.Errorf(
+		return Target{}, fmt.Errorf(
 			"%s is not set - lsp-adapter shims only work when the editor was "+
 				"started via `lsp-adapter run`, which injects it (editors that "+
 				"manage several projects must set it per project themselves - see "+
@@ -88,21 +95,21 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	}
 	projectRoot, err := filepath.Abs(projectRoot)
 	if err != nil {
-		return 1, fmt.Errorf("resolving project root %q: %w", projectRoot, err)
+		return Target{}, fmt.Errorf("resolving project root %q: %w", projectRoot, err)
 	}
 
 	root, err := config.LoadRoot()
 	if err != nil {
-		return 1, fmt.Errorf("loading config: %w", err)
+		return Target{}, fmt.Errorf("loading config: %w", err)
 	}
 
 	routes, err := config.Resolve(projectRoot)
 	if err != nil {
-		return 1, fmt.Errorf("loading routing: %w", err)
+		return Target{}, fmt.Errorf("loading routing: %w", err)
 	}
 	route, ok := routes[binaryName]
 	if !ok {
-		return 1, fmt.Errorf(
+		return Target{}, fmt.Errorf(
 			"no route defined for %q (checked %s and universal definitions.toml)",
 			binaryName, filepath.Join(projectRoot, config.ProjectConfigFile))
 	}
@@ -111,24 +118,42 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	if containerName == config.UniversalKeyword {
 		containerName, err = naming.UniversalContainer(projectRoot)
 		if err != nil {
-			return 1, fmt.Errorf("computing universal container name: %w", err)
+			return Target{}, fmt.Errorf("computing universal container name: %w", err)
 		}
 	}
+	return Target{
+		Engine:      container.New(root.OCIEngine),
+		Container:   containerName,
+		ProjectRoot: projectRoot,
+		Mapper:      pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName)),
+	}, nil
+}
 
-	engine := container.New(root.OCIEngine)
-	if !engine.IsRunning(containerName) {
+// Run executes shim mode for binaryName (the LSP command the editor thinks
+// it is launching), forwarding extraArgs to the real in-container binary.
+// It returns the process exit code to use, and an error only for setup
+// failures that never got as far as spawning the LSP (routing/config
+// problems) - those are reported distinctly so main can print something
+// actionable instead of just "exit status 1".
+func Run(binaryName string, extraArgs []string) (int, error) {
+	trace.SetName(binaryName)
+	t, err := Resolve(binaryName)
+	if err != nil {
+		return 1, err
+	}
+	if !t.Engine.IsRunning(t.Container) {
 		return 1, fmt.Errorf(
 			"container %q for %q is not running - is it started? "+
 				"(`lsp-adapter up` for the universal environment, or check your "+
-				"project's own compose.yaml)", containerName, binaryName)
+				"project's own compose.yaml)", t.Container, binaryName)
 	}
 
-	cache := matcache.New(engine.Bin, containerName)
-	mapper := pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName))
+	cache := matcache.New(t.Engine.Bin, t.Container)
+	mapper := t.Mapper
 	mapper.Materialize = cache.EnsureLocal
-	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", containerName, engine.Bin, projectRoot, mapper.C, mapper.R)
+	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
 
-	return proxyExec(engine, containerName, binaryName, extraArgs, mapper, cache)
+	return proxyExec(t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
