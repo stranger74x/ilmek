@@ -1,8 +1,11 @@
 # Design note: formatters as a language server, project root from `initialize`
 
-Status: draft. The decisions below were agreed in discussion; nothing is
-implemented yet. Where something is only a proposed default, or still has to
-be checked, it says so (see "Open questions"). Everything else is settled.
+Status: draft. The decisions below were agreed in discussion. Of the order of
+work in section 6, only step 1 exists so far: a prototype (`lsp-adapter
+format-lsp`, with `internal/fmtlsp` and `internal/linediff`) that has one
+formatter command, `stdout` mode and one container, and runs it with `podman
+exec`. Where something is only a proposed default, or still has to be
+checked, it says so (see "Open questions"). Everything else is settled.
 
 Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
 comes later as one mechanical patch (binary, shims directory, config and

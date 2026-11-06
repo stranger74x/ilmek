@@ -1,0 +1,58 @@
+package fmtlsp
+
+import "lsp-adapter/internal/linediff"
+
+// The LSP's text edit, as it goes over the wire.
+type position struct {
+	Line      int `json:"line"`
+	Character int `json:"character"`
+}
+
+type textEdit struct {
+	Range struct {
+		Start position `json:"start"`
+		End   position `json:"end"`
+	} `json:"range"`
+	NewText string `json:"newText"`
+}
+
+// textEdits turns whole-line edits against old into LSP edits. Every range
+// starts and ends at the beginning of a line, so there is no column to get
+// wrong: the one exception is the end of a file whose last line has no line
+// ending, where the end of the range is the end of that line.
+func textEdits(old string, edits []linediff.Edit) []textEdit {
+	lines := linediff.Lines(old)
+	at := func(line int) position {
+		if line < len(lines) {
+			return position{Line: line}
+		}
+		// The end of the text. After a final line ending that is the start
+		// of one more, empty, line; without one it is the end of the last.
+		if len(lines) == 0 || lines[len(lines)-1][len(lines[len(lines)-1])-1] == '\n' {
+			return position{Line: len(lines)}
+		}
+		last := lines[len(lines)-1]
+		return position{Line: len(lines) - 1, Character: utf16Len(last)}
+	}
+	out := make([]textEdit, 0, len(edits))
+	for _, e := range edits {
+		var te textEdit
+		te.Range.Start, te.Range.End, te.NewText = at(e.Start), at(e.End), e.New
+		out = append(out, te)
+	}
+	return out
+}
+
+// utf16Len is the length of s in UTF-16 code units, which is how the LSP
+// counts a column unless the editor and the server agree on something else
+// (they have not, here).
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r >= 0x10000 {
+			n++ // a surrogate pair
+		}
+	}
+	return n
+}

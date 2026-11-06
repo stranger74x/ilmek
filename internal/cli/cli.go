@@ -23,6 +23,7 @@ import (
 
 	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/container"
+	"lsp-adapter/internal/fmtlsp"
 	"lsp-adapter/internal/matcache"
 	"lsp-adapter/internal/naming"
 )
@@ -49,6 +50,8 @@ func Run(args []string) int {
 		err = cmdRun(rest) // on success this never returns (execve)
 	case "clean":
 		err = cmdClean(rest)
+	case "format-lsp":
+		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio; experimental
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
 	case "help", "-h", "--help":
@@ -84,6 +87,9 @@ Usage:
   lsp-adapter clean                         remove the cache of out-of-project files
                                             (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
   lsp-adapter version                       print the build this binary was made from
+  lsp-adapter format-lsp --like PROGRAM [--match GLOB] [--timeout D] [--] CMD [ARGS...]
+                                            (experimental) a server for the editor to start that
+                                            formats files with CMD run in the container
 `)
 }
 

@@ -467,6 +467,53 @@ verbatim replacement for the buffer, which structurally rules out
 embedding any path/metadata in that stream in the first place - there's
 nothing there that would ever need rewriting.
 
+## Formatting through a language server (prototype)
+
+`lsp-adapter format-lsp` is a small language server that only formats. You
+tell Helix to use it for formatting; when you format a file, it sends the
+text to the formatter inside the container and gives Helix back only the
+lines that changed, so the cursor stays where it was. The design is in
+`docs/design-formatter-lsp.md`; this is its first step, to try the idea in
+a real editor before building the rest.
+
+It needs the same things a shim needs: the container must be running, and
+the editor must be started with `lsp-adapter run`. `--like gopls` means
+"use the container (and the project's place in it) that gopls uses".
+
+```toml
+# ~/.config/helix/languages.toml
+[language-server.lsp-format]
+command = "lsp-adapter"
+args = ["format-lsp", "--like", "gopls", "--match", "*.go", "--", "gofmt"]
+
+[[language]]
+name = "go"
+language-servers = ["lsp-format", "gopls"]
+auto-format = true
+```
+
+If `languages.toml` already has a `[[language]]` entry for go, change that
+one instead of adding a second. A `formatter = ...` line for the language
+must go: Helix uses it instead of any language server.
+
+After `--` comes the formatter: it reads the text on standard input and
+prints the result on standard output (`gofmt` with no file does exactly
+that). It runs in the project's directory inside the container. `{path}`
+in an argument is the file's path inside the container, for formatters
+that want it (`--stdin-filepath {path}`). `--timeout` (default `5s`) stops
+a formatter that hangs.
+
+When something goes wrong, the file is left alone and Helix gets a
+message: the formatter failed (the start of what it printed on stderr),
+it took too long, the file is not one `--match` allows, the file is outside
+the project, or the container is not running. With `LSP_ADAPTER_DEBUG=1`
+the Helix log (`:log-open`, then search for `format-lsp`) shows how long
+each format took.
+
+Limits of the prototype: one formatter command for the whole server, one
+project per editor session (as for shims), and each format starts one
+`podman exec`, which costs some tens of milliseconds.
+
 ## Zombie processes / clean shutdown - how much is actually guaranteed?
 
 A plain "forward a signal + Wait()" isn't enough: if the LSP server
