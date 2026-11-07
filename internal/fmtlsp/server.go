@@ -451,7 +451,7 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		return nil, fail("%s: %v", o.Name, err)
 	case res.ExitCode != 0:
 		msg := fmt.Sprintf("%s failed (exit %d)", o.Name, res.ExitCode)
-		if x := excerpt(res.Stderr, o.Mapper); x != "" {
+		if x := excerpt(res.Stderr, o.Mapper, hostPath); x != "" {
 			msg += ": " + x
 		}
 		return nil, fail("%s", msg)
@@ -467,14 +467,15 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		time.Since(start).Round(time.Millisecond), took.Round(time.Millisecond),
 		time.Since(diffStart).Round(time.Microsecond), len(edits))
 	if len(res.Stderr) > 0 {
-		trace.Logf("%s said on stderr: %s", o.Name, excerpt(res.Stderr, o.Mapper))
+		trace.Logf("%s said on stderr: %s", o.Name, excerpt(res.Stderr, o.Mapper, hostPath))
 	}
 	return textEdits(doc.text, edits), nil
 }
 
 // excerpt is the start of a formatter's standard error as one short line for
-// the editor's status line, with the container's paths made the host's.
-func excerpt(raw []byte, m pathmap.Mapper) string {
+// the editor's status line, with the container's paths made the host's, and
+// the name formatters give their standard input made the file's.
+func excerpt(raw []byte, m pathmap.Mapper, file string) string {
 	var lines []string
 	for _, l := range strings.Split(string(raw), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
@@ -488,6 +489,7 @@ func excerpt(raw []byte, m pathmap.Mapper) string {
 	if m.C != "" && m.H != "" {
 		text = strings.ReplaceAll(text, m.C+"/", m.H+"/")
 	}
+	text = strings.ReplaceAll(text, "<standard input>", file)
 	if r := []rune(text); len(r) > 300 {
 		text = string(r[:300]) + "…"
 	}

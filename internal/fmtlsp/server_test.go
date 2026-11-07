@@ -464,9 +464,10 @@ func TestExcerpt(t *testing.T) {
 		{"a\nb\nc\nd\ne\n", "a | b | c"},
 		{"/ws/proj/x.go:1: bad\n", "/home/u/proj/x.go:1: bad"},
 		{"/ws/project/x.go\n", "/ws/project/x.go"}, // a different directory is left as it is
+		{"<standard input>:8:10: expected '('\n<standard input>:10:2: bad\n", "/home/u/proj/main.go:8:10: expected '(' | /home/u/proj/main.go:10:2: bad"},
 		{long, strings.Repeat("é", 300) + "…"},
 	} {
-		if got := excerpt([]byte(tc.in), m); got != tc.want {
+		if got := excerpt([]byte(tc.in), m, "/home/u/proj/main.go"); got != tc.want {
 			t.Errorf("excerpt(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
