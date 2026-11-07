@@ -97,26 +97,48 @@ type document struct {
 }
 
 type server struct {
-	opts Options
-	out  io.Writer
-	wmu  sync.Mutex // one message at a time on out
+	out io.Writer
+	wmu sync.Mutex // one message at a time on out
+
+	// What to run is known at the start (Serve) or learned from the editor's
+	// initialize request (ServeLazy), when setup is not nil.
+	setup    Setup
+	mu       sync.Mutex // guards opts, ready, setupErr, docs and cancels
+	opts     Options
+	ready    bool
+	setupErr error
 
 	ctx  context.Context // ends when the server does: stops formats in flight
 	wg   sync.WaitGroup  // the formats in flight
-	mu   sync.Mutex      // guards docs and cancels
 	docs map[string]*document
 	// cancels holds the way to stop each format in flight, by request id,
 	// for $/cancelRequest.
 	cancels map[string]context.CancelFunc
 }
 
+// Setup learns what to run from the params of the editor's initialize
+// request: where the project is, and so which container. An error is
+// reported to the editor as the answer to initialize, and nothing is
+// formatted afterwards.
+type Setup func(initializeParams json.RawMessage) (Options, error)
+
 // Serve talks LSP with an editor on in and out until the editor says exit or
 // its side closes. It returns the exit code the LSP asks for: 0 when the
 // editor shut the server down first, 1 when it did not.
 func Serve(in io.Reader, out io.Writer, opts Options) int {
+	return serve(in, out, nil, opts)
+}
+
+// ServeLazy is Serve for a server that finds out what to run when the editor
+// sends initialize.
+func ServeLazy(in io.Reader, out io.Writer, setup Setup) int {
+	return serve(in, out, setup, Options{})
+}
+
+func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 	ctx, stop := context.WithCancel(context.Background())
 	s := &server{
-		opts: opts, out: out, ctx: ctx,
+		out: out, ctx: ctx, setup: setup, opts: opts, ready: setup == nil,
 		docs:    map[string]*document{},
 		cancels: map[string]context.CancelFunc{},
 	}
@@ -158,6 +180,11 @@ func Serve(in io.Reader, out io.Writer, opts Options) int {
 		case shutdown && isRequest:
 			s.reply(m.ID, nil, &rpcError{codeInvalidRequest, "the server is shutting down"})
 		case m.Method == "initialize":
+			if err := s.initialize(m.Params); err != nil {
+				fmt.Fprintf(stderr, "lsp-adapter format-lsp: %v\n", err)
+				s.reply(m.ID, nil, fail("%v", err))
+				continue
+			}
 			s.reply(m.ID, json.RawMessage(initializeResult), nil)
 		case m.Method == "shutdown":
 			shutdown = true
@@ -184,6 +211,36 @@ func Serve(in io.Reader, out io.Writer, opts Options) int {
 // What the server can do: whole-file text sync, and formatting.
 const initializeResult = `{"capabilities":{"textDocumentSync":{"openClose":true,"change":1},` +
 	`"documentFormattingProvider":true},"serverInfo":{"name":"lsp-adapter format-lsp"}}`
+
+// initialize does what the editor's initialize request is for: learn what to
+// run, when that was left to it.
+func (s *server) initialize(params json.RawMessage) error {
+	if s.setup == nil {
+		return nil
+	}
+	opts, err := s.setup(params)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.setupErr = err
+		return err
+	}
+	s.opts, s.ready, s.setupErr = opts, true, nil
+	return nil
+}
+
+// options is what to run, or an error that says why it is not known.
+func (s *server) options() (Options, *rpcError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.ready:
+		return s.opts, nil
+	case s.setupErr != nil:
+		return Options{}, fail("the formatter could not be set up: %v", s.setupErr)
+	}
+	return Options{}, fail("the editor asked for a format before it sent initialize")
+}
 
 func (s *server) reply(id json.RawMessage, result json.RawMessage, e *rpcError) {
 	body, err := json.Marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: e})
@@ -351,7 +408,10 @@ func fail(format string, args ...any) *rpcError {
 // that turn the text into its output. Whatever goes wrong is an error and
 // no edits: the buffer is never changed by a failure.
 func (s *server) format(ctx context.Context, uri string, doc document) ([]textEdit, *rpcError) {
-	o := s.opts
+	o, rerr := s.options()
+	if rerr != nil {
+		return nil, rerr
+	}
 	hostPath, err := fileURIPath(uri)
 	if err != nil {
 		return nil, fail("%v", err)
@@ -391,7 +451,7 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		return nil, fail("%s: %v", o.Name, err)
 	case res.ExitCode != 0:
 		msg := fmt.Sprintf("%s failed (exit %d)", o.Name, res.ExitCode)
-		if x := s.excerpt(res.Stderr); x != "" {
+		if x := excerpt(res.Stderr, o.Mapper); x != "" {
 			msg += ": " + x
 		}
 		return nil, fail("%s", msg)
@@ -407,14 +467,14 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		time.Since(start).Round(time.Millisecond), took.Round(time.Millisecond),
 		time.Since(diffStart).Round(time.Microsecond), len(edits))
 	if len(res.Stderr) > 0 {
-		trace.Logf("%s said on stderr: %s", o.Name, s.excerpt(res.Stderr))
+		trace.Logf("%s said on stderr: %s", o.Name, excerpt(res.Stderr, o.Mapper))
 	}
 	return textEdits(doc.text, edits), nil
 }
 
 // excerpt is the start of a formatter's standard error as one short line for
 // the editor's status line, with the container's paths made the host's.
-func (s *server) excerpt(raw []byte) string {
+func excerpt(raw []byte, m pathmap.Mapper) string {
 	var lines []string
 	for _, l := range strings.Split(string(raw), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
@@ -425,7 +485,7 @@ func (s *server) excerpt(raw []byte) string {
 		}
 	}
 	text := strings.Join(lines, " | ")
-	if m := s.opts.Mapper; m.C != "" && m.H != "" {
+	if m.C != "" && m.H != "" {
 		text = strings.ReplaceAll(text, m.C+"/", m.H+"/")
 	}
 	if r := []rune(text); len(r) > 300 {

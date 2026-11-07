@@ -60,15 +60,20 @@ func newWorld(t *testing.T, running bool) *world {
 	return &world{t: t, project: project, env: append(os.Environ(),
 		"LSPA_TEST_MODE=format-lsp",
 		"XDG_CONFIG_HOME="+cfgHome,
-		"LSP_ADAPTER_PROJECT_ROOT="+project,
+		noProjectRoot(),
 	)}
 }
+
+// noProjectRoot keeps a variable of the developer's own shell out of
+// the tests: an editor does not set it.
+func noProjectRoot() string { return "LSP_ADAPTER_PROJECT_ROOT=" }
 
 func (w *world) uri(name string) string { return "file://" + filepath.Join(w.project, name) }
 
 // process is a running `format-lsp` and the editor's end of it.
 type process struct {
 	*client
+	w      *world
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	exited chan error
@@ -83,7 +88,7 @@ func (w *world) start(args ...string) *process {
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = w.env
-	p := &process{cmd: cmd, errOut: &bytes.Buffer{}, exited: make(chan error, 1)}
+	p := &process{w: w, cmd: cmd, errOut: &bytes.Buffer{}, exited: make(chan error, 1)}
 	if p.stdin, err = cmd.StdinPipe(); err != nil {
 		w.t.Fatal(err)
 	}
@@ -119,9 +124,19 @@ func (p *process) end(within time.Duration) (code int) {
 	return -1
 }
 
+// initializeWith sends initialize with the given params and returns the
+// answer.
+func (p *process) initializeWith(params map[string]any) reply {
+	p.t.Helper()
+	params["processId"] = os.Getpid()
+	params["capabilities"] = map[string]any{}
+	return p.call("initialize", params)
+}
+
+// handshake is what an editor does at the start: it opens the project's folder.
 func (p *process) handshake() {
 	p.t.Helper()
-	if r := p.call("initialize", map[string]any{"processId": os.Getpid(), "rootUri": nil, "capabilities": map[string]any{}}); r.Error != nil {
+	if r := p.initializeWith(map[string]any{"rootUri": "file://" + p.w.project}); r.Error != nil {
 		p.t.Fatalf("initialize: %+v (stderr: %s)", r.Error, p.errOut)
 	}
 	p.notify("initialized", map[string]any{})
@@ -282,33 +297,27 @@ func waitFor(t *testing.T, ok func() bool, what string) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// Setup mistakes are said at the start, in words, and the process ends:
-// nothing is left for the editor to wait for.
+// Mistakes in the command line are said at the start, in words, and the
+// process ends: nothing is left for the editor to wait for.
 func TestMainSetupErrors(t *testing.T) {
 	w := newWorld(t, true)
 	for _, tc := range []struct {
 		name string
 		args []string
-		env  string // replaces the project root if set
 		code int
 		want string
 	}{
-		{"no --like", []string{"--", "sed"}, "", 2, "--like is needed"},
-		{"no command", []string{"--like", "gopls"}, "", 2, "no formatter command"},
-		{"bad timeout", []string{"--like", "gopls", "--timeout", "0s", "--", "sed"}, "", 2, "--timeout"},
-		{"bad pattern", []string{"--like", "gopls", "--match", "[", "--", "sed"}, "", 2, "--match"},
-		{"pattern with a directory", []string{"--like", "gopls", "--match", "a/b.go", "--", "sed"}, "", 2, "not a path"},
-		{"unknown flag", []string{"--nope"}, "", 2, "nope"},
-		{"program with no route", []string{"--like", "clangd", "--", "sed"}, "", 1, `no route defined for "clangd"`},
-		{"no project", []string{"--like", "gopls", "--", "sed"}, "-", 1, "LSP_ADAPTER_PROJECT_ROOT is not set"},
+		{"no --like", []string{"--", "sed"}, 2, "--like is needed"},
+		{"no command", []string{"--like", "gopls"}, 2, "no formatter command"},
+		{"bad timeout", []string{"--like", "gopls", "--timeout", "0s", "--", "sed"}, 2, "--timeout"},
+		{"bad pattern", []string{"--like", "gopls", "--match", "[", "--", "sed"}, 2, "--match"},
+		{"pattern with a directory", []string{"--like", "gopls", "--match", "a/b.go", "--", "sed"}, 2, "not a path"},
+		{"unknown flag", []string{"--nope"}, 2, "nope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exe, _ := os.Executable()
 			cmd := exec.Command(exe, tc.args...)
 			cmd.Env = w.env
-			if tc.env == "-" {
-				cmd.Env = append(cmd.Env, "LSP_ADAPTER_PROJECT_ROOT=")
-			}
 			cmd.Stdin = strings.NewReader("")
 			out, err := cmd.CombinedOutput()
 			code := 0
@@ -319,5 +328,98 @@ func TestMainSetupErrors(t *testing.T) {
 				t.Errorf("exit %d, output %q: want exit %d with %q", code, out, tc.code, tc.want)
 			}
 		})
+	}
+}
+
+// Where the project is comes from the editor's initialize request, with no
+// variable set: a folder deep inside the project finds the project's file,
+// and the formatter runs in the project's place in the container.
+func TestEndToEndProjectFromInitialize(t *testing.T) {
+	w := newWorld(t, true)
+	if err := os.MkdirAll(filepath.Join(w.project, "services", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := w.start("--like", "gopls", "--", "sh", "-c", `cat; echo "// $0"; pwd`, "{path}")
+	if r := p.initializeWith(map[string]any{"rootUri": w.uri("services/api")}); r.Error != nil {
+		t.Fatalf("initialize: %+v", r.Error)
+	}
+	uri := w.uri("services/api/x.go")
+	p.open(uri, "x\n")
+	got := edits(t, p.wait(p.startFormat(uri)))
+	want := "x\n// /ws/proj/services/api/x.go\n" + w.project + "\n"
+	if a := applyLSP(t, "x\n", got); a != want {
+		t.Errorf("applied %q, want %q", a, want)
+	}
+}
+
+// The variable still works as an override, with an editor that sends no
+// folder.
+func TestEndToEndProjectFromTheVariable(t *testing.T) {
+	w := newWorld(t, true)
+	w.env = append(w.env, "LSP_ADAPTER_PROJECT_ROOT="+w.project)
+	p := w.start(sedTrim...)
+	if r := p.initializeWith(map[string]any{"rootUri": nil}); r.Error != nil {
+		t.Fatalf("initialize: %+v", r.Error)
+	}
+	p.open(w.uri("a.go"), "x  \n")
+	got := edits(t, p.wait(p.startFormat(w.uri("a.go"))))
+	if a := applyLSP(t, "x  \n", got); a != "x\n" {
+		t.Errorf("applied %q", a)
+	}
+}
+
+// A setup that cannot be done is the answer to initialize, in words, and is
+// in the server's log; the editor can then say so, and nothing is formatted.
+func TestEndToEndSetupErrors(t *testing.T) {
+	w := newWorld(t, true)
+	other := t.TempDir()
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		params map[string]any
+		want   string
+	}{
+		{"no folder and no variable", sedTrim, map[string]any{"rootUri": nil}, "did not say which folder"},
+		{"a program with no route", []string{"--like", "clangd", "--", "sed"}, map[string]any{"rootUri": "file://" + w.project}, `no route defined for "clangd"`},
+		{"a folder that is not local", sedTrim, map[string]any{"rootUri": "https://example.com/x"}, "not a folder on this machine"},
+		{"folders of different projects", sedTrim, map[string]any{"workspaceFolders": []any{
+			map[string]any{"uri": "file://" + w.project, "name": "a"},
+			map[string]any{"uri": "file://" + other, "name": "b"}}}, "different projects"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := w.start(tc.args...)
+			r := p.initializeWith(tc.params)
+			if r.Error == nil || !strings.Contains(r.Error.Message, tc.want) {
+				t.Fatalf("answer %+v: want an error with %q", r, tc.want)
+			}
+			// nothing is formatted afterwards, and it says why
+			p.open(w.uri("a.go"), "x  \n")
+			f := p.wait(p.startFormat(w.uri("a.go")))
+			if f.Error == nil || !strings.Contains(f.Error.Message, "could not be set up") {
+				t.Errorf("a format after the failed setup: %+v", f)
+			}
+			p.call("shutdown", nil)
+			p.notify("exit", nil)
+			p.end(5 * time.Second)
+			if !strings.Contains(p.errOut.String(), tc.want) {
+				t.Errorf("not in the server's log: %q", p.errOut)
+			}
+		})
+	}
+}
+
+// A folder the editor names in a way that cannot be used does not matter when
+// the variable says where the project is.
+func TestEndToEndUnusableFolderButVariableSet(t *testing.T) {
+	w := newWorld(t, true)
+	w.env = append(w.env, "LSP_ADAPTER_PROJECT_ROOT="+w.project)
+	p := w.start(sedTrim...)
+	if r := p.initializeWith(map[string]any{"rootUri": "untitled:Untitled-1"}); r.Error != nil {
+		t.Fatalf("initialize: %+v", r.Error)
+	}
+	p.open(w.uri("a.go"), "x  \n")
+	got := edits(t, p.wait(p.startFormat(w.uri("a.go"))))
+	if a := applyLSP(t, "x  \n", got); a != "x\n" {
+		t.Errorf("applied %q", a)
 	}
 }

@@ -455,7 +455,7 @@ func TestExitStopsTheFormatter(t *testing.T) {
 }
 
 func TestExcerpt(t *testing.T) {
-	srv := &server{opts: testOptions(nil)}
+	m := testOptions(nil).Mapper
 	long := strings.Repeat("é", 400)
 	for _, tc := range []struct{ in, want string }{
 		{"", ""},
@@ -466,7 +466,7 @@ func TestExcerpt(t *testing.T) {
 		{"/ws/project/x.go\n", "/ws/project/x.go"}, // a different directory is left as it is
 		{long, strings.Repeat("é", 300) + "…"},
 	} {
-		if got := srv.excerpt([]byte(tc.in)); got != tc.want {
+		if got := excerpt([]byte(tc.in), m); got != tc.want {
 			t.Errorf("excerpt(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -509,5 +509,54 @@ func TestWithin(t *testing.T) {
 		if got := within(tc.p, tc.root); got != tc.want {
 			t.Errorf("within(%q, %q) = %v", tc.p, tc.root, got)
 		}
+	}
+}
+
+// A server that learns what to run from initialize is told the editor's
+// params, and formats with what it learned.
+func TestLazySetup(t *testing.T) {
+	var got json.RawMessage
+	s := startLazy(t, func(params json.RawMessage) (Options, error) {
+		got = params
+		return testOptions(&fakeRunner{fn: upper}), nil
+	})
+	r := s.call("initialize", map[string]any{"rootUri": "file:///home/u/proj"})
+	if r.Error != nil || !strings.Contains(string(r.Result), "documentFormattingProvider") {
+		t.Fatalf("initialize: %+v", r)
+	}
+	if !strings.Contains(string(got), `"rootUri":"file:///home/u/proj"`) {
+		t.Errorf("setup was given %s", got)
+	}
+	s.open(mainGo, "x\n")
+	if a := applyLSP(t, "x\n", edits(t, s.wait(s.startFormat(mainGo)))); a != "X\n" {
+		t.Errorf("applied %q", a)
+	}
+}
+
+// A setup that fails is the answer to initialize, and the formatting that
+// follows says it cannot be done, and why.
+func TestLazySetupFails(t *testing.T) {
+	s := startLazy(t, func(json.RawMessage) (Options, error) {
+		return Options{}, errors.New("no route defined for \"gopls\"")
+	})
+	r := s.call("initialize", map[string]any{})
+	if r.Error == nil || r.Error.Message != `no route defined for "gopls"` {
+		t.Fatalf("initialize: %+v", r)
+	}
+	s.open(mainGo, "x\n")
+	f := s.wait(s.startFormat(mainGo))
+	if f.Error == nil || !strings.Contains(f.Error.Message, "could not be set up") || !strings.Contains(f.Error.Message, `no route defined for "gopls"`) {
+		t.Errorf("format: %+v", f)
+	}
+}
+
+// Asking for a format before initialize is the editor's mistake, and is
+// answered, not run with nothing.
+func TestLazyFormatBeforeInitialize(t *testing.T) {
+	s := startLazy(t, func(json.RawMessage) (Options, error) { return testOptions(&fakeRunner{fn: upper}), nil })
+	s.open(mainGo, "x\n")
+	f := s.wait(s.startFormat(mainGo))
+	if f.Error == nil || !strings.Contains(f.Error.Message, "before it sent initialize") {
+		t.Errorf("format: %+v", f)
 	}
 }

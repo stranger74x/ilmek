@@ -244,11 +244,23 @@ type session struct {
 
 func startServer(t *testing.T, opts Options) *session {
 	t.Helper()
+	return startWith(t, func(in io.Reader, out io.Writer) int { return Serve(in, out, opts) })
+}
+
+// startLazy is startServer for a server that learns what to run from
+// initialize.
+func startLazy(t *testing.T, setup Setup) *session {
+	t.Helper()
+	return startWith(t, func(in io.Reader, out io.Writer) int { return ServeLazy(in, out, setup) })
+}
+
+func startWith(t *testing.T, serve func(io.Reader, io.Writer) int) *session {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := &session{client: newClient(t, inW, outR), toServer: inW, code: make(chan int, 1)}
 	go func() {
-		s.code <- Serve(inR, outW, opts)
+		s.code <- serve(inR, outW)
 		outW.Close()
 	}()
 	t.Cleanup(func() {

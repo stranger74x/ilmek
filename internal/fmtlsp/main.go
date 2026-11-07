@@ -1,6 +1,7 @@
 package fmtlsp
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -54,26 +55,35 @@ func Main(args []string) int {
 	}
 
 	trace.SetName("format-lsp")
-	found, err := project.Find(nil, os.Getenv(project.RootEnv))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: %v\n", err)
-		return 1
-	}
-	t, err := shim.Resolve(*like, found.Root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: %v\n", err)
-		return 1
-	}
-	trace.Logf("formatter %v in container %s (%s), project %s mounted at %s",
-		argv, t.Container, t.Engine.Bin, t.ProjectRoot, t.Mapper.C)
-
-	return Serve(os.Stdin, os.Stdout, Options{
-		Name:    filepath.Base(argv[0]),
-		Match:   *match,
-		Argv:    argv,
-		Mapper:  t.Mapper,
-		Timeout: *timeout,
-		Runner:  ExecRunner{Engine: t.Engine, Container: t.Container},
+	// Where the project is, and so which container, is for the editor to say
+	// in its initialize request; until then there is nothing to look up.
+	return ServeLazy(os.Stdin, os.Stdout, func(params json.RawMessage) (Options, error) {
+		folders, err := project.FromInitializeParams(params)
+		if err != nil {
+			if os.Getenv(project.RootEnv) == "" {
+				return Options{}, err
+			}
+			trace.Logf("%v; going by %s", err, project.RootEnv)
+		}
+		found, err := project.Find(folders, os.Getenv(project.RootEnv))
+		if err != nil {
+			return Options{}, err
+		}
+		trace.Logf("project %s (%s)", found.Root, found.Why)
+		t, err := shim.Resolve(*like, found.Root)
+		if err != nil {
+			return Options{}, err
+		}
+		trace.Logf("formatter %v in container %s (%s), project %s mounted at %s",
+			argv, t.Container, t.Engine.Bin, t.ProjectRoot, t.Mapper.C)
+		return Options{
+			Name:    filepath.Base(argv[0]),
+			Match:   *match,
+			Argv:    argv,
+			Mapper:  t.Mapper,
+			Timeout: *timeout,
+			Runner:  ExecRunner{Engine: t.Engine, Container: t.Container},
+		}, nil
 	})
 }
 
