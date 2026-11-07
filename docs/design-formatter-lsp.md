@@ -1,11 +1,13 @@
 # Design note: formatters as a language server, project root from `initialize`
 
 Status: draft. The decisions below were agreed in discussion. Of the order of
-work in section 6, only step 1 exists so far: a prototype (`lsp-adapter
+work in section 6, steps 1 and 2 exist so far: a prototype (`lsp-adapter
 format-lsp`, with `internal/fmtlsp` and `internal/linediff`) that has one
 formatter command, `stdout` mode and one container, and runs it with `podman
-exec`. Where something is only a proposed default, or still has to be
-checked, it says so (see "Open questions"). Everything else is settled.
+exec`; and the project root from `initialize` (`internal/project`), for the
+shim and for `format-lsp`. Where something is only a proposed default, or
+still has to be checked, it says so (see "Open questions"). Everything else
+is settled.
 
 Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
 comes later as one mechanical patch (binary, shims directory, config and
@@ -54,6 +56,22 @@ replays it), and finds the project like this:
 
 This also removes the "one project per editor session" limit, which even
 Helix can hit by opening a file from another repository.
+
+Choices made while building it (step 2), where the text above left room:
+
+- the variable and the editor's folder "disagree" when a folder the editor
+  opened is not inside the variable's directory; a folder inside it is
+  fine, and the variable then names the project even if a nested project
+  file lies in between;
+- with a null root and the variable set, the variable is the answer (there
+  is nothing to disagree with); with neither, it is an error;
+- folders "that resolve to different routes" are decided by their project
+  directories: different projects are an error, even if they might route to
+  the same container;
+- if the first message is not `initialize`, or its folders cannot be used,
+  the variable decides when it is set, and otherwise it is an error;
+- a failed setup of `format-lsp` is the answer to `initialize`, not an exit
+  at start, so the editor can show the message.
 
 **D3. Formatting is a language server too: one host-side LSP.** The editor
 config has a single entry (one program name) that is added to every language

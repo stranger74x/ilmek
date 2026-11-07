@@ -139,7 +139,7 @@ slower, with one line about it in the editor's log. `ldd
 ```sh
 cd ~/projects/backend
 lsp-adapter up                     # start the universal container for this project (manual)
-lsp-adapter run editor             # start the editor with PATH/LSP_ADAPTER_PROJECT_ROOT injected
+lsp-adapter run editor             # start the editor with PATH (and LSP_ADAPTER_PROJECT_ROOT) set up
 # ... work ...
 lsp-adapter down                   # stop the universal container for this project (manual)
 ```
@@ -195,47 +195,44 @@ running" is a fair question. `make build` stamps it from `git describe`:
 `v0.1.0` for a build from a release tag, `v0.1.0-3-g1a2b3c4` three commits
 after it, with `-dirty` added when the tree has uncommitted changes.
 
-## cwd is unreliable - the project root travels via an env var instead
+## How the project is found
 
-An editor's process cwd can change after startup (e.g. a file picker
-opening a file elsewhere), so the shim **never reads the project root from
-cwd**. `run` injects it as `LSP_ADAPTER_PROJECT_ROOT`, every LSP process
-the editor spawns inherits it, and the shim reads it straight from there.
-The universal container's name is also derived deterministically from that
-same value (`internal/naming`), so whatever name `up`/`down` compute and
+The shim **never reads the project from the working directory**: an
+editor's cwd can change after startup (a file picker opening a file
+elsewhere). For a language server, the editor says where it was opened in
+its first message, `initialize`. The shim reads that message before it
+starts the server, and then gives it to the server unchanged.
+
+The project is the nearest directory, at or above the editor's folder, that
+has a `.lsp-adapter.toml`. So an editor opened on a language root (the
+`go.mod` directory) inside a bigger project still finds the project's file.
+A folder with no such file above it is its own project, and the universal
+definitions apply.
+
+What cannot be decided is an error, said in words, and nothing is started:
+the editor opened folders of different projects (one server runs in one
+container), it sent no folder at all, or a folder that is not on this
+machine.
+
+`LSP_ADAPTER_PROJECT_ROOT` is an optional override. `lsp-adapter run` sets
+it, and you can set it yourself. When it is set, it is the project, as long
+as every folder the editor opened is inside it; a folder outside it is an
+error, never a silent choice. It is also the only way to name the project
+for a tool that is not a language server (such a tool gets no `initialize`),
+and for an editor that sends no folder.
+
+The universal container's name is derived deterministically from the
+project root (`internal/naming`), so whatever name `up`/`down` compute and
 whatever name the shim looks up are always identical - no separate
 registry needed.
 
-Why not detect the root automatically? Every automatic scheme leans on
-something the editor doesn't promise. The cwd can be anywhere (above), and
-matching it against a list of known project prefixes only works if the
-editor starts the language server from inside its project - also not
-guaranteed. An LSP does learn its root from the `initialize` message, but
-formatters and linters get no such message, only arguments, and the shim
-needs the root *before* it can do anything at all: the project's
-`.lsp-adapter.toml` (hence the route and container) and the H/C mapping
-both hang off it. A wrong guess means the wrong container or wrongly
-rewritten paths, so the root is an explicit input, not an inference.
-
 ### Editors that manage more than one project
 
-`run` is enough when the editor is one process per project - Helix, for
-one - because every LSP that process spawns inherits the environment `run`
-set up. It is **not** enough for an editor that serves several projects
-from one process, or that starts a single shared backend which talks to
-all the language servers: such a process inherits its environment exactly
-once, from whatever started it first, and never looks at another
-window's environment. Every LSP it spawns would then see the *same*
-`LSP_ADAPTER_PROJECT_ROOT` (or none at all), whichever project the file
-being edited belongs to.
+A language server learns its folder from its own `initialize` message, so
+an editor that serves several projects from one process works without any
+environment variable: each server it starts says which folder it is for.
+What the editor setup still has to do:
 
-For those editors, do by hand what `run` does, per project:
-
-- give each project's language servers `LSP_ADAPTER_PROJECT_ROOT` set to
-  that project's absolute root, using the editor's per-project (workspace
-  or project-level) setting for a language server's environment variables -
-  a common feature, but the setting is the editor's own, not something
-  lsp-adapter can inject for you;
 - make sure the editor launches the shim rather than the real binary:
   either have `~/.config/lsp-adapter/shims` first on the `PATH` the LSP
   process is started with, or configure the server's command as the shim's
@@ -244,9 +241,6 @@ For those editors, do by hand what `run` does, per project:
 - run `lsp-adapter up --project DIR` for each project that routes to the
   universal container (the container name is derived from the root, so
   each project has its own).
-
-Use an absolute path for the root; the shim reads it as-is and does not
-consult cwd.
 
 ## Bidirectional path resolution (the H/C/R model)
 
@@ -476,9 +470,10 @@ lines that changed, so the cursor stays where it was. The design is in
 `docs/design-formatter-lsp.md`; this is its first step, to try the idea in
 a real editor before building the rest.
 
-It needs the same things a shim needs: the container must be running, and
-the editor must be started with `lsp-adapter run`. `--like gopls` means
-"use the container (and the project's place in it) that gopls uses".
+It needs the same things a shim needs: the container must be running. The
+project is found from the editor's own message, as for a shim (see "How the
+project is found"). `--like gopls` means "use the container (and the
+project's place in it) that gopls uses".
 
 ```toml
 # ~/.config/helix/languages.toml

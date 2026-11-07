@@ -83,7 +83,8 @@ Usage:
                                             routes; --all adds the universal fallback routes
   lsp-adapter run     [--project DIR] [--] CMD [ARGS...]
                                             exec CMD (your editor) with PATH and
-                                            LSP_ADAPTER_PROJECT_ROOT set up
+                                            LSP_ADAPTER_PROJECT_ROOT set up (language
+                                            servers do not need the variable)
   lsp-adapter clean                         remove the cache of out-of-project files
                                             (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
   lsp-adapter version                       print the build this binary was made from
