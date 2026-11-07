@@ -1,0 +1,278 @@
+package shim
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"lsp-adapter/internal/config"
+	"lsp-adapter/internal/project"
+)
+
+// What Run does with the project: these tests start Run as an editor would
+// (messages on stdin, nothing in the environment) with a stand-in engine, and
+// look at what the "server" in the container was started with and was sent.
+
+// tapPodmanScript is an engine whose `exec -i` records its arguments in
+// $LOGFILE, records everything it is sent in $LOGFILE.in, and echoes it back.
+const tapPodmanScript = `#!/bin/sh
+if [ "$1" = exec ] && [ "$2" = -i ]; then
+	echo "exec $*" >> "$LOGFILE"
+	tee -a "$LOGFILE.in"
+	exit 0
+elif [ "$1" = inspect ]; then
+	echo 1
+	exit 0
+fi
+exit 1
+`
+
+type runWorld struct {
+	t       *testing.T
+	root    string // a temporary directory, symlinks resolved
+	log     string
+	stdinW  *os.File
+	stdout  chan string
+	started bool
+}
+
+// newRunWorld sets up the engine and the configuration, and redirects the
+// process's stdin and stdout for the test. The project "proj" routes gopls to
+// the container "box" (the project at /ws/proj in it).
+func newRunWorld(t *testing.T) *runWorld {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgHome := filepath.Join(root, "cfg")
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv(project.RootEnv, "")
+	// The agent has tests of its own. Left on, it starts in the background and
+	// may still be at work in the temporary directory when the test ends.
+	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	bin := filepath.Join(root, "podman")
+	if err := os.WriteFile(bin, []byte(tapPodmanScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "log")
+	t.Setenv("LOGFILE", log)
+
+	rootCfg, err := config.RootConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(rootCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rootCfg, []byte("oci_engine = \""+bin+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"proj/services/api", "proj2", "loose"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"proj", "proj2"} {
+		projCfg := "[box]\nmount = \"/ws/" + d + "\"\nlsps = [\"gopls\"]\n"
+		if err := os.WriteFile(filepath.Join(root, d, config.ProjectConfigFile), []byte(projCfg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	origIn, origOut := os.Stdin, os.Stdout
+	t.Cleanup(func() { os.Stdin, os.Stdout = origIn, origOut })
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdin, os.Stdout = stdinR, stdoutW
+	w := &runWorld{t: t, root: root, log: log, stdinW: stdinW, stdout: make(chan string, 1)}
+	go func() {
+		out, _ := io.ReadAll(stdoutR)
+		w.stdout <- string(out)
+	}()
+	t.Cleanup(func() { stdinW.Close() })
+	return w
+}
+
+func frame(body string) string {
+	return fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
+}
+
+func (w *runWorld) uri(rel string) string { return "file://" + filepath.Join(w.root, rel) }
+
+func initialize(params string) string {
+	return `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` + params + `}`
+}
+
+// run sends the messages, closes the editor's side, and runs gopls through
+// Run; it returns what Run returned and what the editor got on stdout.
+func (w *runWorld) run(messages ...string) (code int, err error, editorGot string) {
+	w.t.Helper()
+	go func() {
+		for _, m := range messages {
+			w.stdinW.WriteString(frame(m))
+		}
+		w.stdinW.Close()
+	}()
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		c, e := Run("gopls", nil)
+		os.Stdout.Close() // so that the capture ends
+		done <- result{c, e}
+	}()
+	select {
+	case r := <-done:
+		return r.code, r.err, <-w.stdout
+	case <-time.After(10 * time.Second):
+		w.t.Fatal("Run did not return")
+		return
+	}
+}
+
+func (w *runWorld) file(name string) string {
+	data, _ := os.ReadFile(name)
+	return string(data)
+}
+
+// With nothing in the environment, the editor's own message says where the
+// project is: a folder deep inside the project finds the project's file, the
+// server starts in the project's place in its container, and it is sent the
+// very message the editor sent (with the paths of its side).
+func TestRunFindsTheProjectFromInitialize(t *testing.T) {
+	w := newRunWorld(t)
+	init := initialize(`{"processId":null,"rootUri":"` + w.uri("proj/services/api") + `","capabilities":{}}`)
+	didOpen := `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + w.uri("proj/services/api/main.go") + `","text":"x"}}}`
+	code, err, editorGot := w.run(init, didOpen)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+
+	if got := w.file(w.log); !strings.Contains(got, "exec exec -i -w /ws/proj box gopls") {
+		t.Errorf("the engine was run as %q", got)
+	}
+	sent := w.file(w.log + ".in")
+	// both messages arrive, the first one first, with container paths
+	i, j := strings.Index(sent, `"method":"initialize"`), strings.Index(sent, `"method":"textDocument/didOpen"`)
+	if i < 0 || j < i {
+		t.Fatalf("the server got %q", sent)
+	}
+	if !strings.Contains(sent, `"rootUri":"file:///ws/proj/services/api"`) || !strings.Contains(sent, `file:///ws/proj/services/api/main.go`) {
+		t.Errorf("paths were not translated: %q", sent)
+	}
+	// and what comes back is translated the other way
+	if !strings.Contains(editorGot, `"rootUri":"`+w.uri("proj/services/api")+`"`) {
+		t.Errorf("the editor got %q", editorGot)
+	}
+}
+
+// The replayed first message is complete: the server gets exactly the stream
+// the editor sent, byte for byte but for the translated paths - nothing of it
+// or of what follows is lost, cut or doubled.
+func TestRunReplaysEverything(t *testing.T) {
+	w := newRunWorld(t)
+	big := strings.Repeat("é", 50000)
+	init := initialize(`{"rootUri":"` + w.uri("proj") + `","initializationOptions":{"blob":"` + big + `"}}`)
+	msgs := []string{init}
+	for i := 0; i < 20; i++ {
+		msgs = append(msgs, fmt.Sprintf(`{"jsonrpc":"2.0","method":"$/note","params":{"n":%d}}`, i))
+	}
+	if code, err, _ := w.run(msgs...); err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	var want strings.Builder
+	for _, m := range msgs {
+		want.WriteString(frame(strings.ReplaceAll(m, w.uri("proj"), "file:///ws/proj")))
+	}
+	if got := w.file(w.log + ".in"); got != want.String() {
+		t.Errorf("the server got %d bytes that differ from the %d the editor sent", len(got), want.Len())
+	}
+}
+
+// A folder without a project file above it is its own project, with the
+// universal definitions: here none route gopls, so it says so.
+func TestRunFolderWithoutAProjectFile(t *testing.T) {
+	w := newRunWorld(t)
+	_, err, _ := w.run(initialize(`{"rootUri":"` + w.uri("loose") + `"}`))
+	if err == nil || !strings.Contains(err.Error(), `no route defined for "gopls"`) || !strings.Contains(err.Error(), filepath.Join(w.root, "loose")) {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestRunWithTheVariable(t *testing.T) {
+	w := newRunWorld(t)
+	t.Setenv(project.RootEnv, filepath.Join(w.root, "proj"))
+	// the editor's folder is inside it: fine, even with a null root
+	code, err, _ := w.run(initialize(`{"rootUri":null}`))
+	if err != nil || code != 0 || !strings.Contains(w.file(w.log), "-w /ws/proj box gopls") {
+		t.Fatalf("code %d, err %v, log %q", code, err, w.file(w.log))
+	}
+}
+
+// What cannot be decided is said, and the server is never started.
+func TestRunErrorsStartNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		env      string // relative to the world's root; empty: not set
+		messages func(w *runWorld) []string
+		want     string
+	}{
+		{"no folder and no variable", "", func(w *runWorld) []string {
+			return []string{initialize(`{"rootUri":null}`)}
+		}, "did not say which folder"},
+		{"the editor's folder is outside the variable", "proj", func(w *runWorld) []string {
+			return []string{initialize(`{"rootUri":"` + w.uri("proj2") + `"}`)}
+		}, "outside"},
+		{"folders of two projects", "", func(w *runWorld) []string {
+			return []string{initialize(`{"workspaceFolders":[{"uri":"` + w.uri("proj") + `","name":"a"},{"uri":"` + w.uri("proj2") + `","name":"b"}]}`)}
+		}, "different projects"},
+		{"a folder on another machine", "", func(w *runWorld) []string {
+			return []string{initialize(`{"rootUri":"file://server/share"}`)}
+		}, "not a folder on this machine"},
+		{"the first message is not initialize", "", func(w *runWorld) []string {
+			return []string{`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{}}`}
+		}, "not initialize"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newRunWorld(t)
+			if tc.env != "" {
+				t.Setenv(project.RootEnv, filepath.Join(w.root, tc.env))
+			}
+			code, err, _ := w.run(tc.messages(w)...)
+			if err == nil || code == 0 || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("code %d, err %v: want an error with %q", code, err, tc.want)
+			}
+			if got := w.file(w.log); got != "" {
+				t.Errorf("the engine was run: %q", got)
+			}
+		})
+	}
+}
+
+// A first message that is not initialize does not matter when the variable
+// says where the project is.
+func TestRunFirstMessageNotInitializeButVariableSet(t *testing.T) {
+	w := newRunWorld(t)
+	t.Setenv(project.RootEnv, filepath.Join(w.root, "proj"))
+	msg := `{"jsonrpc":"2.0","method":"$/note","params":{}}`
+	code, err, _ := w.run(msg)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if !strings.Contains(w.file(w.log+".in"), `"method":"$/note"`) {
+		t.Errorf("the server was not sent the message: %q", w.file(w.log+".in"))
+	}
+}

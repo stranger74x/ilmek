@@ -22,6 +22,7 @@ package shim
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -41,10 +42,9 @@ import (
 	"lsp-adapter/internal/matcache"
 	"lsp-adapter/internal/naming"
 	"lsp-adapter/internal/pathmap"
+	"lsp-adapter/internal/project"
 	"lsp-adapter/internal/rewrite"
 )
-
-const projectRootEnv = "LSP_ADAPTER_PROJECT_ROOT"
 
 // contentLengthPrefix is what every LSP message body's framing starts
 // with (case-insensitively, per the header spec), and what we peek stdin
@@ -81,18 +81,10 @@ type Target struct {
 	Mapper      pathmap.Mapper
 }
 
-// Resolve finds the route for binaryName in the project named by
-// LSP_ADAPTER_PROJECT_ROOT. It does not look at whether the container runs:
-// what to do about that depends on the caller.
-func Resolve(binaryName string) (Target, error) {
-	projectRoot := os.Getenv(projectRootEnv)
-	if projectRoot == "" {
-		return Target{}, fmt.Errorf(
-			"%s is not set - lsp-adapter shims only work when the editor was "+
-				"started via `lsp-adapter run`, which injects it (editors that "+
-				"manage several projects must set it per project themselves - see "+
-				"the README)", projectRootEnv)
-	}
+// Resolve finds the route for binaryName in the project at projectRoot (see
+// package project for how that is found). It does not look at whether the
+// container runs: what to do about that depends on the caller.
+func Resolve(binaryName, projectRoot string) (Target, error) {
 	projectRoot, err := filepath.Abs(projectRoot)
 	if err != nil {
 		return Target{}, fmt.Errorf("resolving project root %q: %w", projectRoot, err)
@@ -135,9 +127,40 @@ func Resolve(binaryName string) (Target, error) {
 // failures that never got as far as spawning the LSP (routing/config
 // problems) - those are reported distinctly so main can print something
 // actionable instead of just "exit status 1".
+//
+// For an LSP session the project comes from what the editor says in its
+// first message, `initialize`: Run reads that message before it starts the
+// server, and hands it to the server afterwards as if nothing had happened.
+// A tool that is not an LSP server has no such message, and needs the
+// project root variable (see package project).
 func Run(binaryName string, extraArgs []string) (int, error) {
 	trace.SetName(binaryName)
-	t, err := Resolve(binaryName)
+	stdin := bufio.NewReader(os.Stdin)
+
+	var folders []string
+	if !stdinIsCharDevice() && startsLikeLSP(stdin) {
+		first, err := framing.ReadMessage(stdin)
+		if err != nil {
+			return 1, fmt.Errorf("reading the editor's first message: %w", err)
+		}
+		var framed bytes.Buffer
+		_ = framing.WriteMessage(&framed, first)
+		stdin = bufio.NewReader(io.MultiReader(&framed, stdin)) // the server still gets it
+		if folders, err = project.FromInitialize(first); err != nil {
+			// Without a usable first message the variable may still say.
+			if os.Getenv(project.RootEnv) == "" {
+				return 1, err
+			}
+			trace.Logf("%v; going by %s", err, project.RootEnv)
+		}
+	}
+	found, err := project.Find(folders, os.Getenv(project.RootEnv))
+	if err != nil {
+		return 1, err
+	}
+	trace.Logf("project %s (%s)", found.Root, found.Why)
+
+	t, err := Resolve(binaryName, found.Root)
 	if err != nil {
 		return 1, err
 	}
@@ -153,7 +176,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	mapper.Materialize = cache.EnsureLocal
 	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
 
-	return proxyExec(t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
+	return proxyExecFrom(stdin, t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
@@ -213,6 +236,12 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     name-based way to reach in without risking an unrelated process (see
 //     the README), so the documented recourse is `lsp-adapter down`.
 func proxyExec(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+	return proxyExecFrom(bufio.NewReader(os.Stdin), engine, containerName, binaryName, extraArgs, mapper, cache)
+}
+
+// proxyExecFrom is proxyExec reading the editor's side from stdin, which may
+// already hold bytes that were read from os.Stdin (see Run).
+func proxyExecFrom(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {
 		args = append(args, rewriteArg(a, mapper))
@@ -222,7 +251,6 @@ func proxyExec(engine container.Engine, containerName, binaryName string, extraA
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
 	cmd.Stderr = os.Stderr                                // server logs and tool diagnostics pass through untouched
 
-	stdin := bufio.NewReader(os.Stdin)
 	isLSP := !stdinIsCharDevice() && startsLikeLSP(stdin)
 
 	// stdin goes through a pipe we feed ourselves, not through cmd.Stdin:

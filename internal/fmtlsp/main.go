@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"lsp-adapter/internal/project"
 	"lsp-adapter/internal/shim"
 	"lsp-adapter/internal/trace"
 )
@@ -53,7 +54,12 @@ func Main(args []string) int {
 	}
 
 	trace.SetName("format-lsp")
-	t, err := shim.Resolve(*like)
+	found, err := project.Find(nil, os.Getenv(project.RootEnv))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: %v\n", err)
+		return 1
+	}
+	t, err := shim.Resolve(*like, found.Root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: %v\n", err)
 		return 1

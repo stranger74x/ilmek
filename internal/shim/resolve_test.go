@@ -8,8 +8,7 @@ import (
 )
 
 // projectWith makes a project directory whose own config routes gopls to the
-// container "box", and points the environment at it and at an empty config
-// directory.
+// container "box", and points the environment at an empty config directory.
 func projectWith(t *testing.T) string {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -21,13 +20,12 @@ func projectWith(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(proj, ".lsp-adapter.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(projectRootEnv, proj)
 	return proj
 }
 
 func TestResolve(t *testing.T) {
 	proj := projectWith(t)
-	got, err := Resolve("gopls")
+	got, err := Resolve("gopls", proj)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +41,8 @@ func TestResolve(t *testing.T) {
 }
 
 func TestResolveSaysWhatIsWrong(t *testing.T) {
-	projectWith(t)
-	if _, err := Resolve("clangd"); err == nil || !strings.Contains(err.Error(), `no route defined for "clangd"`) {
+	proj := projectWith(t)
+	if _, err := Resolve("clangd", proj); err == nil || !strings.Contains(err.Error(), `no route defined for "clangd"`) {
 		t.Errorf("unknown program: %v", err)
-	}
-	t.Setenv(projectRootEnv, "")
-	if _, err := Resolve("gopls"); err == nil || !strings.Contains(err.Error(), projectRootEnv) {
-		t.Errorf("no project root: %v", err)
 	}
 }
