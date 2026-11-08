@@ -251,8 +251,11 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 	}
 
 	for _, name := range doc.Sections() {
+		if strings.HasSuffix(name, formatSuffix) {
+			continue // a container's formatters: see formatRulesFromDoc
+		}
 		if lspsRaw, ok := doc.Get(name, "lsps"); ok {
-			if err := checkKeys(doc, name, "mount", "lsps"); err != nil {
+			if err := checkKeys(doc, name, "mount", "lsps", "format-timeout"); err != nil {
 				return nil, fmt.Errorf("[%s]: %w", name, err)
 			}
 			mount, ok := doc.Get(name, "mount")
