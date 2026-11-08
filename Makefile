@@ -1,18 +1,21 @@
 # Build, test and install lsp-adapter. `make help` lists the commands, and
 # `make where` says where make thinks it is running.
 #
-# Every command belongs to one of two places and refuses to run in the other:
+# Go lives only in the dev container, so the Go version of the host never
+# matters. You can type every command in either place:
 #
-#   dev container  build, test, test-full, fuzz
-#                  Go lives only there, so the Go version of the host never
-#                  matters.
-#   host           install, test-live
-#                  They need the container engine. The Go part of them runs in
-#                  the dev container, through the engine.
+#   build, test, test-full, fuzz   run in the dev container. Typed on the host,
+#                                  make runs them there for you, through the
+#                                  container engine.
+#   install, test-live             need the host (the engine, and PREFIX, are
+#                                  there). Their Go part runs in the dev
+#                                  container. Typed inside it, they say so and
+#                                  stop: nothing inside can reach the host.
+#   help, where, clean             anywhere.
 #
 # compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev container; that is how make
 # knows which place it is in. Anywhere else the variable is not set. To run a
-# dev-container command somewhere else on purpose:
+# dev-container command on the host on purpose (a host with the right Go):
 #
 #   make build LSP_ADAPTER_IN_DEV=1
 
@@ -40,73 +43,80 @@ GOBUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X $(MODULE)/internal
 # itself, so this works even in a container made before compose.yaml set it.
 EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
+# The commands that run in the dev container.
+DEV_COMMANDS := build test test-full fuzz live-files
+
 # One line per package plus every failure and its messages; the rest is hidden.
 FILTER := grep -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 
-.PHONY: help where build test test-full fuzz live-files install test-live clean \
-        require-container require-host require-dev-container
+IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
+WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
 
-help: ## [any] list the commands
+.PHONY: help where $(DEV_COMMANDS) install test-live clean require-host require-dev-container
+
+help: ## list the commands
+	@echo "$(WHERE)"
+	@echo "Typed on the host, the Go commands run in $(DEV_CONTAINER) for you. [host only] ones refuse to run inside it."
+	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
-where: ## [any] say whether make is in the dev container or on the host
-	@echo "make sees: $(if $(filter 1,$(LSP_ADAPTER_IN_DEV)),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))"
+where: ## say whether make is in the dev container or on the host
+	@echo "$(WHERE)"
 
-# The places. Each command that has one lists the matching guard first.
-ifeq ($(LSP_ADAPTER_IN_DEV),1)
-require-container:
-	@:
+# --- the places --------------------------------------------------------------
+
+ifeq ($(IN_DEV),1)
+
+# In the dev container: the Go commands run here, and the host commands cannot.
 require-host:
-	@echo "make $(MAKECMDGOALS) runs on the host: it needs the container engine, and this is the dev container."; exit 1
-else
-require-container:
-	@echo "make $(MAKECMDGOALS) runs in the dev container ($(DEV_CONTAINER)), where Go is: the Go on a host can be another version."
-	@echo "  from the host:  make install     (builds there, installs here)"
-	@echo "  to go in:       $(ENGINE) exec -it -w $(CONTAINER_DIR) $(DEV_CONTAINER) bash"
-	@echo "  already inside? compose.yaml sets LSP_ADAPTER_IN_DEV=1: recreate the container if it was made before that."
-	@echo "  to run it here anyway:  make $(MAKECMDGOALS) LSP_ADAPTER_IN_DEV=1"
+	@echo "make $(MAKECMDGOALS) runs on the host, because it needs the container engine (or the host's files), and this is the dev container."
 	@exit 1
-require-host:
-	@:
-endif
 
-require-dev-container:
-	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first."; exit 1; }
-
-# --- in the dev container --------------------------------------------------
-
-build: require-container ## [container] build ./lsp-adapter, the way a release is built
+build: ## build ./lsp-adapter, the way a release is built
 	$(GOBUILD) -o lsp-adapter .
 
-test: require-container ## [container] everything before a commit: gofmt, vet, tests with -race (short output)
+test: ## everything before a commit: gofmt, vet, tests with -race (short output)
 	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted:"; echo "$$out"; exit 1; }
 	go vet ./...
 	go test -count=1 -race ./... 2>&1 | $(FILTER)
 
-test-full: require-container ## [container] the same tests with all of their output
+test-full: ## the same tests with all of their output
 	go test -count=1 -race -v ./...
 
-fuzz: require-container ## [container] fuzz the three parsers for FUZZTIME each (default 30s)
+fuzz: ## fuzz the three parsers for FUZZTIME each (default 30s)
 	go test -run xxx -fuzz=FuzzBody -fuzztime=$(FUZZTIME) ./internal/rewrite
 	go test -run xxx -fuzz=FuzzReadTarEntry -fuzztime=$(FUZZTIME) ./internal/matcache
 	go test -run xxx -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/config
 
-# The two files test-live runs: the compiled tests and the binary they
-# inject into the container.
-live-files: require-container
+# The two files test-live runs: the compiled tests and the binary they inject
+# into the container.
+live-files:
 	CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
 	$(GOBUILD) -o lsp-adapter .
 
-# --- on the host -------------------------------------------------------------
+else
 
-install: require-host require-dev-container ## [host] build in the dev container, then put the binary in PREFIX (default ~/.local/bin)
-	$(EXEC_DEV) make build
+# On the host: the Go commands are run in the dev container, through the engine.
+require-host:
+	@:
+
+$(DEV_COMMANDS): require-dev-container
+	@echo "[host] running in $(DEV_CONTAINER): make $@"
+	@$(EXEC_DEV) make --no-print-directory $@ FUZZTIME=$(FUZZTIME)
+
+endif
+
+require-dev-container:
+	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first ($(ENGINE) compose up -d)."; exit 1; }
+
+# --- only on the host --------------------------------------------------------
+
+install: require-host build ## [host only] build, then put the binary in PREFIX (default ~/.local/bin)
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter
 
-test-live: require-host require-dev-container ## [host] tests against a real container: TARGET=<name>, default the dev container
-	$(EXEC_DEV) make live-files
+test-live: require-host live-files ## [host only] tests against a real container: TARGET=<name>, default the dev container
 	@LSP_ADAPTER_LIVE_CONTAINER=$(TARGET) LSP_ADAPTER_LIVE_ENGINE=$(ENGINE) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
-clean: ## [any] remove the built files
+clean: ## remove the built files
 	rm -f lsp-adapter live.test

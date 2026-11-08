@@ -102,18 +102,20 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
 
-(`make help` lists the shortcuts. Run on the host, `make install` builds the
-binary in the dev container through the engine and copies it to
-`~/.local/bin`, all in one command. `make build`, `make test` (before a
-commit) and `make fuzz` run inside the dev container, because Go lives only
-there and the Go on a host can be another version; on the host they stop and
-say what to do.)
+(`make help` lists the shortcuts. You can type every one of them on the host
+or in the dev container. `make build`, `make test` (before a commit),
+`make test-full` and `make fuzz` need Go, which lives only in the dev
+container, because the Go on a host can be another version; typed on the
+host, `make` runs them there for you through the container engine, so you
+never type `podman exec`. `make install` and `make test-live` need the host
+(the engine, and `~/.local/bin`): `make install` builds the binary in the dev
+container and copies it to `~/.local/bin`, all in one command. Typed inside
+the dev container, those two say so and stop, since nothing inside can reach
+the host.)
 
 How `make` knows where it is: `compose.yaml` sets `LSP_ADAPTER_IN_DEV=1` in
-the dev container, and nowhere else is it set. Commands that need Go run only
-where it is set, and the commands that need the container engine
-(`install`, `test-live`) only where it is not. `make where` shows what
-it sees. To build somewhere else on purpose:
+the dev container, and nowhere else is it set. `make where` shows what it
+sees. To run a Go command on the host on purpose (a host with the right Go):
 `make build LSP_ADAPTER_IN_DEV=1`.
 
 (`-trimpath` and `-s -w` only make the file smaller and independent of the
@@ -646,8 +648,9 @@ and only LSP sessions may start one.
 
 There are also **live tests** that run the real code against a real
 container instead of stand-ins. They are skipped unless you ask for them, so
-a normal `go test` never touches your containers. One command, run on the host (the output is filtered to stay short; the
-`live:` lines are the measurements):
+a normal `go test` never touches your containers. One command, run on the
+host (the output is filtered to stay short; the `live:` lines are the
+measurements):
 
 ```sh
 make test-live
