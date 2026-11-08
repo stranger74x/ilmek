@@ -81,10 +81,7 @@ Usage:
   lsp-adapter status  [--project DIR] [--all]
                                             show the universal container and the project's own
                                             routes; --all adds the universal fallback routes
-  lsp-adapter run     [--project DIR] [--] CMD [ARGS...]
-                                            exec CMD (your editor) with PATH and
-                                            LSP_ADAPTER_PROJECT_ROOT set up (language
-                                            servers do not need the variable)
+  lsp-adapter run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
   lsp-adapter clean                         remove the cache of out-of-project files
                                             (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
   lsp-adapter version                       print the build this binary was made from
@@ -470,22 +467,22 @@ func shimState(in statusInput, name string) string {
 }
 
 // cmdRun execs the given editor command with PATH prefixed by the shims
-// dir and LSP_ADAPTER_PROJECT_ROOT set to the resolved project root. The
-// "--" before the command is optional; --project is only recognized
-// before the command, never inside its own arguments.
+// dir. The "--" before the command is optional. The project is not named
+// here: each language server learns it from the editor's own initialize
+// request.
 // It intentionally replaces the current process (execve) rather than
 // fork/exec-and-wait: no lsp-adapter process is left running as a parent,
 // so there is nothing to leave behind or leak as a zombie once the editor
 // itself exits.
 func cmdRun(args []string) error {
-	f := newFlags("run")
-	project, err := f.parse(args) // an optional "--" before the command is consumed here
-	if err != nil {
-		return err
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
 	}
-	rest := f.Args()
-	if len(rest) == 0 {
-		return errors.New("usage: lsp-adapter run [--project DIR] [--] <editor> [args...]")
+	if len(args) > 0 && strings.HasPrefix(args[0], "--project") {
+		return errors.New("run no longer takes --project: each language server learns the project from the editor's own initialize request")
+	}
+	if len(args) == 0 {
+		return errors.New("usage: lsp-adapter run [--] <editor> [args...]")
 	}
 
 	shimsDir, err := config.ShimsDir()
@@ -493,33 +490,22 @@ func cmdRun(args []string) error {
 		return err
 	}
 
-	editorPath, err := exec.LookPath(rest[0])
+	editorPath, err := exec.LookPath(args[0])
 	if err != nil {
-		return fmt.Errorf("resolving %q: %w", rest[0], err)
+		return fmt.Errorf("resolving %q: %w", args[0], err)
 	}
 
-	return syscall.Exec(editorPath, rest, editorEnv(os.Environ(), shimsDir, project))
+	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir))
 }
 
 // editorEnv returns env as the editor should see it: the shims dir at the
-// front of PATH, and LSP_ADAPTER_PROJECT_ROOT set to project.
-//
-// An inherited project root has to be replaced, not just followed by a
-// new one: a `run` started from inside another one (say, from a terminal
-// in the editor) inherits the outer project's root, and when a name
-// appears twice in an environment, programs see the FIRST entry - so the
-// shims would keep working on the outer project. PATH likewise gets the
-// shims dir only once, however deeply `run` is nested.
-func editorEnv(env []string, shimsDir, project string) []string {
-	const rootKey = "LSP_ADAPTER_PROJECT_ROOT="
+// front of PATH, once, however deeply `run` is nested.
+func editorEnv(env []string, shimsDir string) []string {
 	front := shimsDir + string(os.PathListSeparator)
 	pathSet := false
-	out := make([]string, 0, len(env)+2)
+	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
-		switch {
-		case strings.HasPrefix(kv, rootKey):
-			continue // replaced below
-		case strings.HasPrefix(kv, "PATH="):
+		if strings.HasPrefix(kv, "PATH=") {
 			if !pathSet {
 				pathSet = true
 				if rest := kv[len("PATH="):]; rest == shimsDir || strings.HasPrefix(rest, front) {
@@ -535,7 +521,7 @@ func editorEnv(env []string, shimsDir, project string) []string {
 	if !pathSet {
 		out = append(out, "PATH="+shimsDir)
 	}
-	return append(out, rootKey+project)
+	return out
 }
 
 // cmdClean removes every cached out-of-project file materialized by the

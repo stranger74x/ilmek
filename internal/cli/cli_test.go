@@ -264,39 +264,56 @@ func TestEditorEnv(t *testing.T) {
 		want []string
 	}{
 		{
-			"adds both when missing",
+			"adds PATH when missing",
 			[]string{"HOME=/home/u"},
-			[]string{"HOME=/home/u", "PATH=" + shims, "LSP_ADAPTER_PROJECT_ROOT=/p"},
+			[]string{"HOME=/home/u", "PATH=" + shims},
 		},
 		{
 			"puts the shims in front of PATH",
 			[]string{"PATH=/usr/bin:/bin", "HOME=/home/u"},
-			[]string{"PATH=" + shims + ":/usr/bin:/bin", "HOME=/home/u", "LSP_ADAPTER_PROJECT_ROOT=/p"},
-		},
-		{
-			// Regression test: the old entry used to stay, in front of the
-			// new one, and that is the one programs see.
-			"replaces a root inherited from an outer run",
-			[]string{"LSP_ADAPTER_PROJECT_ROOT=/outer", "PATH=" + shims + ":/usr/bin"},
-			[]string{"PATH=" + shims + ":/usr/bin", "LSP_ADAPTER_PROJECT_ROOT=/p"},
+			[]string{"PATH=" + shims + ":/usr/bin:/bin", "HOME=/home/u"},
 		},
 		{
 			"does not repeat the shims dir when nested",
 			[]string{"PATH=" + shims},
-			[]string{"PATH=" + shims, "LSP_ADAPTER_PROJECT_ROOT=/p"},
+			[]string{"PATH=" + shims},
+		},
+		{
+			"does not repeat it in front of more",
+			[]string{"PATH=" + shims + ":/usr/bin"},
+			[]string{"PATH=" + shims + ":/usr/bin"},
 		},
 		{
 			"a similar directory name is not the shims dir",
 			[]string{"PATH=" + shims + "-old:/bin"},
-			[]string{"PATH=" + shims + ":" + shims + "-old:/bin", "LSP_ADAPTER_PROJECT_ROOT=/p"},
+			[]string{"PATH=" + shims + ":" + shims + "-old:/bin"},
+		},
+		{
+			"leaves other variables alone, including an old project variable",
+			[]string{"LSP_ADAPTER_PROJECT_ROOT=/old", "PATH=/bin"},
+			[]string{"LSP_ADAPTER_PROJECT_ROOT=/old", "PATH=" + shims + ":/bin"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := editorEnv(tt.env, shims, "/p"); !reflect.DeepEqual(got, tt.want) {
+			if got := editorEnv(tt.env, shims); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("editorEnv() =\n  %q\nwant\n  %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// run takes no --project any more, and says so instead of trying to run a
+// program of that name.
+func TestRunNoLongerTakesProject(t *testing.T) {
+	for _, args := range [][]string{{"--project", "/p", "hx"}, {"--", "--project=/p", "hx"}} {
+		err := cmdRun(args)
+		if err == nil || !strings.Contains(err.Error(), "no longer takes --project") {
+			t.Errorf("run %q: err %v", args, err)
+		}
+	}
+	if err := cmdRun(nil); err == nil || !strings.Contains(err.Error(), "usage: lsp-adapter run") {
+		t.Errorf("no editor: err %v", err)
 	}
 }
 

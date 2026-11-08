@@ -60,13 +60,8 @@ func newWorld(t *testing.T, running bool) *world {
 	return &world{t: t, project: project, env: append(os.Environ(),
 		"LSPA_TEST_MODE=format-lsp",
 		"XDG_CONFIG_HOME="+cfgHome,
-		noProjectRoot(),
 	)}
 }
-
-// noProjectRoot keeps a variable of the developer's own shell out of
-// the tests: an editor does not set it.
-func noProjectRoot() string { return "LSP_ADAPTER_PROJECT_ROOT=" }
 
 func (w *world) uri(name string) string { return "file://" + filepath.Join(w.project, name) }
 
@@ -331,11 +326,13 @@ func TestMainSetupErrors(t *testing.T) {
 	}
 }
 
-// Where the project is comes from the editor's initialize request, with no
-// variable set: a folder deep inside the project finds the project's file,
-// and the formatter runs in the project's place in the container.
+// Where the project is comes from the editor's initialize request: a folder
+// deep inside the project finds the project's file, and the formatter runs in
+// the project's place in the container.
 func TestEndToEndProjectFromInitialize(t *testing.T) {
 	w := newWorld(t, true)
+	// the old variable is gone: one left in a shell, pointing nowhere, is ignored
+	w.env = append(w.env, "LSP_ADAPTER_PROJECT_ROOT=/nonexistent")
 	if err := os.MkdirAll(filepath.Join(w.project, "services", "api"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -352,22 +349,6 @@ func TestEndToEndProjectFromInitialize(t *testing.T) {
 	}
 }
 
-// The variable still works as an override, with an editor that sends no
-// folder.
-func TestEndToEndProjectFromTheVariable(t *testing.T) {
-	w := newWorld(t, true)
-	w.env = append(w.env, "LSP_ADAPTER_PROJECT_ROOT="+w.project)
-	p := w.start(sedTrim...)
-	if r := p.initializeWith(map[string]any{"rootUri": nil}); r.Error != nil {
-		t.Fatalf("initialize: %+v", r.Error)
-	}
-	p.open(w.uri("a.go"), "x  \n")
-	got := edits(t, p.wait(p.startFormat(w.uri("a.go"))))
-	if a := applyLSP(t, "x  \n", got); a != "x\n" {
-		t.Errorf("applied %q", a)
-	}
-}
-
 // A setup that cannot be done is the answer to initialize, in words, and is
 // in the server's log; the editor can then say so, and nothing is formatted.
 func TestEndToEndSetupErrors(t *testing.T) {
@@ -379,7 +360,7 @@ func TestEndToEndSetupErrors(t *testing.T) {
 		params map[string]any
 		want   string
 	}{
-		{"no folder and no variable", sedTrim, map[string]any{"rootUri": nil}, "did not say which folder"},
+		{"no folder", sedTrim, map[string]any{"rootUri": nil}, "did not say which folder"},
 		{"a program with no route", []string{"--like", "clangd", "--", "sed"}, map[string]any{"rootUri": "file://" + w.project}, `no route defined for "clangd"`},
 		{"a folder that is not local", sedTrim, map[string]any{"rootUri": "https://example.com/x"}, "not a folder on this machine"},
 		{"folders of different projects", sedTrim, map[string]any{"workspaceFolders": []any{
@@ -405,21 +386,5 @@ func TestEndToEndSetupErrors(t *testing.T) {
 				t.Errorf("not in the server's log: %q", p.errOut)
 			}
 		})
-	}
-}
-
-// A folder the editor names in a way that cannot be used does not matter when
-// the variable says where the project is.
-func TestEndToEndUnusableFolderButVariableSet(t *testing.T) {
-	w := newWorld(t, true)
-	w.env = append(w.env, "LSP_ADAPTER_PROJECT_ROOT="+w.project)
-	p := w.start(sedTrim...)
-	if r := p.initializeWith(map[string]any{"rootUri": "untitled:Untitled-1"}); r.Error != nil {
-		t.Fatalf("initialize: %+v", r.Error)
-	}
-	p.open(w.uri("a.go"), "x  \n")
-	got := edits(t, p.wait(p.startFormat(w.uri("a.go"))))
-	if a := applyLSP(t, "x  \n", got); a != "x\n" {
-		t.Errorf("applied %q", a)
 	}
 }

@@ -130,7 +130,7 @@ func TestLiveShimEndsWithItsServer(t *testing.T) {
 		[]byte(fmt.Sprintf("[%s]\nmount = %q\nlsps = [\"cat\"]\n", ctr, dir)), 0o644))
 	shim := filepath.Join(shims, "cat")
 	must(os.Symlink(bin, shim))
-	env := append(os.Environ(), "XDG_CONFIG_HOME="+cfg, "LSP_ADAPTER_PROJECT_ROOT="+proj, "TMPDIR="+t.TempDir())
+	env := append(os.Environ(), "XDG_CONFIG_HOME="+cfg, "TMPDIR="+t.TempDir())
 
 	// start runs a shim and proves a message makes the whole trip first.
 	start := func(t *testing.T) *liveShim {
@@ -153,7 +153,10 @@ func TestLiveShimEndsWithItsServer(t *testing.T) {
 		}
 		go func() { s.done <- s.cmd.Wait() }()
 		t.Cleanup(func() { _ = s.cmd.Process.Kill() })
-		s.roundTrip(t, `{"jsonrpc":"2.0","id":1,"method":"echo","params":{"uri":"file://`+proj+`/a.go"}}`)
+		// The first message is what tells the shim where the project is: the
+		// folder the editor opened. proj has no project file, so it is its own
+		// project, and the universal definitions above route the server.
+		s.roundTrip(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file://`+proj+`","uri":"file://`+proj+`/a.go"}}`)
 		if n := countLines(inContainer(t, engine, ctr, serversScript, dir)); n != 1 {
 			t.Fatalf("expected one server in %s, found %d", dir, n)
 		}

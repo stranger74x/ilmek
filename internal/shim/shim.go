@@ -152,13 +152,9 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	stdin = bufio.NewReader(io.MultiReader(&framed, stdin)) // the server still gets it
 	folders, err := project.FromInitialize(first)
 	if err != nil {
-		// Without a usable first message the variable may still say.
-		if os.Getenv(project.RootEnv) == "" {
-			return 1, err
-		}
-		trace.Logf("%v; going by %s", err, project.RootEnv)
+		return 1, err
 	}
-	found, err := project.Find(folders, os.Getenv(project.RootEnv))
+	found, err := project.Find(folders)
 	if err != nil {
 		return 1, err
 	}

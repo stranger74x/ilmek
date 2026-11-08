@@ -94,7 +94,7 @@ func TestFindSearchesUpward(t *testing.T) {
 		{"no file above: the folder is its own project", "loose/deep", "loose/deep"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Find([]string{filepath.Join(root, tc.folder)}, "")
+			got, err := Find([]string{filepath.Join(root, tc.folder)})
 			if err != nil || got.Root != filepath.Join(root, tc.want) {
 				t.Errorf("got %q, %v; want %q", got.Root, err, tc.want)
 			}
@@ -109,7 +109,7 @@ func TestFindSearchesUpward(t *testing.T) {
 // file above it is the one that counts.
 func TestFindIgnoresADirectoryNamedLikeTheFile(t *testing.T) {
 	root := tree(t, []string{"proj"}, "proj/sub/"+config.ProjectConfigFile, "proj/sub/x")
-	got, err := Find([]string{filepath.Join(root, "proj", "sub", "x")}, "")
+	got, err := Find([]string{filepath.Join(root, "proj", "sub", "x")})
 	if err != nil || got.Root != filepath.Join(root, "proj") {
 		t.Errorf("got %q, %v", got.Root, err)
 	}
@@ -124,11 +124,11 @@ func TestFindSeveralFolders(t *testing.T) {
 		}
 		return out
 	}
-	if got, err := Find(f("proj/a", "proj/b"), ""); err != nil || got.Root != filepath.Join(root, "proj") {
+	if got, err := Find(f("proj/a", "proj/b")); err != nil || got.Root != filepath.Join(root, "proj") {
 		t.Errorf("two folders of one project: %q, %v", got.Root, err)
 	}
 	for _, folders := range [][]string{f("proj/a", "other/c"), f("loose1", "loose2"), f("proj/a", "loose1")} {
-		_, err := Find(folders, "")
+		_, err := Find(folders)
 		if err == nil || !strings.Contains(err.Error(), "different projects") {
 			t.Errorf("%q: err %v", folders, err)
 		}
@@ -136,71 +136,8 @@ func TestFindSeveralFolders(t *testing.T) {
 }
 
 func TestFindWithNoFolder(t *testing.T) {
-	_, err := Find(nil, "")
-	if err == nil || !strings.Contains(err.Error(), RootEnv) || !strings.Contains(err.Error(), "did not say") {
+	_, err := Find(nil)
+	if err == nil || !strings.Contains(err.Error(), "did not say which folder") || !strings.Contains(err.Error(), "single file") {
 		t.Errorf("err %v", err)
-	}
-}
-
-// The variable is the project when the editor's folders are inside it, and
-// when the editor says nothing; a folder outside it is an error.
-func TestFindWithTheVariable(t *testing.T) {
-	root := tree(t, []string{"proj"}, "proj/sub", "elsewhere", "projother")
-	proj := filepath.Join(root, "proj")
-
-	for _, folders := range [][]string{
-		nil,
-		{proj},
-		{filepath.Join(proj, "sub")},
-		{proj, filepath.Join(proj, "sub")},
-	} {
-		got, err := Find(folders, proj)
-		if err != nil || got.Root != proj || !strings.Contains(got.Why, RootEnv) {
-			t.Errorf("%q: got %q (%s), %v", folders, got.Root, got.Why, err)
-		}
-	}
-	// The variable wins over a project file found above a folder: it is the
-	// override, and the folder is inside it.
-	nested := tree(t, []string{"big/small"}, "big/small/x")
-	big := filepath.Join(nested, "big")
-	if got, err := Find([]string{filepath.Join(big, "small", "x")}, big); err != nil || got.Root != big {
-		t.Errorf("nested project: got %q, %v", got.Root, err)
-	}
-
-	for _, outside := range []string{
-		filepath.Join(root, "elsewhere"),
-		filepath.Join(root, "projother"), // the same start, a different directory
-		root,                             // above the project
-	} {
-		_, err := Find([]string{outside}, proj)
-		if err == nil || !strings.Contains(err.Error(), "outside") || !strings.Contains(err.Error(), RootEnv) {
-			t.Errorf("%s: err %v", outside, err)
-		}
-	}
-	if _, err := Find([]string{proj, filepath.Join(root, "elsewhere")}, proj); err == nil {
-		t.Error("one folder outside among several was accepted")
-	}
-}
-
-// A project reached through a symlink is the same project: the project is
-// then called by the real name, which is what an editor says.
-func TestFindWithTheVariableThroughASymlink(t *testing.T) {
-	root := tree(t, nil, "real/sub")
-	link := filepath.Join(root, "link")
-	if err := os.Symlink(filepath.Join(root, "real"), link); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Find([]string{filepath.Join(root, "real", "sub")}, link)
-	if err != nil || got.Root != filepath.Join(root, "real") {
-		t.Errorf("got %q, %v", got.Root, err)
-	}
-}
-
-func TestFindRelativeVariable(t *testing.T) {
-	root := tree(t, nil, "proj")
-	t.Chdir(root)
-	got, err := Find([]string{filepath.Join(root, "proj")}, "proj")
-	if err != nil || got.Root != filepath.Join(root, "proj") {
-		t.Errorf("got %q, %v", got.Root, err)
 	}
 }

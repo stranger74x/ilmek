@@ -60,12 +60,9 @@ func Main(args []string) int {
 	return ServeLazy(os.Stdin, os.Stdout, func(params json.RawMessage) (Options, error) {
 		folders, err := project.FromInitializeParams(params)
 		if err != nil {
-			if os.Getenv(project.RootEnv) == "" {
-				return Options{}, err
-			}
-			trace.Logf("%v; going by %s", err, project.RootEnv)
+			return Options{}, err
 		}
-		found, err := project.Find(folders, os.Getenv(project.RootEnv))
+		found, err := project.Find(folders)
 		if err != nil {
 			return Options{}, err
 		}

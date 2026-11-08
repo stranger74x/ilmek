@@ -141,7 +141,7 @@ slower, with one line about it in the editor's log. `ldd
 ```sh
 cd ~/projects/backend
 lsp-adapter up                     # start the universal container for this project (manual)
-lsp-adapter run editor             # start the editor with PATH (and LSP_ADAPTER_PROJECT_ROOT) set up
+lsp-adapter run editor             # start the editor with the shims first on its PATH
 # ... work ...
 lsp-adapter down                   # stop the universal container for this project (manual)
 ```
@@ -149,53 +149,12 @@ lsp-adapter down                   # stop the universal container for this proje
 `run` execs straight into the editor process (not fork/wait) - no
 lsp-adapter process is left behind, nothing to leak. Only the editor's own
 PATH gets `~/.config/lsp-adapter/shims` prepended; your host PATH is never
-touched. A `run` started from inside another one (a terminal in the
-editor, say) replaces the outer project's root with its own. The `--` before the command is optional (`run helix .` and
-`run -- helix .` are the same); `--project DIR` is only recognized before
-the command, so anything after it - including a `--project` of the
-editor's own - reaches the editor untouched.
-
-Adding an LSP (a new entry in `definitions.toml` or a project's
-`.lsp-adapter.toml`) also needs a shim to exist for that name. Run `sync`
-after writing the entry and before starting the editor; it creates every
-shim the current project (and the universal table) declares and leaves
-anything already shimmed untouched:
-
-```sh
-lsp-adapter sync
-```
-
-`status` shows what applies to the current project: the universal
-container's name and state, then the project's own routes (from its
-`.lsp-adapter.toml`) with their container, mount, whether that container
-is running, and whether the shim exists and points at this binary:
-
-```
-$ lsp-adapter status
-project:   /home/you/projects/backend
-universal: lsp-universal-backend-1a2b3c4d (stopped)
-
-NAME    CONTAINER    MOUNT                STATE               SHIM
-gopls   backend-dev  /workspaces/backend  running (pid 4242)  ok
-
-+ 3 universal route(s) (--all to list)
-```
-
-A name the project doesn't define isn't an error: it falls back to the
-universal table (that's the point of the universal environment - usable
-with no per-project setup), which is why those routes are only counted by
-default. If one of their shims is missing - say a new entry in
-`definitions.toml` and no `sync` yet - the summary line says so.
-`status --all` lists every route the shim would resolve, the project's
-overrides already applied, with a `FROM` column telling the two tables
-apart. `STATE` only asks the container engine whether the container is
-running; it doesn't probe the LSP inside it.
-
-`lsp-adapter version` prints the build the binary was made from - the
-shims are all symlinks to one binary, so "which one am I actually
-running" is a fair question. `make build` stamps it from `git describe`:
-`v0.1.0` for a build from a release tag, `v0.1.0-3-g1a2b3c4` three commits
-after it, with `-dirty` added when the tree has uncommitted changes.
+touched. The `--` before the command is optional (`run helix .` and
+`run -- helix .` are the same). `run` is a convenience and nothing more:
+an editor that is started another way works the same, as long as it
+launches the shim (see "Editors that manage more than one project" below).
+It does not tell the shims which project to use: each language server
+learns that from the editor itself.
 
 ## How the project is found
 
@@ -216,12 +175,14 @@ the editor opened folders of different projects (one server runs in one
 container), it sent no folder at all, or a folder that is not on this
 machine.
 
-`LSP_ADAPTER_PROJECT_ROOT` is an optional override. `lsp-adapter run` sets
-it, and you can set it yourself. When it is set, it is the project, as long
-as every folder the editor opened is inside it; a folder outside it is an
-error, never a silent choice. It is also the only way to name the project
-for a tool that is not a language server (such a tool gets no `initialize`),
-and for an editor that sends no folder.
+There is no environment variable and no setting for the project: the
+editor's `initialize` message is the only source. One thing follows from
+that. An editor that starts a server with **no folder** (a single file with
+no folder around it, in an editor's single-file mode) sends nothing to find
+the project from, and the answer is the error above. There is no way to
+find out later: the server's answer to `initialize` has to come before the
+editor sends any file, so the shim cannot learn the project from the first
+file. Open a folder (the project, or a directory inside it).
 
 The universal container's name is derived deterministically from the
 project root (`internal/naming`), so whatever name `up`/`down` compute and
@@ -246,7 +207,7 @@ What the editor setup still has to do:
 
 ## Bidirectional path resolution (the H/C/R model)
 
-- **H** = the host project root (`LSP_ADAPTER_PROJECT_ROOT`)
+- **H** = the host project root (found from the editor's `initialize` message, see above)
 - **C** = where the project root is bound to inside the container (the
   `mount` field)
 - **R** = a **predictable host cache directory** for anything outside the

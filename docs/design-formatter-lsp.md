@@ -1,13 +1,14 @@
 # Design note: formatters as a language server, project root from `initialize`
 
 Status: draft. The decisions below were agreed in discussion. Of the order of
-work in section 6, steps 1 and 2 exist so far: a prototype (`lsp-adapter
+work in section 6, steps 1, 2 and 5 exist so far: a prototype (`lsp-adapter
 format-lsp`, with `internal/fmtlsp` and `internal/linediff`) that has one
 formatter command, `stdout` mode and one container, and runs it with `podman
-exec`; and the project root from `initialize` (`internal/project`), for the
-shim and for `format-lsp`. Where something is only a proposed default, or
-still has to be checked, it says so (see "Open questions"). Everything else
-is settled.
+exec`; the project root from `initialize` (`internal/project`), for the shim
+and for `format-lsp`; and the removal of command-line mode together with the
+project root variable (see D2). Where something is only a proposed default,
+or still has to be checked, it says so (see "Open questions"). Everything
+else is settled.
 
 Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
 comes later as one mechanical patch (binary, shims directory, config and
@@ -48,8 +49,8 @@ replays it), and finds the project like this:
 - several workspace folders that resolve to different routes, a null root, or
   a folder added later that resolves differently: a loud error, because one
   server process lives in one container;
-- the `LSP_ADAPTER_PROJECT_ROOT` variable becomes an optional override. If it
-  disagrees with the editor's root, that is an error, never a silent choice;
+- the `LSP_ADAPTER_PROJECT_ROOT` variable was first kept as an optional
+  override, and was then removed (see "Removing the variable" below);
 - `lsp-adapter run` stays as it is for now. Whether it goes away later is
   open: the answer may just be "make your own shortcut", documented. Editors
   started in other ways (a Flatpak, a distrobox) are a reason not to hurry.
@@ -59,19 +60,28 @@ Helix can hit by opening a file from another repository.
 
 Choices made while building it (step 2), where the text above left room:
 
-- the variable and the editor's folder "disagree" when a folder the editor
-  opened is not inside the variable's directory; a folder inside it is
-  fine, and the variable then names the project even if a nested project
-  file lies in between;
-- with a null root and the variable set, the variable is the answer (there
-  is nothing to disagree with); with neither, it is an error;
 - folders "that resolve to different routes" are decided by their project
   directories: different projects are an error, even if they might route to
   the same container;
-- if the first message is not `initialize`, or its folders cannot be used,
-  the variable decides when it is set, and otherwise it is an error;
 - a failed setup of `format-lsp` is the answer to `initialize`, not an exit
   at start, so the editor can show the message.
+
+Removing the variable (done together with step 5). The override looked
+harmless and was not. `lsp-adapter run` set it, and a set variable forced
+the project, so an editor started with `run` that opened a file of another
+repository hit the one-project-per-session limit again: the very thing D2
+was meant to remove. Its other users were command-line mode (no
+`initialize`, removed by D1) and editors that send no folder. For those
+there is no replacement that can work: the server's answer to `initialize`
+must come before the editor sends a file, so the project cannot be learned
+from the first file. The decision, then: no variable and no override; the
+editor's own message is the only source, and an editor that sends no folder
+gets an error that says to open a folder. `run` stays, only as a way to put
+the shims first on the editor's PATH. (The variable `up` hands to compose,
+with the same name, is another thing: a compose variable that `up` sets for
+the bind mount, and that nothing else reads. Its name was kept, so that
+existing compose files keep working; with the other variable gone it has one
+meaning.)
 
 **D3. Formatting is a language server too: one host-side LSP.** The editor
 config has a single entry (one program name) that is added to every language
@@ -318,7 +328,8 @@ Still open:
 3. The formatter LSP and the worker (D3, D4, D5), with live tests: a format
    round trip, a stopped container, a killed worker, a failing formatter.
 4. Lazy agent start (D6).
-5. Remove command-line mode, update the README.
+5. Remove command-line mode, update the README. (Done right after step 2,
+   together with removing the project root variable; see D2.)
 6. `up` and `down`, the editor snippets and the security documentation.
 
 Each step is its own patch with tests, as before. The rename to the final

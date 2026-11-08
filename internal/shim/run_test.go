@@ -12,7 +12,6 @@ import (
 	"github.com/creack/pty"
 
 	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/project"
 )
 
 // What Run does with the project: these tests start Run as an editor would
@@ -53,7 +52,6 @@ func newRunWorld(t *testing.T) *runWorld {
 	}
 	cfgHome := filepath.Join(root, "cfg")
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	t.Setenv(project.RootEnv, "")
 	// The agent has tests of its own. Left on, it starts in the background and
 	// may still be at work in the temporary directory when the test ends.
 	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
@@ -222,11 +220,12 @@ func TestRunFolderWithoutAProjectFile(t *testing.T) {
 	}
 }
 
-func TestRunWithTheVariable(t *testing.T) {
+// The old variable is gone: one left over in a shell is ignored, and the
+// editor's own folder decides.
+func TestRunIgnoresAnOldVariable(t *testing.T) {
 	w := newRunWorld(t)
-	t.Setenv(project.RootEnv, filepath.Join(w.root, "proj"))
-	// the editor's folder is inside it: fine, even with a null root
-	code, err, _ := w.run(initialize(`{"rootUri":null}`))
+	t.Setenv("LSP_ADAPTER_PROJECT_ROOT", filepath.Join(w.root, "proj2"))
+	code, err, _ := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
 	if err != nil || code != 0 || !strings.Contains(w.file(w.log), "-w /ws/proj box gopls") {
 		t.Fatalf("code %d, err %v, log %q", code, err, w.file(w.log))
 	}
@@ -236,31 +235,24 @@ func TestRunWithTheVariable(t *testing.T) {
 func TestRunErrorsStartNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		env      string // relative to the world's root; empty: not set
 		messages func(w *runWorld) []string
 		want     string
 	}{
-		{"no folder and no variable", "", func(w *runWorld) []string {
+		{"no folder", func(w *runWorld) []string {
 			return []string{initialize(`{"rootUri":null}`)}
 		}, "did not say which folder"},
-		{"the editor's folder is outside the variable", "proj", func(w *runWorld) []string {
-			return []string{initialize(`{"rootUri":"` + w.uri("proj2") + `"}`)}
-		}, "outside"},
-		{"folders of two projects", "", func(w *runWorld) []string {
+		{"folders of two projects", func(w *runWorld) []string {
 			return []string{initialize(`{"workspaceFolders":[{"uri":"` + w.uri("proj") + `","name":"a"},{"uri":"` + w.uri("proj2") + `","name":"b"}]}`)}
 		}, "different projects"},
-		{"a folder on another machine", "", func(w *runWorld) []string {
+		{"a folder on another machine", func(w *runWorld) []string {
 			return []string{initialize(`{"rootUri":"file://server/share"}`)}
 		}, "not a folder on this machine"},
-		{"the first message is not initialize", "", func(w *runWorld) []string {
+		{"the first message is not initialize", func(w *runWorld) []string {
 			return []string{`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{}}`}
 		}, "not initialize"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newRunWorld(t)
-			if tc.env != "" {
-				t.Setenv(project.RootEnv, filepath.Join(w.root, tc.env))
-			}
 			code, err, _ := w.run(tc.messages(w)...)
 			if err == nil || code == 0 || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("code %d, err %v: want an error with %q", code, err, tc.want)
@@ -269,21 +261,6 @@ func TestRunErrorsStartNothing(t *testing.T) {
 				t.Errorf("the engine was run: %q", got)
 			}
 		})
-	}
-}
-
-// A first message that is not initialize does not matter when the variable
-// says where the project is.
-func TestRunFirstMessageNotInitializeButVariableSet(t *testing.T) {
-	w := newRunWorld(t)
-	t.Setenv(project.RootEnv, filepath.Join(w.root, "proj"))
-	msg := `{"jsonrpc":"2.0","method":"$/note","params":{}}`
-	code, err, _ := w.run(msg)
-	if err != nil || code != 0 {
-		t.Fatalf("code %d, err %v", code, err)
-	}
-	if !strings.Contains(w.file(w.log+".in"), `"method":"$/note"`) {
-		t.Errorf("the server was not sent the message: %q", w.file(w.log+".in"))
 	}
 }
 

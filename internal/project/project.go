@@ -8,6 +8,7 @@ package project
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,11 +17,6 @@ import (
 
 	"lsp-adapter/internal/config"
 )
-
-// RootEnv is the variable that names the project's root. It is an override:
-// `lsp-adapter run` sets it, and a person can set it for an editor that
-// reports no folder at all.
-const RootEnv = "LSP_ADAPTER_PROJECT_ROOT"
 
 // Result is the project and, for messages and the trace, how it was found.
 type Result struct {
@@ -97,26 +93,19 @@ func folderPath(uri string) (string, error) {
 	return filepath.Clean(u.Path), nil
 }
 
-// Find decides the project for the folders an editor opened and the value of
-// RootEnv (empty if not set).
+// Find decides the project for the folders an editor opened. Each folder is
+// searched upward for a .lsp-adapter.toml, and the directory that holds it is
+// the project. A folder with none above it is its own project, which uses the
+// universal definitions.
 //
-//   - RootEnv set: it is the project, as long as every folder the editor
-//     opened is inside it. A folder outside it is an error, never a silent
-//     choice between the two.
-//   - Otherwise each folder is searched upward for a .lsp-adapter.toml, and
-//     the directory that holds it is the project. A folder with none above
-//     it is its own project, which uses the universal definitions.
-//   - Folders that belong to different projects are an error: one server
-//     process lives in one container.
-//   - No folder and no RootEnv is an error.
-func Find(folders []string, envRoot string) (Result, error) {
-	if envRoot != "" {
-		return fromEnv(folders, envRoot)
-	}
+// Folders that belong to different projects are an error: one server process
+// lives in one container. So is no folder at all: there is nothing else to go
+// by (the working directory of an editor changes, and a file's own place is
+// only known after the server has answered initialize).
+func Find(folders []string) (Result, error) {
 	if len(folders) == 0 {
-		return Result{}, fmt.Errorf("the editor did not say which folder it opened, and %s is not set: "+
-			"open a folder instead of a single file, or start the editor with `lsp-adapter run`, "+
-			"or set %s to the project's directory", RootEnv, RootEnv)
+		return Result{}, errors.New("the editor did not say which folder it opened, so the project is not " +
+			"known: open a folder (the project, or a directory inside it) instead of a single file")
 	}
 	var found Result
 	for i, f := range folders {
@@ -129,27 +118,6 @@ func Find(folders []string, envRoot string) (Result, error) {
 		found = r
 	}
 	return found, nil
-}
-
-func fromEnv(folders []string, envRoot string) (Result, error) {
-	root, err := filepath.Abs(envRoot)
-	if err != nil {
-		return Result{}, fmt.Errorf("%s=%q: %w", RootEnv, envRoot, err)
-	}
-	why := RootEnv + " (set by `lsp-adapter run`, or by you)"
-	for _, f := range folders {
-		switch {
-		case within(f, root):
-		case within(real(f), real(root)):
-			// The same place under another name (a symlink): the editor
-			// speaks in the real name, so the project is called that.
-			root = real(root)
-		default:
-			return Result{}, fmt.Errorf("the editor opened %s, which is outside %s=%s: "+
-				"unset it, or start the editor inside that project", f, RootEnv, root)
-		}
-	}
-	return Result{Root: root, Why: why}, nil
 }
 
 // lookup searches dir and the directories above it for a project file.
@@ -165,17 +133,4 @@ func lookup(dir string) Result {
 		d = parent
 	}
 	return Result{Root: dir, Why: "the editor's folder (no " + config.ProjectConfigFile + " above it)"}
-}
-
-// within reports whether p is root or inside it, by whole path segments.
-func within(p, root string) bool {
-	return p == root || strings.HasPrefix(p, strings.TrimRight(root, "/")+"/")
-}
-
-// real is p with its symlinks resolved, or p if that cannot be done.
-func real(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
