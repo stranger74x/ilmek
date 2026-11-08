@@ -6,7 +6,7 @@
 #   dev container  build, test, test-full, fuzz
 #                  Go lives only there, so the Go version of the host never
 #                  matters.
-#   host           install, test-container
+#   host           install, test-live
 #                  They need the container engine. The Go part of them runs in
 #                  the dev container, through the engine.
 #
@@ -26,7 +26,7 @@ CONTAINER_DIR := /workspaces/lsp-adapter
 ENGINE   ?= podman
 PREFIX   ?= $(HOME)/.local/bin
 FUZZTIME ?= 30s
-# The container test-container runs against: the dev container unless told otherwise.
+# The container test-live runs against: the dev container unless told otherwise.
 TARGET   ?= $(DEV_CONTAINER)
 
 # Static, and the same file for the same commit (see "Install" in the README).
@@ -43,7 +43,7 @@ EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONT
 # One line per package plus every failure and its messages; the rest is hidden.
 FILTER := grep -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 
-.PHONY: help where build test test-full fuzz test-container-files install test-container clean \
+.PHONY: help where build test test-full fuzz live-files install test-live clean \
         require-container require-host require-dev-container
 
 help: ## [any] list the commands
@@ -91,9 +91,9 @@ fuzz: require-container ## [container] fuzz the three parsers for FUZZTIME each 
 	go test -run xxx -fuzz=FuzzReadTarEntry -fuzztime=$(FUZZTIME) ./internal/matcache
 	go test -run xxx -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/config
 
-# The two files test-container runs: the compiled tests and the binary they
+# The two files test-live runs: the compiled tests and the binary they
 # inject into the container.
-test-container-files: require-container
+live-files: require-container
 	CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
 	$(GOBUILD) -o lsp-adapter .
 
@@ -103,8 +103,8 @@ install: require-host require-dev-container ## [host] build in the dev container
 	$(EXEC_DEV) make build
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter
 
-test-container: require-host require-dev-container ## [host] tests against a real container: TARGET=<name>, default the dev container
-	$(EXEC_DEV) make test-container-files
+test-live: require-host require-dev-container ## [host] tests against a real container: TARGET=<name>, default the dev container
+	$(EXEC_DEV) make live-files
 	@LSP_ADAPTER_LIVE_CONTAINER=$(TARGET) LSP_ADAPTER_LIVE_ENGINE=$(ENGINE) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 

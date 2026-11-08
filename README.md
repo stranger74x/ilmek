@@ -112,7 +112,7 @@ say what to do.)
 How `make` knows where it is: `compose.yaml` sets `LSP_ADAPTER_IN_DEV=1` in
 the dev container, and nowhere else is it set. Commands that need Go run only
 where it is set, and the commands that need the container engine
-(`install`, `test-container`) only where it is not. `make where` shows what
+(`install`, `test-live`) only where it is not. `make where` shows what
 it sees. To build somewhere else on purpose:
 `make build LSP_ADAPTER_IN_DEV=1`.
 
@@ -650,12 +650,12 @@ a normal `go test` never touches your containers. One command, run on the host (
 `live:` lines are the measurements):
 
 ```sh
-make test-container
+make test-live
 ```
 
 It builds the tests and the binary they inject into the container, in the dev
 container through the engine, then runs them on the host against that same
-container. To test another container: `make test-container TARGET=<name>`. A
+container. To test another container: `make test-live TARGET=<name>`. A
 failing test shows its reason and the command exits with an error. `ENGINE`
 (default `podman`) is the only other setting; the dev container's name and
 mount path are fixed at the top of the Makefile and match `compose.yaml`.

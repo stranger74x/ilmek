@@ -43,7 +43,7 @@ services:
       - GOCACHE=/go/cache
       # How the Makefile knows it is running in this container: build, test
       # and fuzz only run where this is set (Go is only here), install and
-      # test-container only where it is not. A container made before this
+      # test-live only where it is not. A container made before this
       # line existed needs recreating (down, up) for it to appear.
       - LSP_ADAPTER_IN_DEV=1
     volumes:
