@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
+
 	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/project"
 )
@@ -118,10 +120,18 @@ func initialize(params string) string {
 // Run; it returns what Run returned and what the editor got on stdout.
 func (w *runWorld) run(messages ...string) (code int, err error, editorGot string) {
 	w.t.Helper()
+	var raw strings.Builder
+	for _, m := range messages {
+		raw.WriteString(frame(m))
+	}
+	return w.runRaw(raw.String())
+}
+
+// runRaw is run for bytes that are not necessarily messages.
+func (w *runWorld) runRaw(raw string) (code int, err error, editorGot string) {
+	w.t.Helper()
 	go func() {
-		for _, m := range messages {
-			w.stdinW.WriteString(frame(m))
-		}
+		w.stdinW.WriteString(raw)
 		w.stdinW.Close()
 	}()
 	type result struct {
@@ -274,5 +284,56 @@ func TestRunFirstMessageNotInitializeButVariableSet(t *testing.T) {
 	}
 	if !strings.Contains(w.file(w.log+".in"), `"method":"$/note"`) {
 		t.Errorf("the server was not sent the message: %q", w.file(w.log+".in"))
+	}
+}
+
+// Shims are for language servers: a start whose input is not an LSP session
+// is refused with a message, and nothing is started.
+func TestRunRefusesWhatIsNotAnLSPSession(t *testing.T) {
+	for name, raw := range map[string]string{
+		"plain text":                    "package main\n\nfunc main() {}\n",
+		"nothing at all (input closed)": "",
+		"a header that is not LSP's":    "Content-Type: x\r\n\r\n{}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRunWorld(t)
+			code, err, _ := w.runRaw(raw)
+			if err == nil || code == 0 || !strings.Contains(err.Error(), "not a language server session") {
+				t.Errorf("code %d, err %v", code, err)
+			}
+			if got := w.file(w.log); got != "" {
+				t.Errorf("the engine was run: %q", got)
+			}
+		})
+	}
+}
+
+// Run by hand in a terminal, a shim says what it is at once. It must not
+// wait for someone to type: there is nothing to wait for.
+func TestRunOnATerminalDoesNotWait(t *testing.T) {
+	w := newRunWorld(t)
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skipf("pty not available in this environment: %v", err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	os.Stdin = slave // newRunWorld puts the original back when the test ends
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run("gopls", nil)
+		os.Stdout.Close()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a language server session") {
+			t.Errorf("err %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run is waiting for input on the terminal")
+	}
+	if got := w.file(w.log); got != "" {
+		t.Errorf("the engine was run: %q", got)
 	}
 }

@@ -11,13 +11,13 @@ editor-specific plugin or support.
 One binary behaves as three different things depending on the name it's
 invoked under (BusyBox-style argv[0] dispatch):
 
-- Invoked as **`lsp-adapter`**: CLI mode (`init`, `sync`, `up`, `down`,
-  `status`, `run`, `clean`, `version`).
+- Invoked as **`lsp-adapter`**: the management commands (`init`, `sync`,
+  `up`, `down`, `status`, `run`, `clean`, `version`, `format-lsp`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
-  `yaml-language-server`, `prettier`): **shim mode** — resolves routing for
-  that name, starts the real binary inside the target container via
-  `podman exec`, and bridges stdio to the editor. What "bridges" means
-  depends on what's actually running - see below.
+  `yaml-language-server`): **shim mode** — resolves routing for that name,
+  starts the real language server inside the target container via
+  `podman exec`, and bridges its LSP messages to the editor, translating
+  paths both ways - see below.
 - Invoked as **`lsp-adapter-agent-<hash>`**: the in-container file agent
   (see "Fast fetching of out-of-project files" below). You never run this
   yourself; a shim copies the binary into the container under that name
@@ -420,7 +420,7 @@ to the project's principles:
 
 The protocol is a few dozen lines (`internal/agent`): a request is
 `id | path length | path`, a response `id | status | length | bytes`.
-CLI-mode tools (formatters) don't start an agent: they never fetch files.
+Only LSP sessions start an agent.
 
 ## Cache cleanup
 
@@ -438,30 +438,24 @@ at the project root (`mount`, from the routing entry) - we don't rely on
 the container image's own default `working_dir` or on the compose file
 happening to be set correctly.
 
-## CLI mode: formatters and other non-LSP tools
+## Shims are for language servers only
 
-Not every binary you'd want to route into a container speaks LSP -
-formatters (`gofmt`, `prettier`, `shfmt`, ...) are typically invoked
-by the editor once per run, piping the buffer through stdin/stdout with
-no framing at all, or reading/writing a file given as an argument.
-Shim mode handles both without any config: it peeks (not consumes) the
-first bytes on stdin, and only treats the session as LSP if they start
-with `Content-Length:`. Otherwise it's CLI mode - stdin, stdout, and
-stderr are wired straight through to the container, completely
-untouched. When stdin is a terminal (you ran the tool by hand, say from
-a shell started with `lsp-adapter run`) there is nothing to peek at, so
-it is CLI mode at once.
+A shim serves one thing: a language server, talking LSP with an editor. A
+start whose input is not an LSP session (a person at a terminal, a tool that
+runs `gopls version`) is refused at once with a message, and nothing is
+started. To run a tool by hand, run it in its container (`podman exec -it
+CONTAINER tool`).
 
-The one thing shim mode still does in CLI mode is rewrite any argument
-that's a host path (or a `--flag=<path>` value) to its container-side
-equivalent, using the same H/C/R mapping described above - so a
-formatter invoked with `--stdin-filepath /home/you/proj/x.js` sees
-`/workspace/x.js` inside the container. Argument content itself
-(the piped buffer) is never inspected: an editor's format-on-save
-integration always treats a formatter's stdout as the literal,
-verbatim replacement for the buffer, which structurally rules out
-embedding any path/metadata in that stream in the first place - there's
-nothing there that would ever need rewriting.
+Formatters are not run through shims. An editor that can only run a command
+on the host (and pipe the buffer through it) gets no help from a shim; use
+`lsp-adapter format-lsp` below, which looks like a language server to the
+editor.
+
+One thing shim mode does with the server's own command line: it rewrites
+any argument that's a host path (or a `--flag=<path>` value) to its
+container-side equivalent, using the same H/C/R mapping described above - so
+a server started with `--compile-commands-dir=/home/you/proj/build` sees
+`/workspace/build` inside the container.
 
 ## Formatting through a language server (prototype)
 
@@ -537,8 +531,8 @@ completes without deadlocking.
 protocol, or sends the shim SIGTERM/SIGINT): the chain above runs in full,
 the local `podman exec` process is cleaned up within a few seconds, and
 in practice the in-container process along with it - closing its stdin
-pipe is enough for essentially every real LSP server and CLI tool to
-notice and exit on its own.
+pipe is enough for essentially every real LSP server to notice and exit on
+its own.
 
 **If the editor crashes abruptly** (without directly SIGKILLing the
 shim): the write end of the pipe the shim reads stdin from closes along
@@ -621,8 +615,8 @@ and used, falling back and shutting down, against a fake engine),
 oversized agents), `internal/container`,
 `internal/config`, `internal/cli` (argument parsing, `status` layout), and
 `internal/shim` - the riskiest parts (path
-translation, message reframing, LSP/CLI mode detection, argument
-rewriting, deadlock/escalation handling) are what's covered most
+translation, message reframing, refusing what is not an LSP session,
+argument rewriting, deadlock/escalation handling) are what's covered most
 thoroughly.
 
 Some tests check how the tool behaves, not just single functions, so that a
@@ -779,7 +773,7 @@ shaped this way, not just trying to use it:
 - A foreign (outside-project) reference to a *directory* is refused (only
   regular files are materialized), so an editor asked to open one just
   gets the cache path back with no file behind it.
-- **DAP (debugging) is out of scope**, deliberately. Unlike formatters,
+- **DAP (debugging) is out of scope**, deliberately. Unlike LSP,
   a debugger's `launch`/`attach` configuration is an arbitrary,
   debugger-specific JSON blob with no structural anchor equivalent to
   `file://`, so the URI-rewriting approach above doesn't carry over
@@ -789,10 +783,7 @@ shaped this way, not just trying to use it:
   debugging experience with zero protocol translation needed. Kept
   outside lsp-adapter's scope on purpose, not a gap waiting to be
   filled.
-- CLI mode's argument rewriting only handles paths that are host-rooted
-  and passed to the shim directly (as a whole argument, or as a
-  `--flag=<path>` value). It can't help a path that never reaches the
-  container at all - e.g. an editor writing the buffer to a host temp
-  file *outside* the project mount and passing that path as an
-  argument. Not a concern for the common stdin/stdout-piping formatter
-  integrations this was built for, which don't do that.
+- Argument rewriting only handles paths that are host-rooted and passed to
+  the shim directly (as a whole argument, or as a `--flag=<path>` value).
+  It can't help a path that never reaches the container at all, such as a
+  host path inside a configuration file the server reads.

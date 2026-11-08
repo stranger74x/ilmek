@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,7 @@ import (
 
 // Where the in-container agent is started is wiring, and wiring is exactly
 // what unit tests of the pieces cannot see: the agent must be started for an
-// LSP session and must NOT be for a one-shot CLI tool (a formatter run on
-// every save must not pay for an extra engine process).
+// LSP session, and the switch that turns it off must work.
 
 // A stand-in engine that logs its whole argv. The real tool's exec is
 // `exec -i -w <dir> <container> <binary> ...`; anything else that tries to
@@ -71,7 +71,7 @@ func runSession(t *testing.T, stdin string, cache *matcache.Cache, engine contai
 	mapper := pathmap.New("/home/user/proj", "/workspace", matcache.Root("testcontainer"))
 	done := make(chan error, 1)
 	go func() {
-		_, err := proxyExec(engine, "testcontainer", "tool", nil, mapper, cache)
+		_, err := proxyExec(bufio.NewReader(os.Stdin), engine, "testcontainer", "tool", nil, mapper, cache)
 		done <- err
 	}()
 	select {
@@ -90,16 +90,6 @@ func TestAnLSPSessionStartsTheAgent(t *testing.T) {
 	if !waitForAgentAttempt(logFile, 3*time.Second) {
 		b, _ := os.ReadFile(logFile)
 		t.Fatalf("an LSP session never tried to start the agent; engine calls:\n%s", b)
-	}
-}
-
-func TestACLIToolNeverStartsTheAgent(t *testing.T) {
-	engine, cache, logFile := wiringSetup(t)
-	runSession(t, "package main\n\nfunc main() {}\n", cache, engine) // plain source: CLI mode
-	time.Sleep(500 * time.Millisecond)                               // generous: a wrongly started agent would show by now
-	if n := agentAttempts(logFile); n != 0 {
-		b, _ := os.ReadFile(logFile)
-		t.Fatalf("a CLI tool started the agent (%d attempts); engine calls:\n%s", n, b)
 	}
 }
 

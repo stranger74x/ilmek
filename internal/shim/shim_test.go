@@ -1,7 +1,7 @@
 package shim
 
 import (
-	"io"
+	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,12 +34,11 @@ fi
 exit 1
 `
 
-// cliEchoPodmanScript emulates just enough of `podman exec` to exercise
-// the CLI (non-LSP) path: it logs the full argv it received (so the test
-// can assert argument path rewriting happened) and echoes stdin to stdout
-// completely unmodified (so the test can assert content passthrough is
-// truly raw, with no framing or body rewriting applied).
-const cliEchoPodmanScript = `#!/bin/sh
+// echoPodmanScript emulates just enough of `podman exec` to see what a
+// session starts the server with: it logs the full argv it received (so a
+// test can assert argument path rewriting happened) and echoes stdin to
+// stdout.
+const echoPodmanScript = `#!/bin/sh
 if [ "$1" = "exec" ] && [ "$2" = "-i" ]; then
 	echo "argv: $*" >> "$LOGFILE"
 	cat
@@ -67,62 +66,30 @@ func TestRewriteArg(t *testing.T) {
 	}
 }
 
-func TestExecCLIPassthroughAndArgRewrite(t *testing.T) {
+// A language server can take a path as a flag value (clangd's
+// --compile-commands-dir=/path): the arguments are translated to the
+// container's side, both as a separate argument and after an "=".
+func TestServerArgumentsAreRewritten(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "podman")
-	if err := os.WriteFile(bin, []byte(cliEchoPodmanScript), 0o755); err != nil {
+	if err := os.WriteFile(bin, []byte(echoPodmanScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	logFile := filepath.Join(dir, "log")
-	os.Setenv("LOGFILE", logFile)
-	defer os.Unsetenv("LOGFILE")
+	t.Setenv("LOGFILE", logFile)
 
-	origStdin, origStdout := os.Stdin, os.Stdout
-	defer func() { os.Stdin, os.Stdout = origStdin, origStdout }()
-
-	stdinRead, stdinWrite, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdoutRead, stdoutWrite, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdin = stdinRead
-	os.Stdout = stdoutWrite
-
-	// Ordinary source code, NOT an LSP frame - must be classified as CLI
-	// and passed through byte-for-byte, with zero rewriting.
-	const buffer = "package main\n\nfunc main() {}\n"
-
-	captured := make(chan string, 1)
+	stdinWrite := withRedirectedStdio(t)
 	go func() {
-		out, _ := io.ReadAll(stdoutRead)
-		captured <- string(out)
-	}()
-
-	go func() {
-		stdinWrite.WriteString(buffer)
+		stdinWrite.WriteString(lspFrame)
 		stdinWrite.Close()
 	}()
 
 	engine := container.New(bin)
 	mapper := pathmap.New("/home/user/proj", "/workspace", "/proc/1/root")
-
-	code, err := proxyExec(engine, "testcontainer", "prettier",
+	code, err := proxyExec(bufio.NewReader(os.Stdin), engine, "testcontainer", "clangd",
 		[]string{"--stdin-filepath", "/home/user/proj/src/x.js", "--compile-commands-dir=/home/user/proj/build"}, mapper, nil)
-	stdoutWrite.Close()
-
-	if err != nil {
-		t.Fatalf("proxyExec returned error: %v", err)
-	}
-	if code != 0 {
-		t.Fatalf("expected exit code 0, got %d", code)
-	}
-
-	got := <-captured
-	if got != buffer {
-		t.Errorf("stdin was not passed through unmodified:\ngot  %q\nwant %q", got, buffer)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
 	}
 
 	logBytes, err := os.ReadFile(logFile)
@@ -203,14 +170,9 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	defer func() { shutdownGrace, killGrace = origShutdown, origKill }()
 
 	stdinWrite := withRedirectedStdio(t)
-	// Write a minimal-but-real LSP frame before closing: proxyExec peeks
-	// stdin's first bytes to tell an LSP session apart from a plain CLI
-	// invocation (see proxyExec), and a stream that never sent anything at
-	// all is indistinguishable from a CLI tool that doesn't use stdin -
-	// which correctly does NOT get this stdin-EOF-triggered grace timer.
-	// A real editor always sends at least this much before anything else
-	// happens, so this keeps the test's "editor died right after
-	// connecting" scenario honest.
+	// Write a minimal-but-real LSP frame before closing: a real editor always
+	// sends at least this much before anything else happens, so this keeps
+	// the test's "editor died right after connecting" scenario honest.
 	stdinWrite.WriteString("Content-Length: 2\r\n\r\n{}")
 	// Close the editor's end of stdin immediately after: this is the
 	// "editor died / closed the LSP connection" trigger that arms the
@@ -224,7 +186,7 @@ func TestWedgedProcessIsForciblyKilledNotDeadlocked(t *testing.T) {
 	var code int
 	var runErr error
 	go func() {
-		code, runErr = proxyExec(engine, "testcontainer", "wedged-lsp", nil, mapper, nil)
+		code, runErr = proxyExec(bufio.NewReader(os.Stdin), engine, "testcontainer", "wedged-lsp", nil, mapper, nil)
 		close(done)
 	}()
 

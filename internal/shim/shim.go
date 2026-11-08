@@ -128,31 +128,35 @@ func Resolve(binaryName, projectRoot string) (Target, error) {
 // problems) - those are reported distinctly so main can print something
 // actionable instead of just "exit status 1".
 //
-// For an LSP session the project comes from what the editor says in its
-// first message, `initialize`: Run reads that message before it starts the
-// server, and hands it to the server afterwards as if nothing had happened.
-// A tool that is not an LSP server has no such message, and needs the
-// project root variable (see package project).
+// Shims are for language servers only. The project comes from what the editor
+// says in its first message, `initialize`: Run reads that message before it
+// starts the server, and hands it to the server afterwards as if nothing had
+// happened. A start that is not an LSP session (a person at a terminal, a
+// tool that checks `gopls version`) is refused with a message.
 func Run(binaryName string, extraArgs []string) (int, error) {
 	trace.SetName(binaryName)
 	stdin := bufio.NewReader(os.Stdin)
 
-	var folders []string
-	if !stdinIsCharDevice() && startsLikeLSP(stdin) {
-		first, err := framing.ReadMessage(stdin)
-		if err != nil {
-			return 1, fmt.Errorf("reading the editor's first message: %w", err)
+	if stdinIsCharDevice() || !startsLikeLSP(stdin) {
+		return 1, fmt.Errorf("this is not a language server session: %s here is a shim for the language "+
+			"server, and its input did not start with an LSP message (a terminal, or something else). "+
+			"Command-line tools are not run through shims; to run the tool by hand, run it in its "+
+			"container, for example `podman exec -it CONTAINER %s`", binaryName, binaryName)
+	}
+	first, err := framing.ReadMessage(stdin)
+	if err != nil {
+		return 1, fmt.Errorf("reading the editor's first message: %w", err)
+	}
+	var framed bytes.Buffer
+	_ = framing.WriteMessage(&framed, first)
+	stdin = bufio.NewReader(io.MultiReader(&framed, stdin)) // the server still gets it
+	folders, err := project.FromInitialize(first)
+	if err != nil {
+		// Without a usable first message the variable may still say.
+		if os.Getenv(project.RootEnv) == "" {
+			return 1, err
 		}
-		var framed bytes.Buffer
-		_ = framing.WriteMessage(&framed, first)
-		stdin = bufio.NewReader(io.MultiReader(&framed, stdin)) // the server still gets it
-		if folders, err = project.FromInitialize(first); err != nil {
-			// Without a usable first message the variable may still say.
-			if os.Getenv(project.RootEnv) == "" {
-				return 1, err
-			}
-			trace.Logf("%v; going by %s", err, project.RootEnv)
-		}
+		trace.Logf("%v; going by %s", err, project.RootEnv)
 	}
 	found, err := project.Find(folders, os.Getenv(project.RootEnv))
 	if err != nil {
@@ -176,23 +180,21 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	mapper.Materialize = cache.EnsureLocal
 	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
 
-	return proxyExecFrom(stdin, t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
+	return proxyExec(stdin, t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
-// An editor talks LSP, or pipes a buffer to a formatter, over a pipe or a
-// socket - never a terminal. A terminal means a person ran the tool by
-// hand, and peeking there would wait for them to type something before
-// anything starts, which hangs a command like `shellcheck file.sh` that
-// never reads its stdin at all. It is CLI mode right away; a single Ctrl-D
-// then also reaches the tool instead of being swallowed by the peek.
+// An editor talks LSP over a pipe or a socket - never a terminal. A terminal
+// means a person ran the shim by hand, and peeking there would wait for them
+// to type something before anything happens.
 func stdinIsCharDevice() bool {
 	info, err := os.Stdin.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // rewriteArg translates a into its container-side equivalent for two
-// shapes CLI tool arguments actually take: a bare path (the whole
+// shapes the arguments of a language server actually take (clangd's
+// --compile-commands-dir=/path, say): a bare path (the whole
 // argument is the path, e.g. a positional filename or a value in its own
 // argv slot like ["--stdin-filepath", "/home/user/proj/x.js"]), or a
 // path embedded after an "=" in a single flag=value argument (e.g.
@@ -210,11 +212,11 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 	return a
 }
 
-// proxyExec runs `<engine> exec -i <container> <binaryName> args...` and
-// proxies stdio until the process exits: through the rewrite pumps for an
-// LSP session, untouched for a CLI tool. Only the arguments are translated
-// in both cases (see rewriteArg), since CLI tools sometimes take a path as
-// a flag value; for an LSP server this is a no-op.
+// proxyExec runs `<engine> exec -i <container> <binaryName> args...` for an
+// LSP session and proxies the editor's side (stdin, which may already hold
+// bytes read from os.Stdin: see Run) and its own stdout through the rewrite
+// pumps until the process exits. The arguments are translated too (see
+// rewriteArg), since a language server can take a path as a flag value.
 //
 // Ending a session, in order of escalation (see session):
 //
@@ -222,8 +224,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     closes, the pumps finish, Wait reaps it.
 //  2. The editor goes away without that (stdin EOF): the server *should*
 //     exit once its stdin closes, but nothing guarantees it, so the grace
-//     timer starts. A CLI tool is exempt: stdin closing is how it learns
-//     it has all its input, not a sign anything died.
+//     timer starts.
 //  3. The server exits (or crashes) by itself: its stdout closes, which ends
 //     the session at once - nothing waits for the editor, whose pipe stays
 //     open and cannot be interrupted. The same timer covers a server that
@@ -235,13 +236,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     dies with it depends on the engine, and there is no engine-agnostic,
 //     name-based way to reach in without risking an unrelated process (see
 //     the README), so the documented recourse is `lsp-adapter down`.
-func proxyExec(engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
-	return proxyExecFrom(bufio.NewReader(os.Stdin), engine, containerName, binaryName, extraArgs, mapper, cache)
-}
-
-// proxyExecFrom is proxyExec reading the editor's side from stdin, which may
-// already hold bytes that were read from os.Stdin (see Run).
-func proxyExecFrom(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {
 		args = append(args, rewriteArg(a, mapper))
@@ -249,39 +244,22 @@ func proxyExecFrom(stdin *bufio.Reader, engine container.Engine, containerName, 
 	trace.Logf("running %s %s", engine.Bin, strings.Join(args, " "))
 	cmd := exec.Command(engine.Bin, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
-	cmd.Stderr = os.Stderr                                // server logs and tool diagnostics pass through untouched
+	cmd.Stderr = os.Stderr                                // server logs pass through untouched
 
-	isLSP := !stdinIsCharDevice() && startsLikeLSP(stdin)
-
-	// stdin goes through a pipe we feed ourselves, not through cmd.Stdin:
-	// with a reader that is not an *os.File, cmd.Wait waits for os/exec's
-	// own copy goroutine, which on a terminal stays blocked in Read until
-	// someone types - so a tool that finished long ago would not return.
+	// stdin goes through a pipe the pump feeds, not through cmd.Stdin: with a
+	// reader that is not an *os.File, cmd.Wait would wait for os/exec's own
+	// copy goroutine, which stays blocked in Read for as long as the editor's
+	// pipe is open.
 	toTool, err := cmd.StdinPipe()
 	if err != nil {
 		return 1, err
 	}
-	var fromTool io.Reader
-	if isLSP {
-		if fromTool, err = cmd.StdoutPipe(); err != nil {
-			return 1, err
-		}
-	} else {
-		cmd.Stdout = os.Stdout
+	fromTool, err := cmd.StdoutPipe()
+	if err != nil {
+		return 1, err
 	}
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("starting %s exec: %w", engine.Bin, err)
-	}
-
-	if !isLSP {
-		s := newSession(binaryName, cmd.Process.Pid, 0)
-		go func() {
-			_, _ = io.Copy(toTool, stdin)
-			_ = toTool.Close()
-		}()
-		err := cmd.Wait()
-		s.finish()
-		return tracedExit(binaryName, engine.Bin, err)
 	}
 
 	// LSP sessions fetch out-of-project files all the time, so they get the
@@ -306,8 +284,8 @@ func proxyExecFrom(stdin *bufio.Reader, engine container.Engine, containerName, 
 }
 
 // startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP
-// client starts with a Content-Length header, anything else is a plain CLI
-// invocation (a formatter getting a buffer on stdin, say).
+// client starts with a Content-Length header, anything else is not an LSP
+// session.
 func startsLikeLSP(r *bufio.Reader) bool {
 	peeked, _ := r.Peek(len(contentLengthPrefix))
 	return strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
