@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -19,14 +20,24 @@ type FileError struct{ Msg string }
 
 func (e *FileError) Error() string { return e.Msg }
 
+// CommandError is a run the agent answered with an error: the command could
+// not be run (not found, bad directory), was cancelled, or printed too much;
+// the agent itself is healthy.
+type CommandError struct{ Msg string }
+
+func (e *CommandError) Error() string { return e.Msg }
+
 // Timeouts, vars so tests can shorten them.
 var (
 	// StartTimeout bounds the wait for the agent's Hello.
 	StartTimeout = 5 * time.Second
-	// FetchTimeout bounds one request/response round trip. A wedged (or
-	// hostile) agent must not be able to stall the language server's
-	// output stream.
+	// FetchTimeout bounds one fetch round trip. A wedged (or hostile) agent
+	// must not be able to stall the language server's output stream.
 	FetchTimeout = 10 * time.Second
+	// RunGrace is how long past a command's own time limit the client waits
+	// for the agent's answer. The agent enforces the limit itself; an agent
+	// that has not answered by then is wedged, and is stopped.
+	RunGrace = 3 * time.Second
 	// CloseGrace is how long Close waits for the agent to exit on its own
 	// after its stdin closes before killing it.
 	CloseGrace = time.Second
@@ -39,24 +50,50 @@ type process interface {
 	Wait() error
 }
 
-// Client talks to a started agent. Requests are serialized.
+// call is a request waiting for its answer.
+type call struct {
+	kind  byte
+	limit int64 // the most payload bytes accepted with statusOK
+	timer *time.Timer
+	done  chan callResult // gets exactly one result; buffered, so the reader never waits
+}
+
+type callResult struct {
+	status  byte
+	payload []byte
+	err     error
+}
+
+// Client talks to a started agent. Any number of requests may be waiting at
+// once: answers are matched to them by id.
 type Client struct {
 	proc process
 	in   io.WriteCloser
 	out  *bufio.Reader
 
-	mu     sync.Mutex // serializes requests; guards nextID
-	nextID uint32
+	wmu sync.Mutex // one request written at a time
+
+	mu      sync.Mutex // guards nextID, pending and cause
+	nextID  uint32
+	pending map[uint32]*call
+	cause   error // why the client is dead, once it is
 
 	// dead is atomic, not under mu: Close must be able to mark it (and
-	// then kill a stuck agent) while a Fetch is blocked holding mu.
+	// then kill a stuck agent) while requests are waiting.
 	dead atomic.Bool
 
 	closeOnce sync.Once
 }
 
-// ErrDead is returned by Fetch once the agent has failed or been closed.
+// ErrDead is what a request gets once the agent has failed or been closed
+// (errors.Is it; the message says why).
 var ErrDead = errors.New("agent is not running")
+
+// deadError is ErrDead with the reason.
+type deadError struct{ cause error }
+
+func (e *deadError) Error() string { return "agent is not running: " + e.cause.Error() }
+func (e *deadError) Unwrap() error { return ErrDead }
 
 // maxStderrKept bounds how much of the agent's stderr is remembered: enough
 // to say why it failed to start ("exec format error", "no such file"),
@@ -112,7 +149,7 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Client{proc: cmdProc{cmd}, in: stdin, out: bufio.NewReader(stdout)}
+	c := &Client{proc: cmdProc{cmd}, in: stdin, out: bufio.NewReader(stdout), pending: map[uint32]*call{}}
 
 	timer := time.AfterFunc(StartTimeout, func() { _ = c.proc.Kill() })
 	defer timer.Stop()
@@ -128,96 +165,236 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 		}
 		return nil, fmt.Errorf("agent did not start: %w", err)
 	}
+	go c.readLoop()
 	return c, nil
+}
+
+// markDead records why the client is dead (the first reason stands) and
+// answers every waiting request with it. It reports whether it was the first.
+func (c *Client) markDead(cause error) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dead.Swap(true) {
+		return false
+	}
+	c.cause = cause
+	for id, cl := range c.pending {
+		if cl.timer != nil {
+			cl.timer.Stop()
+		}
+		cl.done <- callResult{err: &deadError{cause}}
+		delete(c.pending, id)
+	}
+	return true
+}
+
+// fail is markDead and the end of the agent process: the agent is broken, or
+// lying, or stuck, and nothing it says is believed any more.
+func (c *Client) fail(cause error) {
+	c.markDead(cause)
+	_ = c.proc.Kill()
+}
+
+// deadErr is the error for a request made after the client died.
+func (c *Client) deadErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cause == nil {
+		return ErrDead
+	}
+	return &deadError{c.cause}
+}
+
+// readLoop reads the agent's responses and hands each to the request it
+// answers. Anything out of order or out of bounds kills the agent.
+func (c *Client) readLoop() {
+	for {
+		var hdr [13]byte
+		if _, err := io.ReadFull(c.out, hdr[:]); err != nil {
+			c.fail(fmt.Errorf("agent: reading response: %w", err))
+			return
+		}
+		id := binary.BigEndian.Uint32(hdr[0:4])
+		status := hdr[4]
+		n := binary.BigEndian.Uint64(hdr[5:13])
+
+		c.mu.Lock()
+		cl := c.pending[id]
+		c.mu.Unlock()
+		if cl == nil {
+			c.fail(fmt.Errorf("agent: response %d to a request that is not waiting", id))
+			return
+		}
+		limit := int64(maxErrLen)
+		switch {
+		case status == statusErr:
+		case status == statusOK:
+			limit = cl.limit
+		case status == statusTimeout && cl.kind == kindRun:
+			limit = cl.limit
+		default:
+			c.fail(fmt.Errorf("agent: unknown status %d", status))
+			return
+		}
+		if n > uint64(limit) {
+			c.fail(fmt.Errorf("agent: response of %d bytes, over the %d byte limit", n, limit))
+			return
+		}
+		// Read progressively instead of allocating n up front: n is the
+		// agent's claim, not yet the agent's delivery.
+		payload, err := io.ReadAll(io.LimitReader(c.out, int64(n)))
+		if err != nil {
+			c.fail(fmt.Errorf("agent: reading payload: %w", err))
+			return
+		}
+		if uint64(len(payload)) != n {
+			c.fail(fmt.Errorf("agent: short payload (%d of %d bytes)", len(payload), n))
+			return
+		}
+
+		c.mu.Lock()
+		if c.pending[id] == cl { // not failed in the meantime
+			delete(c.pending, id)
+			if cl.timer != nil {
+				cl.timer.Stop()
+			}
+			cl.done <- callResult{status: status, payload: payload}
+		}
+		c.mu.Unlock()
+	}
+}
+
+// send writes a request and registers it. wait is how long the agent may
+// take to answer; past it the agent is stopped (the write is covered too: a
+// full pipe to an agent that reads nothing must not block us for ever).
+func (c *Client) send(kind byte, body []byte, limit int64, wait time.Duration) (uint32, *call, error) {
+	c.mu.Lock()
+	if c.dead.Load() {
+		c.mu.Unlock()
+		return 0, nil, c.deadErr()
+	}
+	id := c.nextID
+	c.nextID++
+	cl := &call{kind: kind, limit: limit, done: make(chan callResult, 1)}
+	cl.timer = time.AfterFunc(wait, func() { c.fail(fmt.Errorf("agent: no answer to request %d within %v", id, wait)) })
+	c.pending[id] = cl
+	c.mu.Unlock()
+
+	if err := c.write(id, kind, body); err != nil {
+		c.fail(fmt.Errorf("agent: sending request: %w", err))
+		return 0, nil, c.deadErr()
+	}
+	return id, cl, nil
+}
+
+func (c *Client) write(id uint32, kind byte, body []byte) error {
+	frame := make([]byte, 9, 9+len(body))
+	binary.BigEndian.PutUint32(frame[0:4], id)
+	frame[4] = kind
+	binary.BigEndian.PutUint32(frame[5:9], uint32(len(body)))
+	frame = append(frame, body...)
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	_, err := c.in.Write(frame)
+	return err
 }
 
 // Fetch asks the agent for the file at path (an absolute container path)
 // and returns its content, at most maxBytes of it. A *FileError means the
 // agent could not serve this file but is fine; any other error means the
-// agent is broken (and from then on Fetch returns ErrDead): the caller
-// should stop using it.
+// agent is broken (and from then on every request gets ErrDead): the
+// caller should stop using it.
 func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.dead.Load() {
-		return nil, ErrDead
-	}
 	if len(path) == 0 || len(path) > maxPathLen {
 		return nil, &FileError{Msg: fmt.Sprintf("bad path length %d", len(path))}
 	}
-
-	// Whatever goes wrong below, a stuck agent is killed after the
-	// timeout, which unblocks the read.
-	timer := time.AfterFunc(FetchTimeout, func() { _ = c.proc.Kill() })
-	defer timer.Stop()
-
-	data, err := c.roundTrip(path, maxBytes)
+	_, cl, err := c.send(kindFetch, []byte(path), maxBytes, FetchTimeout)
 	if err != nil {
-		var fileErr *FileError
-		if !errors.As(err, &fileErr) {
-			c.dead.Store(true)
-			_ = c.proc.Kill()
-		}
 		return nil, err
 	}
-	return data, nil
+	res := <-cl.done
+	switch {
+	case res.err != nil:
+		return nil, res.err
+	case res.status == statusErr:
+		return nil, &FileError{Msg: string(res.payload)}
+	}
+	return res.payload, nil
 }
 
-func (c *Client) roundTrip(path string, maxBytes int64) ([]byte, error) {
-	id := c.nextID
-	c.nextID++
+// RunRequest is a command to run in the container.
+type RunRequest struct {
+	Argv    []string      // the command and its arguments; no shell is involved
+	Dir     string        // the working directory, an absolute path in the container
+	Stdin   []byte        // what the command reads on its standard input
+	Timeout time.Duration // how long it may run, at most 10 minutes
+}
 
-	req := make([]byte, 8, 8+len(path))
-	binary.BigEndian.PutUint32(req[0:4], id)
-	binary.BigEndian.PutUint32(req[4:8], uint32(len(path)))
-	req = append(req, path...)
-	if _, err := c.in.Write(req); err != nil {
-		return nil, fmt.Errorf("agent: sending request: %w", err)
-	}
+// RunResult is a command that ran. A command that exited with an error is a
+// result, not an error: that is for the caller to judge.
+type RunResult struct {
+	Exit     int // the exit code, or 128 plus the signal that ended it
+	Stdout   []byte
+	Stderr   []byte // the start of it
+	TimedOut bool   // it was stopped for running over its time; Exit is then -1
+}
 
-	var hdr [13]byte
-	if _, err := io.ReadFull(c.out, hdr[:]); err != nil {
-		return nil, fmt.Errorf("agent: reading response: %w", err)
+// Run runs a command in the container and waits for it. A *CommandError means
+// the command could not be run or was cancelled but the agent is fine; any
+// other error means the agent is broken (see Fetch). When ctx ends first, Run
+// returns at once with its error, and the command is stopped.
+func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
+	switch {
+	case len(r.Argv) == 0 || r.Argv[0] == "":
+		return RunResult{}, &CommandError{Msg: "no command to run"}
+	case r.Timeout <= 0 || r.Timeout > maxRunTimeout:
+		return RunResult{}, &CommandError{Msg: fmt.Sprintf("a time limit of %v (up to %v is allowed)", r.Timeout, maxRunTimeout)}
+	case int64(len(r.Stdin)) > MaxFileBytes:
+		return RunResult{}, &CommandError{Msg: fmt.Sprintf("%d bytes of input, over the %d byte limit", len(r.Stdin), MaxFileBytes)}
 	}
-	gotID := binary.BigEndian.Uint32(hdr[0:4])
-	status := hdr[4]
-	n := binary.BigEndian.Uint64(hdr[5:13])
-	if gotID != id {
-		return nil, fmt.Errorf("agent: response %d to request %d", gotID, id)
-	}
-
-	limit := int64(maxErrLen)
-	if status == statusOK {
-		limit = maxBytes
-	}
-	if status != statusOK && status != statusErr {
-		return nil, fmt.Errorf("agent: unknown status %d", status)
-	}
-	if n > uint64(limit) {
-		return nil, fmt.Errorf("agent: response of %d bytes, over the %d byte limit", n, limit)
-	}
-	// Read progressively instead of allocating n up front: n is the
-	// agent's claim, not yet the agent's delivery.
-	payload, err := io.ReadAll(io.LimitReader(c.out, int64(n)))
+	body := encodeRun(runSpec{Timeout: r.Timeout, Dir: r.Dir, Argv: r.Argv, Stdin: r.Stdin})
+	id, cl, err := c.send(kindRun, body, maxRunResult, r.Timeout+RunGrace)
 	if err != nil {
-		return nil, fmt.Errorf("agent: reading payload: %w", err)
+		return RunResult{}, err
 	}
-	if uint64(len(payload)) != n {
-		return nil, fmt.Errorf("agent: short payload (%d of %d bytes)", len(payload), n)
+	select {
+	case res := <-cl.done:
+		return c.runResult(res)
+	case <-ctx.Done():
+		// Stop the command. Its answer still comes, and is dropped by the
+		// reader; the timer set in send keeps watching the agent meanwhile.
+		cancelBody := binary.BigEndian.AppendUint32(nil, id)
+		c.mu.Lock()
+		cancelID := c.nextID
+		c.nextID++
+		c.mu.Unlock()
+		_ = c.write(cancelID, kindCancel, cancelBody)
+		return RunResult{}, ctx.Err()
 	}
-	if status == statusErr {
-		return nil, &FileError{Msg: string(payload)}
-	}
-	return payload, nil
 }
 
-// Close stops the agent: closing its stdin is the whole shutdown protocol,
-// and a process that doesn't exit within CloseGrace is killed. Safe to
-// call more than once and from several goroutines; always reaps the
-// process.
+func (c *Client) runResult(res callResult) (RunResult, error) {
+	switch {
+	case res.err != nil:
+		return RunResult{}, res.err
+	case res.status == statusErr:
+		return RunResult{}, &CommandError{Msg: string(res.payload)}
+	}
+	exit, stdout, stderr, err := decodeRunResult(res.payload)
+	if err != nil {
+		c.fail(fmt.Errorf("agent: %w", err))
+		return RunResult{}, c.deadErr()
+	}
+	return RunResult{Exit: exit, Stdout: stdout, Stderr: stderr, TimedOut: res.status == statusTimeout}, nil
+}
+
+// Close stops the agent: closing its stdin is the whole shutdown protocol
+// (the agent stops its commands and exits), and a process that doesn't exit
+// within CloseGrace is killed. Safe to call more than once and from several
+// goroutines; always reaps the process.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
-		c.dead.Store(true)
+		c.markDead(errors.New("closed"))
 
 		_ = c.in.Close()
 		done := make(chan struct{})

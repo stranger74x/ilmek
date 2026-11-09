@@ -1,0 +1,176 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// maxStdout is the most a command may print. A var so that tests can lower it.
+var maxStdout = MaxFileBytes
+
+// runCommand runs a command the way a run request asks and returns the
+// response for it: the status and the payload.
+//
+// The command is started in a process group of its own, and the group is
+// what is killed: when the time is up, when ctx ends (a cancel, or the agent
+// going away), when it prints too much, and once more when it has exited, so
+// that nothing it started outlives it.
+func runCommand(ctx context.Context, spec runSpec) (byte, []byte) {
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	cmd.Dir = spec.Dir
+	cmd.Stdin = bytes.NewReader(spec.Stdin)
+	out := &stdoutBuffer{max: int(maxStdout)}
+	errHead := &stderrHead{max: stderrKept}
+	cmd.Stdout, cmd.Stderr = out, errHead
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A command that is gone but whose output a child still holds open must
+	// not hold us here.
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return statusErr, errPayload(err)
+	}
+
+	// Killing the group is only allowed while the command has not been
+	// reaped: after that its id could belong to anything else.
+	var (
+		mu       sync.Mutex
+		reaped   bool
+		timedOut atomic.Bool
+		stopped  atomic.Bool
+	)
+	pgid := cmd.Process.Pid
+	killGroup := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !reaped {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	}
+	out.setOnOverflow(killGroup)
+	timer := time.AfterFunc(spec.Timeout, func() { timedOut.Store(true); killGroup() })
+	finished := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			stopped.Store(true)
+			killGroup()
+		case <-finished:
+		}
+	}()
+
+	err := cmd.Wait()
+	timer.Stop()
+	close(finished)
+	// Whatever else the command started in its group dies with it.
+	mu.Lock()
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	reaped = true
+	mu.Unlock()
+
+	switch {
+	case timedOut.Load():
+		return statusTimeout, encodeRunResult(-1, nil, errHead.bytes())
+	case stopped.Load():
+		return statusErr, []byte("cancelled")
+	case out.overflowed():
+		return statusErr, []byte(fmt.Sprintf("%s printed more than %d bytes", spec.Argv[0], maxStdout))
+	case errors.Is(err, exec.ErrWaitDelay):
+		return statusErr, []byte(spec.Argv[0] + " left a process running that kept its output open")
+	}
+	state := cmd.ProcessState
+	if state == nil {
+		return statusErr, errPayload(err)
+	}
+	exit := state.ExitCode()
+	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		exit = 128 + int(ws.Signal()) // as a shell says it
+	}
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return statusErr, errPayload(err)
+	}
+	return statusOK, encodeRunResult(int32(exit), out.bytes(), errHead.bytes())
+}
+
+// errPayload is an error as the payload of a statusErr response.
+func errPayload(err error) []byte {
+	msg := err.Error()
+	if len(msg) > maxErrLen {
+		msg = msg[:maxErrLen]
+	}
+	return []byte(msg)
+}
+
+// stdoutBuffer collects what a command prints, up to max bytes; one byte
+// more stops the command.
+type stdoutBuffer struct {
+	mu         sync.Mutex
+	buf        bytes.Buffer
+	max        int
+	onOverflow func()
+	over       bool
+}
+
+func (b *stdoutBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.buf.Len()+len(p) > b.max {
+		b.over = true
+		if b.onOverflow != nil {
+			b.onOverflow()
+		}
+		return 0, errors.New("output over the limit")
+	}
+	return b.buf.Write(p)
+}
+
+// setOnOverflow sets what is done when the command prints too much. It can be
+// called while the command is already printing.
+func (b *stdoutBuffer) setOnOverflow(f func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onOverflow = f
+}
+
+func (b *stdoutBuffer) overflowed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.over
+}
+
+func (b *stdoutBuffer) bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Bytes()
+}
+
+// stderrHead keeps the start of what a command says on standard error and
+// drops the rest, without ever failing: a command that talks a lot is not
+// an error.
+type stderrHead struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (h *stderrHead) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if room := h.max - len(h.buf); room > 0 {
+		h.buf = append(h.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (h *stderrHead) bytes() []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]byte(nil), h.buf...)
+}

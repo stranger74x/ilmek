@@ -42,6 +42,36 @@ func TestMain(m *testing.M) {
 		os.Stdout.Write(hdr[:])
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "dieonrequest": // greets, takes a request, and is gone
+		os.Stdout.WriteString(Hello)
+		io.CopyN(io.Discard, os.Stdin, 9)
+		os.Exit(0)
+	case "shortrunresult": // answers any request with a "result" of three bytes
+		os.Stdout.WriteString(Hello)
+		io.CopyN(io.Discard, os.Stdin, 9)
+		var hdr [13]byte
+		hdr[4] = statusOK
+		binary.BigEndian.PutUint64(hdr[5:13], 3)
+		os.Stdout.Write(hdr[:])
+		os.Stdout.Write([]byte{1, 2, 3})
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "timeoutforfetch": // answers a request with the status only a run may have
+		os.Stdout.WriteString(Hello)
+		io.CopyN(io.Discard, os.Stdin, 9)
+		var hdr [13]byte
+		hdr[4] = statusTimeout
+		os.Stdout.Write(hdr[:])
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "unknownstatus":
+		os.Stdout.WriteString(Hello)
+		io.CopyN(io.Discard, os.Stdin, 9)
+		var hdr [13]byte
+		hdr[4] = 9
+		os.Stdout.Write(hdr[:])
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	case "hugeclaim": // claims a gigantic payload
 		os.Stdout.WriteString(Hello)
 		io.CopyN(io.Discard, os.Stdin, 8)
@@ -70,9 +100,9 @@ func spawn(t *testing.T, mode string) *exec.Cmd {
 
 func quickTimeouts(t *testing.T) {
 	t.Helper()
-	oldS, oldF, oldC := StartTimeout, FetchTimeout, CloseGrace
-	StartTimeout, FetchTimeout, CloseGrace = 300*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { StartTimeout, FetchTimeout, CloseGrace = oldS, oldF, oldC })
+	oldS, oldF, oldC, oldR := StartTimeout, FetchTimeout, CloseGrace, RunGrace
+	StartTimeout, FetchTimeout, CloseGrace, RunGrace = 300*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { StartTimeout, FetchTimeout, CloseGrace, RunGrace = oldS, oldF, oldC, oldR })
 }
 
 func writeFile(t *testing.T, dir, name, content string) string {
@@ -86,12 +116,17 @@ func writeFile(t *testing.T, dir, name, content string) string {
 
 // --- server, driven directly -------------------------------------------
 
-func request(id uint32, path string) []byte {
-	b := make([]byte, 8, 8+len(path))
+// frame is a request: id | kind | body length | body.
+func frame(id uint32, kind byte, body []byte) []byte {
+	b := make([]byte, 9, 9+len(body))
 	binary.BigEndian.PutUint32(b[0:4], id)
-	binary.BigEndian.PutUint32(b[4:8], uint32(len(path)))
-	return append(b, path...)
+	b[4] = kind
+	binary.BigEndian.PutUint32(b[5:9], uint32(len(body)))
+	return append(b, body...)
 }
+
+// request is a fetch request for path.
+func request(id uint32, path string) []byte { return frame(id, kindFetch, []byte(path)) }
 
 // readResponse parses one response frame.
 func readResponse(t *testing.T, r io.Reader) (id uint32, status byte, payload []byte) {
@@ -175,9 +210,9 @@ func TestServeFollowsSymlinksButNotDirectories(t *testing.T) {
 
 func TestServeRejectsBadFraming(t *testing.T) {
 	for name, req := range map[string][]byte{
-		"zero length":  request(1, "")[:8],
-		"huge length":  append(request(1, "x")[:4], 0xff, 0xff, 0xff, 0xff),
-		"truncated":    request(1, "/abc")[:10],
+		"zero length":  request(1, "")[:9],
+		"huge length":  append(request(1, "x")[:5], 0xff, 0xff, 0xff, 0xff),
+		"truncated":    request(1, "/abc")[:11],
 		"short header": {0, 0, 0},
 	} {
 		var out bytes.Buffer

@@ -1,69 +1,48 @@
-// Package agent is the in-container half of file materialization: a tiny,
-// stateless file server that lsp-adapter itself becomes when it is started
-// under the name "lsp-adapter-agent-<hash>" inside a container.
+// Package agent is the in-container helper: a tiny, stateless server that
+// lsp-adapter itself becomes when it is started under the name
+// "lsp-adapter-agent-<hash>" inside a container. It does two things for the
+// host, over its stdin and stdout (the protocol is in protocol.go): it serves
+// files, and it runs commands.
 //
-// Why it exists: fetching a file with `podman cp` costs one engine process
+// Why it exists. Fetching a file with `podman cp` costs one engine process
 // per file (~60 ms here, and the engine serializes part of that work, so
 // parallel copies hardly help - a jump to a Go package with 45 files took
-// ~2.8 s). The agent is started once per LSP session over `podman exec -i`
-// and then answers requests over its stdin/stdout at the speed of a pipe:
-// a file costs one round trip, not one process.
+// ~2.8 s); running a command with `podman exec` costs one more (~115 ms on
+// top of the command itself). The helper is started once, over `podman exec
+// -i`, and then answers requests at the speed of a pipe: a file or a command
+// costs one round trip, not one process.
 //
 // Principles it follows, the same as the rest of this project:
 //   - stateless: no files, no sockets, no daemon. It lives exactly as long
 //     as its stdin: when the shim goes away (cleanly or not), the pipe
-//     closes, the agent reads EOF and exits.
+//     closes, the agent reads EOF, stops every command it was running (the
+//     whole process group of each) and exits.
 //   - no dependencies inside the container: it is the same static binary,
 //     so it needs no shell, cat or tar - not even in a distroless image.
 //   - untrusted by the host: the shim treats everything the agent says as
 //     untrusted input (container software can replace the agent binary,
 //     after all). It validates sizes and ids, bounds every wait, and only
 //     ever writes to paths it computed itself - see package matcache.
-//   - optional: if the agent cannot be started (read-only or noexec
-//     container /tmp, different architecture, ...) or dies, the shim
-//     quietly falls back to fetching through the engine.
-//
-// Wire protocol (all integers big endian), over the agent's stdio:
-//
-//	agent -> shim, once, at start:  the Hello line
-//	shim -> agent, per request:     u32 id | u32 pathLen | path bytes
-//	agent -> shim, per response:    u32 id | u8 status | u64 n | n bytes
-//
-// status 0: the n bytes are the file's content. status 1: the n bytes are
-// an error message (the request failed, the agent is fine). Requests are
-// answered strictly in order.
+//   - bounded: a command has a time limit, may print at most MaxFileBytes,
+//     and at most maxConcurrentRuns of them run at once.
 package agent
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 )
 
-const (
-	// Hello is the first thing the agent writes. It identifies the
-	// protocol, and its version: bump it with any wire change.
-	Hello = "lsp-adapter-agent v1\n"
-
-	// NamePrefix is what the injected binary's file name starts with; main
-	// uses it to tell "run as the agent" from "run as a shim".
-	NamePrefix = "lsp-adapter-agent-"
-
-	// MaxFileBytes is the largest file the agent will send (and the shim
-	// will accept).
-	MaxFileBytes int64 = 64 << 20
-
-	maxPathLen = 4096
-	maxErrLen  = 1024
-
-	statusOK  = 0
-	statusErr = 1
-)
+// maxConcurrentRuns is how many commands run at the same time; a request for
+// another waits (and so do the requests behind it) until one is done.
+const maxConcurrentRuns = 4
 
 // Main runs the agent on the process's own stdio and returns the exit code.
 func Main() int {
@@ -77,19 +56,46 @@ func Main() int {
 	return 0
 }
 
+// responder writes responses, one at a time: commands finish on their own
+// goroutines.
+type responder struct {
+	mu sync.Mutex
+	bw *bufio.Writer
+}
+
+func (r *responder) send(id uint32, status byte, payload []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return writeResponse(r.bw, id, status, payload)
+}
+
 // Serve answers requests from in on out until in reaches EOF.
 func Serve(in io.Reader, out io.Writer) error {
 	br := bufio.NewReader(in)
-	bw := bufio.NewWriter(out)
-	if _, err := bw.WriteString(Hello); err != nil {
+	resp := &responder{bw: bufio.NewWriter(out)}
+	if _, err := resp.bw.WriteString(Hello); err != nil {
 		return err
 	}
-	if err := bw.Flush(); err != nil {
+	if err := resp.bw.Flush(); err != nil {
 		return err
 	}
 
+	// Everything that runs belongs to ctx: when Serve returns, for whatever
+	// reason, the commands are stopped and waited for.
+	ctx, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	defer func() {
+		stop()
+		running.Wait()
+	}()
+	var (
+		runsMu sync.Mutex
+		runs   = map[uint32]context.CancelFunc{} // the runs in flight, by request id
+		slots  = make(chan struct{}, maxConcurrentRuns)
+	)
+
 	for {
-		var hdr [8]byte
+		var hdr [9]byte
 		if _, err := io.ReadFull(br, hdr[:]); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil // stdin closed: the shim is gone, so are we
@@ -97,29 +103,82 @@ func Serve(in io.Reader, out io.Writer) error {
 			return fmt.Errorf("reading request: %w", err)
 		}
 		id := binary.BigEndian.Uint32(hdr[0:4])
-		pathLen := binary.BigEndian.Uint32(hdr[4:8])
-		if pathLen == 0 || pathLen > maxPathLen {
-			return fmt.Errorf("request %d: bad path length %d", id, pathLen)
+		kind := hdr[4]
+		n := binary.BigEndian.Uint32(hdr[5:9])
+		limit := uint32(maxBody)
+		if kind == kindFetch {
+			limit = maxPathLen
 		}
-		path := make([]byte, pathLen)
-		if _, err := io.ReadFull(br, path); err != nil {
+		if n == 0 || n > limit {
+			return fmt.Errorf("request %d: bad body length %d", id, n)
+		}
+		body := make([]byte, n)
+		if _, err := io.ReadFull(br, body); err != nil {
 			return fmt.Errorf("reading request %d: %w", id, err)
 		}
 
-		status, payload := byte(statusOK), []byte(nil)
-		data, err := readRegularFile(string(path))
-		if err != nil {
-			status = statusErr
-			msg := err.Error()
-			if len(msg) > maxErrLen {
-				msg = msg[:maxErrLen]
+		switch kind {
+		case kindFetch:
+			status, payload := byte(statusOK), []byte(nil)
+			data, err := readRegularFile(string(body))
+			if err != nil {
+				status, payload = statusErr, errPayload(err)
+			} else {
+				payload = data
 			}
-			payload = []byte(msg)
-		} else {
-			payload = data
-		}
-		if err := writeResponse(bw, id, status, payload); err != nil {
-			return err
+			if err := resp.send(id, status, payload); err != nil {
+				return err
+			}
+
+		case kindRun:
+			spec, err := decodeRun(body)
+			if err != nil {
+				if err := resp.send(id, statusErr, errPayload(err)); err != nil {
+					return err
+				}
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return nil
+			}
+			runCtx, cancel := context.WithCancel(ctx)
+			runsMu.Lock()
+			runs[id] = cancel
+			runsMu.Unlock()
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				status, payload := runCommand(runCtx, spec)
+				runsMu.Lock()
+				delete(runs, id)
+				runsMu.Unlock()
+				cancel()
+				<-slots // free before answering: a slow reader of answers must not stop new work
+				if err := resp.send(id, status, payload); err != nil {
+					stop() // the shim cannot be answered: nothing more is worth doing
+				}
+			}()
+
+		case kindCancel:
+			if len(body) != 4 {
+				if err := resp.send(id, statusErr, []byte("a cancel request needs the id of a run")); err != nil {
+					return err
+				}
+				continue
+			}
+			runsMu.Lock()
+			cancel := runs[binary.BigEndian.Uint32(body)]
+			runsMu.Unlock()
+			if cancel != nil {
+				cancel() // the run answers; the cancel itself has no answer
+			}
+
+		default:
+			if err := resp.send(id, statusErr, []byte(fmt.Sprintf("unknown request kind %d", kind))); err != nil {
+				return err
+			}
 		}
 	}
 }

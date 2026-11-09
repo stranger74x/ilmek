@@ -379,9 +379,16 @@ to the project's principles:
   and sizes are checked, and the shim only ever writes to cache paths it
   computed itself, under the same rules as the engine path (see above).
 
-The protocol is a few dozen lines (`internal/agent`): a request is
-`id | path length | path`, a response `id | status | length | bytes`.
-Only LSP sessions start an agent.
+The protocol is small (`internal/agent/protocol.go`): a request is
+`id | kind | length | body`, a response `id | status | length | bytes`.
+The agent does two kinds of work: it serves a file, and it runs a command (a
+command line, a directory, a time limit and the input go in; the exit code,
+stdout and stderr come out). Answers are matched to requests by id, so one
+slow command does not hold up another request. A command that runs over its
+time is killed together with everything it started, and when the agent's
+stdin closes it stops whatever it was running, so nothing is left behind in
+the container. Only LSP sessions start an agent today; running commands is
+for the formatter server (see `docs/design-formatter-lsp.md`).
 
 ## Cache cleanup
 
