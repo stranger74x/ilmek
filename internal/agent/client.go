@@ -169,6 +169,10 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 	return c, nil
 }
 
+// Dead reports whether the agent has failed or been closed: every request
+// would now get ErrDead.
+func (c *Client) Dead() bool { return c.dead.Load() }
+
 // markDead records why the client is dead (the first reason stands) and
 // answers every waiting request with it. It reports whether it was the first.
 func (c *Client) markDead(cause error) bool {
