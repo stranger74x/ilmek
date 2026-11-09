@@ -52,8 +52,6 @@ package matcache
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -483,50 +481,7 @@ func cgoHint() string {
 }
 
 func (c *Cache) startAgent() (*agent.Client, error) {
-	self, err := c.selfPath()
-	if err != nil {
-		return nil, fmt.Errorf("locating this binary: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
-	}
-	sum, err := fileHash(self)
-	if err != nil {
-		return nil, fmt.Errorf("reading this binary: %w", err)
-	}
-	remote := path.Join(c.agentDir, agent.NamePrefix+sum)
-
-	if cl, err := c.launchAgent(remote); err == nil {
-		return cl, nil
-	}
-	// Not there yet (first session in this container) - put it there.
-	if out, err := exec.Command(c.engineBin, "cp", self, c.container+":"+remote).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("copying the agent into %s:%s: %w (%s)", c.container, remote, err, strings.TrimSpace(string(out)))
-	}
-	cl, err := c.launchAgent(remote)
-	if err != nil {
-		// e.g. a noexec /tmp or another architecture
-		return nil, fmt.Errorf("running the copied agent: %w", err)
-	}
-	return cl, nil
-}
-
-func (c *Cache) launchAgent(remote string) (*agent.Client, error) {
-	return agent.Start(exec.Command(c.engineBin, "exec", "-i", c.container, remote))
-}
-
-// fileHash returns a short, stable name component for the binary at p.
-func fileHash(p string) (string, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil))[:12], nil
+	return agent.Launcher{Engine: c.engineBin, Container: c.container, Dir: c.agentDir, Self: c.selfPath}.Start()
 }
 
 // Close stops the agent, if one is running or still starting. Call it when
