@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/framing"
 	"lsp-adapter/internal/pathmap"
 )
@@ -224,11 +225,13 @@ const projectURI = "file:///home/u/proj/"
 
 func testOptions(run Runner) Options {
 	return Options{
-		Name:    "fmt",
-		Argv:    []string{"fmt", "{path}"},
-		Mapper:  pathmap.New("/home/u/proj", "/ws/proj", "/cache"),
-		Timeout: 5 * time.Second,
-		Runner:  run,
+		Project: "/home/u/proj",
+		Rules: []config.FormatRule{{
+			Route:   config.Route{Container: "box", Mount: "/ws/proj"},
+			Pattern: "*", Argv: []string{"fmt", "{path}"}, Timeout: 5 * time.Second,
+			Source: config.SourceProject, Section: "[box.format]",
+		}},
+		Targets: map[string]Target{"box": {Mapper: pathmap.New("/home/u/proj", "/ws/proj", "/cache"), Runner: run}},
 	}
 }
 

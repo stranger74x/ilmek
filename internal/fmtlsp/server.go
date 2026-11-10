@@ -5,9 +5,11 @@
 // to an editor that can only run a command on the host (see
 // docs/design-formatter-lsp.md).
 //
-// This is the prototype of that design: one command for every file (or for
-// the files a name pattern lets through), standard input to standard
-// output, one container, run with `<engine> exec` for each request.
+// Which command formats a file, and in which container, comes from the
+// project's config (package config): a file is matched by its name. The
+// command is run by the helper in the container (package agent), which
+// the server starts when the first format needs it. The command reads the
+// text on standard input and prints the result on standard output.
 package fmtlsp
 
 import (
@@ -26,29 +28,34 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/framing"
 	"lsp-adapter/internal/linediff"
 	"lsp-adapter/internal/pathmap"
 	"lsp-adapter/internal/trace"
 )
 
-// Options is what one server needs to know.
-type Options struct {
-	// Name is the formatter as a person calls it (gofumpt); it is in the
-	// messages.
-	Name string
-	// Match is a glob on the file's name (not its directory) that the files
-	// to format must match. Empty: every file.
-	Match string
-	// Argv is the command. "{path}" in an argument becomes the file's path
-	// inside the container, for formatters that pick their language or
-	// their settings from it.
-	Argv []string
+// Target is a container the formatters run in, and how to reach it.
+type Target struct {
 	// Mapper turns a path on the host into one in the container.
 	Mapper pathmap.Mapper
-	// Timeout bounds one run of the formatter.
-	Timeout time.Duration
-	Runner  Runner
+	Runner Runner
+}
+
+// Options is what one server needs to know.
+type Options struct {
+	// Project is the project's directory on the host. Only files inside it
+	// are formatted.
+	Project string
+	// Rules say which command formats which files, and in which container
+	// (see package config): the rule for a file is found by its name.
+	Rules []config.FormatRule
+	// Targets are the containers the rules name, by the name a rule has
+	// for it (FormatRule.Container).
+	Targets map[string]Target
+	// Close, if set, is called when the server ends, to stop what the
+	// Runners started.
+	Close func()
 }
 
 // stderr is where problems are written, for the editor's log of the server
@@ -149,6 +156,12 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second): // a stuck write to a gone editor
+		}
+		s.mu.Lock()
+		closeTargets := s.opts.Close
+		s.mu.Unlock()
+		if closeTargets != nil {
+			closeTargets() // stops the helpers, and with them any command still running
 		}
 	}()
 
@@ -416,58 +429,61 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 	if err != nil {
 		return nil, fail("%v", err)
 	}
-	if !within(hostPath, o.Mapper.H) {
-		return nil, fail("%s is outside the project (%s): this formatter handles one project per editor session", hostPath, o.Mapper.H)
+	if !within(hostPath, o.Project) {
+		return nil, fail("%s is outside the project (%s): this formatter handles one project per editor session", hostPath, o.Project)
 	}
-	if o.Match != "" {
-		if ok, _ := path.Match(o.Match, path.Base(hostPath)); !ok {
-			return nil, fail("no formatter for %s: %s only formats files named %s", path.Base(hostPath), o.Name, o.Match)
-		}
+	base := path.Base(hostPath)
+	rule, err := config.FormatterFor(o.Rules, base)
+	if err != nil {
+		return nil, fail("%v", err)
 	}
+	target, ok := o.Targets[rule.Container]
+	if !ok {
+		return nil, fail("no container %q is set up for %s", rule.Container, rule.Section)
+	}
+	name := path.Base(rule.Argv[0])
 	if doc.partial {
 		return nil, fail("the editor sent part of a change, and this formatter only understands whole files")
 	}
 	if hasLoneCR(doc.text) {
-		return nil, fail("%s has a carriage return that is not part of a line ending: not supported", path.Base(hostPath))
+		return nil, fail("%s has a carriage return that is not part of a line ending: not supported", base)
 	}
 
-	ctrPath := o.Mapper.ToContainer(hostPath)
-	argv := make([]string, len(o.Argv))
-	for i, a := range o.Argv {
+	ctrPath := target.Mapper.ToContainer(hostPath)
+	argv := make([]string, len(rule.Argv))
+	for i, a := range rule.Argv {
 		argv[i] = strings.ReplaceAll(a, "{path}", ctrPath)
 	}
 
 	start := time.Now()
-	runCtx, stop := context.WithTimeout(ctx, o.Timeout)
-	defer stop()
-	res, err := o.Runner.Run(runCtx, Request{Argv: argv, Dir: o.Mapper.C, Stdin: []byte(doc.text)})
+	res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, Stdin: []byte(doc.text), Timeout: rule.Timeout})
 	took := time.Since(start)
 	switch {
 	case ctx.Err() != nil: // the editor cancelled, or is gone
 		return nil, &rpcError{codeCancelled, "cancelled"}
 	case errors.Is(err, context.DeadlineExceeded):
-		return nil, fail("%s did not finish within %s and was stopped", o.Name, o.Timeout)
+		return nil, fail("%s did not finish within %s and was stopped", name, rule.Timeout)
 	case err != nil:
-		return nil, fail("%s: %v", o.Name, err)
+		return nil, fail("%s: %v", name, err)
 	case res.ExitCode != 0:
-		msg := fmt.Sprintf("%s failed (exit %d)", o.Name, res.ExitCode)
-		if x := excerpt(res.Stderr, o.Mapper, hostPath); x != "" {
+		msg := fmt.Sprintf("%s failed (exit %d)", name, res.ExitCode)
+		if x := excerpt(res.Stderr, target.Mapper, hostPath); x != "" {
 			msg += ": " + x
 		}
 		return nil, fail("%s", msg)
 	case !utf8.Valid(res.Stdout):
-		return nil, fail("%s printed output that is not valid UTF-8; the file was left alone", o.Name)
+		return nil, fail("%s printed output that is not valid UTF-8; the file was left alone", name)
 	case len(bytes.TrimSpace(res.Stdout)) == 0 && len(strings.TrimSpace(doc.text)) != 0:
-		return nil, fail("%s printed nothing for a file that has text; the file was left alone (does it read its standard input?)", o.Name)
+		return nil, fail("%s printed nothing for a file that has text; the file was left alone (does it read its standard input?)", name)
 	}
 
 	diffStart := time.Now()
 	edits := linediff.Diff(doc.text, string(res.Stdout))
-	trace.Logf("formatted %s in %s (command %s, diff %s): %d edits", path.Base(hostPath),
+	trace.Logf("formatted %s in %s (command %s, diff %s): %d edits", base,
 		time.Since(start).Round(time.Millisecond), took.Round(time.Millisecond),
 		time.Since(diffStart).Round(time.Microsecond), len(edits))
 	if len(res.Stderr) > 0 {
-		trace.Logf("%s said on stderr: %s", o.Name, excerpt(res.Stderr, o.Mapper, hostPath))
+		trace.Logf("%s said on stderr: %s", name, excerpt(res.Stderr, target.Mapper, hostPath))
 	}
 	return textEdits(doc.text, edits), nil
 }

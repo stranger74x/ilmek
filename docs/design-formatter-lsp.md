@@ -1,14 +1,16 @@
 # Design note: formatters as a language server, project root from `initialize`
 
 Status: draft. The decisions below were agreed in discussion. Of the order of
-work in section 6, steps 1, 2 and 5 exist so far: a prototype (`lsp-adapter
-format-lsp`, with `internal/fmtlsp` and `internal/linediff`) that has one
-formatter command, `stdout` mode and one container, and runs it with `podman
-exec`; the project root from `initialize` (`internal/project`), for the shim
-and for `format-lsp`; and the removal of command-line mode together with the
-project root variable (see D2). Where something is only a proposed default,
-or still has to be checked, it says so (see "Open questions"). Everything
-else is settled.
+work in section 6, steps 1, 2, 3 and 5 exist: the formatter LSP (`lsp-adapter
+format-lsp`, with `internal/fmtlsp` and `internal/linediff`), the project root
+from `initialize` (`internal/project`), the formatters in the config
+(`[container.format]`, in `internal/config`), the helper in the container that
+runs the commands (`internal/agent`, with its launcher and supervisor), and the
+removal of command-line mode together with the project root variable (see D2).
+Left: the `{file}` mode for formatters that edit a file in place (part of D5),
+the lazy start of the agent of an LSP session (step 4), and step 6. Where
+something is only a proposed default, or still has to be checked, it says so
+(see "Open questions"). Everything else is settled.
 
 Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
 comes later as one mechanical patch (binary, shims directory, config and
@@ -170,11 +172,17 @@ highlight it.
   copy the wrapper makes; the tool edits it in place, and the wrapper reads it
   back as the result (copy mode, see section 3).
 - The working directory is the project root inside the container.
-- Settled rules, with the one refinement marked: the same pattern twice in one
-  file is an error; a project entry beats a universal one; two containers
-  claiming the same pattern in one effective config is an error. Proposed,
-  to confirm: when different patterns match one file, the longest pattern wins
-  (the more specific one); equal length is an error naming both.
+- Settled rules: the same pattern twice in one file is an error; a project
+  entry beats a universal one; two containers claiming the same pattern in one
+  effective config is an error. When different patterns match one file, that
+  is an error naming both: no order (TOML does not give keys an order, and
+  our parser keeps none) and no "longest" or "most specific" (character count
+  and wildcard count both surprise). This is the safe start: every config that
+  works under it works the same under any precedence rule added later, so a
+  rule can be added when a real need appears without changing what a working
+  config does. What it gives up is a general pattern plus an exception for one
+  kind of file; for formatters, which are normally one per language, that is
+  rare.
 - Parser impact is small: a section named `X.format` belongs to container `X`
   (so a container named `*.format` is rejected, and a container whose name has
   a dot is quoted as TOML says), keys are unquoted from their quotes, and the
@@ -302,8 +310,6 @@ diagnostics out of scope (D10).
 
 Still open:
 
-- confirm the longest-pattern rule for different patterns matching one file
-  (D5);
 - what `up` writes besides the marker comment (it may need nothing more if an
   empty project file means "the universal definitions apply here");
 - the time limit's real fit: measure the formatters on real projects during
@@ -327,6 +333,9 @@ Still open:
 2. Root from `initialize` (D2). `run` becomes optional.
 3. The formatter LSP and the worker (D3, D4, D5), with live tests: a format
    round trip, a stopped container, a killed worker, a failing formatter.
+   (Done, except `{file}`; two patterns matching one file is an error, with
+   no precedence rule: the safe start, since it can be relaxed later without
+   changing what any working config does.)
 4. Lazy agent start (D6).
 5. Remove command-line mode, update the README. (Done right after step 2,
    together with removing the project root variable; see D2.)

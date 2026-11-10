@@ -2,89 +2,97 @@ package fmtlsp
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
-	"io"
 	"os"
-	"path"
-	"path/filepath"
-	"strings"
-	"time"
 
+	"lsp-adapter/internal/config"
+	"lsp-adapter/internal/container"
+	"lsp-adapter/internal/naming"
+	"lsp-adapter/internal/pathmap"
 	"lsp-adapter/internal/project"
-	"lsp-adapter/internal/shim"
 	"lsp-adapter/internal/trace"
 )
 
-const usage = `usage: lsp-adapter format-lsp --like PROGRAM [--match GLOB] [--timeout DURATION] [--] COMMAND [ARGS...]
+const usage = `usage: lsp-adapter format-lsp
 
-  --like PROGRAM     take the container and the project's place inside it from
-                     where PROGRAM (a language server in the same project, say
-                     gopls) is routed
-  --match GLOB       only format files whose name matches GLOB (*.go); default: all
-  --timeout DURATION how long the command may run (default 5s)
-  COMMAND [ARGS...]  the formatter, run in the container with the project's root as its
-                     working directory: it reads the text on stdin and prints the result on
-                     stdout. "{path}" in an argument is the file's path in the container.`
+A language server for an editor to start, that only formats. It takes no
+arguments: where the project is comes from the editor, and which command
+formats which files comes from the project's config, in a [container.format]
+table (see the README).`
 
 // Main is `lsp-adapter format-lsp`: a language server on the process's own
 // standard input and output, for an editor to start. It returns the exit
 // code.
 func Main(args []string) int {
-	fs := flag.NewFlagSet("format-lsp", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	like := fs.String("like", "", "")
-	match := fs.String("match", "", "")
-	timeout := fs.Duration("timeout", 5*time.Second, "")
-	if err := fs.Parse(args); err != nil {
-		return usageError(err.Error())
+	if len(args) > 0 {
+		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
+		return 2
 	}
-	argv := fs.Args()
-	switch {
-	case *like == "":
-		return usageError("--like is needed: the program whose container and project path to use")
-	case len(argv) == 0:
-		return usageError("no formatter command")
-	case *timeout <= 0:
-		return usageError("--timeout must be longer than zero")
-	case strings.Contains(*match, "/"):
-		return usageError("--match is for a file's name, not a path: no \"/\"")
-	}
-	if _, err := path.Match(*match, "x"); err != nil {
-		return usageError(fmt.Sprintf("--match %q: %v", *match, err))
-	}
-
 	trace.SetName("format-lsp")
-	// Where the project is, and so which container, is for the editor to say
-	// in its initialize request; until then there is nothing to look up.
-	return ServeLazy(os.Stdin, os.Stdout, func(params json.RawMessage) (Options, error) {
-		folders, err := project.FromInitializeParams(params)
-		if err != nil {
-			return Options{}, err
-		}
-		found, err := project.Find(folders)
-		if err != nil {
-			return Options{}, err
-		}
-		trace.Logf("project %s (%s)", found.Root, found.Why)
-		t, err := shim.Resolve(*like, found.Root)
-		if err != nil {
-			return Options{}, err
-		}
-		trace.Logf("formatter %v in container %s (%s), project %s mounted at %s",
-			argv, t.Container, t.Engine.Bin, t.ProjectRoot, t.Mapper.C)
-		return Options{
-			Name:    filepath.Base(argv[0]),
-			Match:   *match,
-			Argv:    argv,
-			Mapper:  t.Mapper,
-			Timeout: *timeout,
-			Runner:  ExecRunner{Engine: t.Engine, Container: t.Container},
-		}, nil
-	})
+	// Where the project is is for the editor to say in its initialize
+	// request; until then there is nothing to look up.
+	return ServeLazy(os.Stdin, os.Stdout, setup)
 }
 
-func usageError(msg string) int {
-	fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: %s\n\n%s\n", msg, usage)
-	return 2
+// setup learns what to run from the editor's initialize params: the project,
+// its formatters, and the containers they run in.
+func setup(params json.RawMessage) (Options, error) {
+	folders, err := project.FromInitializeParams(params)
+	if err != nil {
+		return Options{}, err
+	}
+	found, err := project.Find(folders)
+	if err != nil {
+		return Options{}, err
+	}
+	trace.Logf("project %s (%s)", found.Root, found.Why)
+
+	rules, err := config.LoadFormatRules(found.Root)
+	if err != nil {
+		return Options{}, err
+	}
+	if len(rules) == 0 {
+		return Options{}, fmt.Errorf("no formatters are configured for %s: add a table like [%s.format] "+
+			"to %s (see the README)", found.Root, "my-container", config.ProjectConfigFile)
+	}
+	root, err := config.LoadRoot()
+	if err != nil {
+		return Options{}, fmt.Errorf("loading config: %w", err)
+	}
+	engine := container.New(root.OCIEngine)
+	return buildOptions(found.Root, rules, engine)
+}
+
+// buildOptions sets up a target for every container the rules name. Nothing
+// is started: a helper starts when its first command is run.
+func buildOptions(projectRoot string, rules []config.FormatRule, engine container.Engine) (Options, error) {
+	opts := Options{Project: projectRoot, Rules: rules, Targets: map[string]Target{}}
+	var closers []func()
+	for _, r := range rules {
+		mapper := pathmap.New(projectRoot, r.ResolveMount(projectRoot), "")
+		if t, ok := opts.Targets[r.Container]; ok {
+			if t.Mapper.C != mapper.C {
+				return Options{}, fmt.Errorf("container %q is mounted at two different places by its formatters (%s and %s)",
+					r.Container, t.Mapper.C, mapper.C)
+			}
+			continue
+		}
+		name := r.Container
+		if name == config.UniversalKeyword {
+			var err error
+			if name, err = naming.UniversalContainer(projectRoot); err != nil {
+				return Options{}, fmt.Errorf("computing universal container name: %w", err)
+			}
+		}
+		runner, closeRunner := NewAgentRunner(engine, name)
+		closers = append(closers, closeRunner)
+		opts.Targets[r.Container] = Target{Mapper: mapper, Runner: runner}
+		trace.Logf("formatters of %s run in container %s (%s), project mounted at %s", r.Section, name, engine.Bin, mapper.C)
+	}
+	opts.Close = func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+	return opts, nil
 }

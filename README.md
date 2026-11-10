@@ -387,8 +387,8 @@ stdout and stderr come out). Answers are matched to requests by id, so one
 slow command does not hold up another request. A command that runs over its
 time is killed together with everything it started, and when the agent's
 stdin closes it stops whatever it was running, so nothing is left behind in
-the container. Only LSP sessions start an agent today; running commands is
-for the formatter server (see `docs/design-formatter-lsp.md`).
+the container. An LSP session starts an agent for the files it fetches; the
+formatter server starts one per container for the commands it runs.
 
 ## Cache cleanup
 
@@ -425,25 +425,51 @@ container-side equivalent, using the same H/C/R mapping described above - so
 a server started with `--compile-commands-dir=/home/you/proj/build` sees
 `/workspace/build` inside the container.
 
-## Formatting through a language server (prototype)
+## Formatting through a language server
 
 `lsp-adapter format-lsp` is a small language server that only formats. You
-tell Helix to use it for formatting; when you format a file, it sends the
-text to the formatter inside the container and gives Helix back only the
+tell the editor to use it for formatting; when you format a file, it sends the
+text to the formatter inside the container and gives the editor back only the
 lines that changed, so the cursor stays where it was. The design is in
-`docs/design-formatter-lsp.md`; this is its first step, to try the idea in
-a real editor before building the rest.
+`docs/design-formatter-lsp.md`.
 
-It needs the same things a shim needs: the container must be running. The
-project is found from the editor's own message, as for a shim (see "How the
-project is found"). `--like gopls` means "use the container (and the
-project's place in it) that gopls uses".
+Which formatter runs is in the project's config (`.lsp-adapter.toml`, or the
+universal `definitions.toml`), next to the container it runs in. You do not
+make a second block: you add a table named after the container's block, with
+`.format` at the end, right under it.
 
 ```toml
-# ~/.config/helix/languages.toml
+[my-project-dev]
+mount = "/workspaces/my-project"
+lsps = ["gopls"]
+format-timeout = "10s"            # optional; the default is 5s
+
+[my-project-dev.format]
+"*.go" = ["goimports"]
+"*.py" = ["black", "-q", "--stdin-filename", "{path}", "-"]
+```
+
+- The key is a pattern for the file's **name** (not its directory): `*`, `?`
+  and `[a-z]` work, `**` does not. A key with a `/` in it is an error.
+- The command is a list, never a shell string. It reads the text on standard
+  input and prints the result on standard output. `{path}` in an argument is
+  the file's path inside the container. It runs in the project's directory
+  inside the container.
+- If two patterns match one file, that is an error naming both: there is no
+  order, and no "more specific" to guess from. A file that no pattern matches
+  is an error too.
+- A project entry replaces a universal one with the very same pattern.
+- A container with formatters and no language servers is written
+  `lsps = []`. The table needs the block form (`mount` and `lsps`).
+- Commands that only edit a file in place (`{file}`) are not supported yet, and
+  say so.
+
+The editor needs one entry, with no arguments (Helix):
+
+```toml
 [language-server.lsp-format]
 command = "lsp-adapter"
-args = ["format-lsp", "--like", "gopls", "--match", "*.go", "--", "gofmt"]
+args = ["format-lsp"]
 
 [[language]]
 name = "go"
@@ -451,27 +477,28 @@ language-servers = ["lsp-format", "gopls"]
 auto-format = true
 ```
 
-If `languages.toml` already has a `[[language]]` entry for go, change that
-one instead of adding a second. A `formatter = ...` line for the language
-must go: Helix uses it instead of any language server.
+If `languages.toml` already has a `[[language]]` entry for go, change that one
+instead of adding a second. A `formatter = ...` line for the language must go:
+Helix uses it instead of any language server.
 
-After `--` comes the formatter: it reads the text on standard input and
-prints the result on standard output (`gofmt` with no file does exactly
-that). It runs in the project's directory inside the container. `{path}`
-in an argument is the file's path inside the container, for formatters
-that want it (`--stdin-filepath {path}`). `--timeout` (default `5s`) stops
-a formatter that hangs.
+How it runs: the first format in a container puts a small helper in it (the
+same binary as the agent above) and starts it, not before. Later formats cost
+one round trip through a pipe instead of one `podman exec` each. If the helper
+cannot be put there (a read-only container, a `noexec` `/tmp`) you get the
+reason as the error: there is no quiet, slower fallback. If it dies, the next
+format starts another. A formatter that runs over its time is killed together
+with everything it started, and so is one that is still running when the
+editor goes away.
 
-When something goes wrong, the file is left alone and Helix gets a
-message: the formatter failed (the start of what it printed on stderr),
-it took too long, the file is not one `--match` allows, the file is outside
-the project, or the container is not running. With `LSP_ADAPTER_DEBUG=1`
-the Helix log (`:log-open`, then search for `format-lsp`) shows how long
-each format took.
+When something goes wrong, the file is left alone and the editor gets a
+message: the formatter failed (the start of what it printed on stderr), it took
+too long, no pattern (or two) matched the file, the file is outside the
+project, or the container is not running. With `LSP_ADAPTER_DEBUG=1` the Helix
+log (`:log-open`, then search for `format-lsp`) shows how long each format
+took.
 
-Limits of the prototype: one formatter command for the whole server, one
-project per editor session (as for shims), and each format starts one
-`podman exec`, which costs some tens of milliseconds.
+Limits: one project per editor session, as for shims; and one run of the
+formatter per request, so a very slow formatter holds up only its own file.
 
 ## Zombie processes / clean shutdown - how much is actually guaranteed?
 

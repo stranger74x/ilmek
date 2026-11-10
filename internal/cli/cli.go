@@ -85,9 +85,8 @@ Usage:
   lsp-adapter clean                         remove the cache of out-of-project files
                                             (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
   lsp-adapter version                       print the build this binary was made from
-  lsp-adapter format-lsp --like PROGRAM [--match GLOB] [--timeout D] [--] CMD [ARGS...]
-                                            (experimental) a server for the editor to start that
-                                            formats files with CMD run in the container
+  lsp-adapter format-lsp                    a language server for the editor to start, that formats
+                                            files with the commands in the project's config
 `)
 }
 

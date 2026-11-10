@@ -165,10 +165,10 @@ func TestFormatErrors(t *testing.T) {
 			"", mainGo, "x\n", []string{"fmt failed (exit 1)"}},
 		{"the command cannot run", failing(Result{}, errors.New(`container "box" is not running - is it started?`)),
 			"", mainGo, "x\n", []string{"fmt:", `container "box" is not running`}},
-		{"too slow", &fakeRunner{fn: func(ctx context.Context, _ Request) (Result, error) { <-ctx.Done(); return Result{}, ctx.Err() }},
+		{"too slow", failing(Result{}, context.DeadlineExceeded),
 			"", mainGo, "x\n", []string{"fmt did not finish within 50ms"}},
 		{"no formatter for this name", failing(Result{Stdout: []byte("X")}, nil),
-			"*.go", projectURI + "notes.txt", "x\n", []string{"no formatter for notes.txt", "*.go"}},
+			"*.go", projectURI + "notes.txt", "x\n", []string{"no formatter is configured for notes.txt", `"*.go"`}},
 		{"outside the project", failing(Result{Stdout: []byte("X")}, nil),
 			"", "file:///elsewhere/main.go", "x\n", []string{"/elsewhere/main.go is outside the project"}},
 		{"a sibling directory with the same start", failing(Result{Stdout: []byte("X")}, nil),
@@ -184,7 +184,10 @@ func TestFormatErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := testOptions(tc.run)
-			opts.Match, opts.Timeout = tc.match, 50*time.Millisecond
+			if tc.match != "" {
+				opts.Rules[0].Pattern = tc.match
+			}
+			opts.Rules[0].Timeout = 50 * time.Millisecond
 			s := startServer(t, opts)
 			s.open(tc.uri, tc.text)
 			r := s.wait(s.startFormat(tc.uri))
@@ -455,7 +458,7 @@ func TestExitStopsTheFormatter(t *testing.T) {
 }
 
 func TestExcerpt(t *testing.T) {
-	m := testOptions(nil).Mapper
+	m := testOptions(nil).Targets["box"].Mapper
 	long := strings.Repeat("é", 400)
 	for _, tc := range []struct{ in, want string }{
 		{"", ""},
