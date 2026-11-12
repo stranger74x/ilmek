@@ -83,7 +83,7 @@ version: ## show the version of this checkout, and of the lsp-adapter that is in
 		inst=$$("$$found" version 2>/dev/null | sed -E 's/^lsp-adapter //; s/ \(go[^)]*\)$$//'); \
 		echo "installed:      $$inst  ($$found)"; \
 		[ -z "$(VERSION)" ] || [ "$$inst" = "$(VERSION)" ] || echo "                ^ not the version of this checkout"; \
-		[ "$$found" = "$(PREFIX)/lsp-adapter" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a lsp-adapter"; \
+		[ "$$found" -ef "$(PREFIX)/lsp-adapter" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a lsp-adapter"; \
 	fi
 
 # --- the places --------------------------------------------------------------
