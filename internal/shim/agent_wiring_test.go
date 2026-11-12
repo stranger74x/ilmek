@@ -2,6 +2,7 @@ package shim
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ case "$1" in
 inspect) echo 1; exit 0 ;;
 exec)
 	if [ "$3" = "-w" ]; then
+		[ -n "$SERVER_OUT" ] && printf '%s' "$SERVER_OUT" # what the stand-in server says, if the test wants it to say something
 		cat > /dev/null # reads until its stdin closes, like a language server or a formatter
 		sleep 0.3       # long enough for background start-up attempts to reach the log
 		exit 0
@@ -69,6 +71,7 @@ func runSession(t *testing.T, stdin string, cache *matcache.Cache, engine contai
 	stdinWrite.WriteString(stdin)
 	stdinWrite.Close()
 	mapper := pathmap.New("/home/user/proj", "/workspace", matcache.Root("testcontainer"))
+	mapper.Materialize = cache.EnsureLocal // as Run sets it up
 	done := make(chan error, 1)
 	go func() {
 		_, err := proxyExec(bufio.NewReader(os.Stdin), engine, "testcontainer", "tool", nil, mapper, cache)
@@ -84,12 +87,25 @@ func runSession(t *testing.T, stdin string, cache *matcache.Cache, engine contai
 	}
 }
 
-func TestAnLSPSessionStartsTheAgent(t *testing.T) {
+func TestAnLSPSessionThatStaysInTheProjectNeverStartsTheAgent(t *testing.T) {
 	engine, cache, logFile := wiringSetup(t)
+	runSession(t, "Content-Length: 2\r\n\r\n{}", cache, engine)
+	time.Sleep(500 * time.Millisecond)
+	if n := agentAttempts(logFile); n != 0 {
+		t.Fatalf("a session that fetched nothing started the agent (%d attempts)", n)
+	}
+}
+
+// The other half of the wiring: a session whose server names a file outside
+// the project does start it. The stand-in server answers with such a path.
+func TestAnLSPSessionThatLeavesTheProjectStartsTheAgent(t *testing.T) {
+	engine, cache, logFile := wiringSetup(t)
+	body := `{"jsonrpc":"2.0","id":1,"result":{"uri":"file:///usr/include/stdio.h"}}`
+	t.Setenv("SERVER_OUT", fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body))
 	runSession(t, "Content-Length: 2\r\n\r\n{}", cache, engine)
 	if !waitForAgentAttempt(logFile, 3*time.Second) {
 		b, _ := os.ReadFile(logFile)
-		t.Fatalf("an LSP session never tried to start the agent; engine calls:\n%s", b)
+		t.Fatalf("a session that left the project never tried to start the agent; engine calls:\n%s", b)
 	}
 }
 

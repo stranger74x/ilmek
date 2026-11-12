@@ -258,11 +258,12 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		return 1, fmt.Errorf("starting %s exec: %w", engine.Bin, err)
 	}
 
-	// LSP sessions fetch out-of-project files all the time, so they get the
-	// in-container agent (started after the server's own exec so it does not
-	// compete with it for the engine, and stopped when the session ends).
+	// LSP sessions that fetch out-of-project files get the in-container
+	// agent. It starts with the first such fetch, not with the session: many
+	// sessions never need it, and the server's own exec is not competed with
+	// for the engine. It is stopped when the session ends.
 	if cache != nil {
-		cache.StartAgent()
+		cache.AgentOnDemand()
 		defer cache.Close()
 	}
 	s := newSession(binaryName, cmd.Process.Pid, shutdownGrace)

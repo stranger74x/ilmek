@@ -369,13 +369,19 @@ package import returns one location per file of the package, so jumping
 to `os` meant a ~3 s wait - and the whole language server's output
 stream waits with it.
 
-So each LSP session also starts a small **agent inside the container**
-and fetches files through it: a round trip over a pipe instead of a
+So an LSP session starts a small **agent inside the container** the first
+time it needs a file from outside the project (a session that stays inside
+the project, a linter for example, never starts one), and fetches files
+through it: a round trip over a pipe instead of a
 process per file (45 files: a few milliseconds of work, plus one pipe
 hop each). The agent is this same static binary, started as
 `podman exec -i <container> /tmp/lsp-adapter-agent-<hash>`, and it keeps
 to the project's principles:
 
+- **Started by the first fetch.** That fetch waits up to 300 ms for the
+  agent (starting one took 79 ms here) and then uses `podman cp` instead,
+  so the first jump is never held up by a slow start; later fetches never
+  wait and use the agent as soon as it is there.
 - **Stateless.** No sockets, no daemon, no pid files, nothing to discover.
   The complete list of what lsp-adapter leaves behind is the cache
   directory on the host (`lsp-adapter clean`) and, in the container, that
@@ -420,7 +426,7 @@ stdout and stderr come out). Answers are matched to requests by id, so one
 slow command does not hold up another request. A command that runs over its
 time is killed together with everything it started, and when the agent's
 stdin closes it stops whatever it was running, so nothing is left behind in
-the container. An LSP session starts an agent for the files it fetches; the
+the container. An LSP session starts an agent when it first fetches a file; the
 formatter server starts one per container for the commands it runs.
 
 ## Cache cleanup

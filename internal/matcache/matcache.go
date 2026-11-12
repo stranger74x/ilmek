@@ -95,6 +95,11 @@ const (
 	// defaultFailTTL is how long a failed path is remembered, so the same
 	// bad reference doesn't spawn the engine again and again.
 	defaultFailTTL = 30 * time.Second
+	// defaultAgentWait is how long the first fetch waits for an agent that
+	// starts on demand. Starting one took 79 ms on the real setup (the
+	// first time, with the binary copied in); the engine path costs about
+	// 60 ms for one file, so a longer wait would never pay off.
+	defaultAgentWait = 300 * time.Millisecond
 )
 
 // Root returns the deterministic cache directory for one container. Fixed
@@ -141,6 +146,16 @@ type Cache struct {
 	selfPath func() (string, error)
 	agent    atomic.Pointer[agent.Client]
 	closing  atomic.Bool
+
+	// Starting the agent only when a fetch first needs it (AgentOnDemand).
+	// startOnce makes sure it is launched once; agentReady is closed when
+	// that attempt is over, good or bad; agentWait is how long the first
+	// fetch waits for it before using the engine instead.
+	onDemand   atomic.Bool
+	startOnce  sync.Once
+	waitOnce   sync.Once
+	agentReady chan struct{}
+	agentWait  time.Duration
 }
 
 type failure struct {
@@ -158,6 +173,9 @@ func New(engineBin, container string) *Cache {
 		failed:    map[string]failure{},
 		agentDir:  "/tmp",
 		selfPath:  os.Executable,
+
+		agentReady: make(chan struct{}),
+		agentWait:  defaultAgentWait,
 	}
 }
 
@@ -243,7 +261,7 @@ func (c *Cache) fetch(src, local string) (err error) {
 			trace.Logf("fetch %s via %s in %v: %s", src, via, time.Since(start).Round(time.Microsecond), res)
 		}
 	}()
-	if cl := c.agent.Load(); cl != nil {
+	if cl := c.agentForFetch(); cl != nil {
 		data, aerr := cl.Fetch(src, maxFileBytes)
 		if aerr == nil {
 			via = "agent"
@@ -443,27 +461,69 @@ func preparePrivateDir(dir string) error {
 // writable layer and goes away with the container. The process itself holds
 // no state and exits when the pipe to it closes (see Close).
 func (c *Cache) StartAgent() {
+	c.launchAgent()
+}
+
+// AgentOnDemand is StartAgent for sessions that may never need it: nothing
+// is started now, and the agent is started by the first fetch that has to
+// leave the project (a stdlib header, a dependency's source). That first
+// fetch waits a short while for it (defaultAgentWait) and then uses the
+// engine; later fetches never wait. A session that only works inside the
+// project - a linter, say - never starts an agent at all.
+// LSP_ADAPTER_NO_AGENT turns it off here too.
+func (c *Cache) AgentOnDemand() {
 	if os.Getenv("LSP_ADAPTER_NO_AGENT") != "" {
 		return
 	}
-	go func() {
-		start := time.Now()
-		cl, err := c.startAgent()
-		if err != nil {
-			// Fetching still works through the engine, just slower - but a
-			// feature whose point is speed must not turn itself off silently.
-			// stderr is the editor's log for this language server.
-			fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
-			return
+	c.onDemand.Store(true)
+}
+
+// agentForFetch is the agent a fetch should use, or nil for the engine. With
+// AgentOnDemand, the first call starts the agent and waits for it, a little.
+func (c *Cache) agentForFetch() *agent.Client {
+	if cl := c.agent.Load(); cl != nil {
+		return cl
+	}
+	if !c.onDemand.Load() || c.closing.Load() {
+		return nil
+	}
+	c.launchAgent()
+	c.waitOnce.Do(func() {
+		select {
+		case <-c.agentReady:
+		case <-time.After(c.agentWait):
+			trace.Logf("the agent was not up after %v, the first fetch goes through the engine", c.agentWait)
 		}
-		trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))
-		c.agent.Store(cl)
-		if c.closing.Load() { // Close ran while we were starting up
-			if c.agent.CompareAndSwap(cl, nil) {
-				cl.Close()
+	})
+	return c.agent.Load()
+}
+
+// launchAgent starts the agent in the background, once.
+func (c *Cache) launchAgent() {
+	if os.Getenv("LSP_ADAPTER_NO_AGENT") != "" {
+		return
+	}
+	c.startOnce.Do(func() {
+		go func() {
+			defer close(c.agentReady)
+			start := time.Now()
+			cl, err := c.startAgent()
+			if err != nil {
+				// Fetching still works through the engine, just slower - but a
+				// feature whose point is speed must not turn itself off silently.
+				// stderr is the editor's log for this language server.
+				fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
+				return
 			}
-		}
-	}()
+			trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))
+			c.agent.Store(cl)
+			if c.closing.Load() { // Close ran while we were starting up
+				if c.agent.CompareAndSwap(cl, nil) {
+					cl.Close()
+				}
+			}
+		}()
+	})
 }
 
 // cgoHint is added to the "agent unavailable" line when this binary was
