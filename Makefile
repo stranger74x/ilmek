@@ -11,7 +11,7 @@
 #                                  there). Their Go part runs in the dev
 #                                  container. Typed inside it, they say so and
 #                                  stop: nothing inside can reach the host.
-#   help, where, clean             anywhere.
+#   help, where, version, clean    anywhere.
 #
 # compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev container; that is how make
 # knows which place it is in. Anywhere else the variable is not set. To run a
@@ -32,12 +32,18 @@ FUZZTIME ?= 30s
 # The container test-live runs against: the dev container unless told otherwise.
 TARGET   ?= $(DEV_CONTAINER)
 
+# The host decides the version, because the host owns the git checkout: when a
+# command is run in the dev container for you it is told the version (see the
+# forwarding rule below), so that a build is stamped the same whatever git
+# thinks of the bind-mounted checkout from inside. -buildvcs=false is the other
+# half: Go would stamp the build from git itself, and fail the whole build
+# ("error obtaining VCS status") when git refuses the checkout.
 # Static, and the same file for the same commit (see "Install" in the README).
 # These use = and not := on purpose: they are only evaluated by the commands
 # that build, so `make help` and the host-side commands never run git or go.
 MODULE  = $(shell sed -n 's/^module //p' go.mod)
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
-GOBUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)"
+GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)"
 
 # Runs a command in the dev container, from the host. It passes the variable
 # itself, so this works even in a container made before compose.yaml set it.
@@ -57,7 +63,7 @@ FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
 WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
 
-.PHONY: help where $(DEV_COMMANDS) install test-live clean require-host require-dev-container
+.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container
 
 help: ## list the commands
 	@echo "$(WHERE)"
@@ -67,6 +73,18 @@ help: ## list the commands
 
 where: ## say whether make is in the dev container or on the host
 	@echo "$(WHERE)"
+
+version: ## show the version of this checkout, and of the lsp-adapter that is installed
+	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
+	@found=$$(command -v lsp-adapter 2>/dev/null); \
+	if [ -z "$$found" ]; then \
+		echo "installed:      none on PATH (is $(PREFIX) in your PATH?)"; \
+	else \
+		inst=$$("$$found" version 2>/dev/null | sed -E 's/^lsp-adapter //; s/ \(go[^)]*\)$$//'); \
+		echo "installed:      $$inst  ($$found)"; \
+		[ -z "$(VERSION)" ] || [ "$$inst" = "$(VERSION)" ] || echo "                ^ not the version of this checkout"; \
+		[ "$$found" = "$(PREFIX)/lsp-adapter" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a lsp-adapter"; \
+	fi
 
 # --- the places --------------------------------------------------------------
 
@@ -107,7 +125,7 @@ require-host:
 
 $(DEV_COMMANDS): require-dev-container
 	@echo "[host] running in $(DEV_CONTAINER): make $@"
-	@$(EXEC_DEV) make --no-print-directory $@ FUZZTIME=$(FUZZTIME)
+	@$(EXEC_DEV) make --no-print-directory $@ FUZZTIME=$(FUZZTIME) VERSION='$(VERSION)'
 
 endif
 
@@ -118,6 +136,7 @@ require-dev-container:
 
 install: require-host build ## [host only] build, then put the binary in PREFIX (default ~/.local/bin)
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter
+	@$(MAKE) --no-print-directory version
 
 test-live: require-host live-files ## [host only] tests against a real container: TARGET=<name>, default the dev container
 	@LSP_ADAPTER_LIVE_CONTAINER=$(TARGET) LSP_ADAPTER_LIVE_ENGINE=$(ENGINE) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
