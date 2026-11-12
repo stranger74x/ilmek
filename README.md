@@ -136,6 +136,39 @@ start in such a container, and files are fetched with `podman cp` instead -
 slower, with one line about it in the editor's log. `ldd
 ~/.local/bin/lsp-adapter` should say "not a dynamic executable".
 
+### Which version is this?
+
+`lsp-adapter version` says which build you run. `make version` puts it next to
+the checkout you are in, and `make install` ends with the same two lines, so a
+forgotten install shows at once:
+
+```
+this checkout:  v0.2.0-dev-37-g1a2b3c4
+installed:      v0.1.0  (/home/you/.local/bin/lsp-adapter)
+                ^ not the version of this checkout
+```
+
+The version comes from git tags. `v0.2.0` means exactly the commit that carries
+that tag. `v0.2.0-dev-37-g1a2b3c4` means 37 commits after the tag `v0.2.0-dev`,
+at commit `1a2b3c4`; a `-dirty` at the end means files changed and not
+committed yet. (The host works the version out and hands it to the dev
+container, so a build is stamped right even if git inside the container
+refuses the checkout.)
+
+There are two kinds of tag, both made with `git tag -a` (annotated: they carry
+a date and a message):
+
+- `vX.Y.Z` marks a state we trust: the tests pass and it has been used daily
+  for a while. It is the place to go back to if a big change goes wrong.
+- `vX.Y.Z-dev` marks where the work towards the next such state begins. Every
+  build after it says `vX.Y.Z-dev-N-g...`: "in the middle of the work towards
+  X.Y.Z". When that work is finished and trusted, it gets the plain `vX.Y.Z`.
+
+The number is 0.x while the project is unpublished: anything may change from
+one version to the next. Tags live in the repository, not in patches, so they
+are made there (`git tag -a v0.1.0 -m "..." <commit>`), and a tag is only on
+a remote after `git push --tags`.
+
 ## Day to day
 
 ```sh
