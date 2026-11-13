@@ -12,6 +12,7 @@
 #                                  container. Typed inside it, they say so and
 #                                  stop: nothing inside can reach the host.
 #   help, where, version, clean    anywhere.
+#   set-engine, dev-up, dev-down   need the host (they run the engine).
 #
 # compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev container; that is how make
 # knows which place it is in. Anywhere else the variable is not set. To run a
@@ -26,7 +27,14 @@ SHELL       := /bin/bash
 DEV_CONTAINER := lsp-adapter-dev
 CONTAINER_DIR := /workspaces/lsp-adapter
 
+# Makefile.local is not in git. `make set-engine ENGINE=docker` writes it, so
+# you say which engine you use once per checkout and never type it again.
+# Typing ENGINE=... on the command line still wins over it.
+-include Makefile.local
+
 ENGINE   ?= podman
+# The compose file of the dev container: the docker one for docker.
+COMPOSE_FILE = $(if $(filter docker,$(ENGINE)),compose.docker.yaml,compose.yaml)
 PREFIX   ?= $(HOME)/.local/bin
 FUZZTIME ?= 30s
 # The container test-live runs against: the dev container unless told otherwise.
@@ -63,16 +71,20 @@ FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
 WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
 
-.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container
+ENGINE_SAYS = engine: $(ENGINE)$(if $(wildcard Makefile.local),  (set in Makefile.local; make set-engine changes it))
+
+.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container set-engine dev-up dev-down
 
 help: ## list the commands
 	@echo "$(WHERE)"
+	@echo "$(ENGINE_SAYS)"
 	@echo "Typed on the host, the Go commands run in $(DEV_CONTAINER) for you. [host only] ones refuse to run inside it."
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
-where: ## say whether make is in the dev container or on the host
+where: ## say whether make is in the dev container or on the host, and which engine
 	@echo "$(WHERE)"
+	@echo "$(ENGINE_SAYS)"
 
 version: ## show the version of this checkout, and of the lsp-adapter that is installed
 	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
@@ -130,9 +142,21 @@ $(DEV_COMMANDS): require-dev-container
 endif
 
 require-dev-container:
-	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first ($(ENGINE) compose up -d)."; exit 1; }
+	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
 # --- only on the host --------------------------------------------------------
+
+set-engine: ## [host only] remember the engine for this checkout: make set-engine ENGINE=docker (or podman)
+	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
+	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
+	@printf '# Written by make set-engine. Not in git.\nENGINE = %s\n' "$(ENGINE)" > Makefile.local
+	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
+
+dev-up: require-host ## [host only] start the dev container (compose.yaml for podman, compose.docker.yaml for docker)
+	LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE) up -d
+
+dev-down: require-host ## [host only] stop and remove the dev container
+	LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE) down
 
 install: require-host build ## [host only] build, then put the binary in PREFIX (default ~/.local/bin)
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter

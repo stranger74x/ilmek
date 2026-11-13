@@ -3,8 +3,9 @@
 # template (see README: lsp-adapter itself stays agnostic about image
 # and tooling choices) - just how this one repo gets developed.
 #
-# Usage:
-#   podman compose up -d
+# Usage (docker: compose.docker.yaml; `make set-engine ENGINE=docker` once, then
+# `make dev-up` picks the right file for the engine):
+#   make dev-up       # same as: podman compose up -d
 #   podman exec -it lsp-adapter-dev sh -c \
 #     'go -C tools get -tool golang.org/x/tools/cmd/goimports@latest && \
 #      go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest && \

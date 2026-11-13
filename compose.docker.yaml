@@ -1,0 +1,66 @@
+# The docker version of compose.yaml: lsp-adapter's own dev environment, for
+# people who use docker instead of podman. Same container, same name, same
+# volumes - only what podman does with `keep-id` is done another way.
+#
+# NOT TESTED: written without a docker engine at hand. Treat it as a starting
+# point and fix what your docker disagrees with.
+#
+# Usage (once, to remember docker for this checkout: make set-engine ENGINE=docker):
+#   make dev-up      # picks this file when the engine is docker
+# or by hand:
+#   LSP_ADAPTER_UID=$(id -u) LSP_ADAPTER_GID=$(id -g) docker compose -f compose.docker.yaml up -d
+#
+# What differs from compose.yaml, and why:
+# - docker has no keep-id, so the container runs as your own user and group id
+#   (user:). Those two numbers come from the environment; `make dev-up` sets them.
+# - A new named volume that does not exist in the image belongs to root, and
+#   your user could not write in it. The small "volume-perms" service runs
+#   first, hands the three volumes to your user, and stops; "dev" waits for it.
+# - No x-podman block: it only matters for podman-compose.
+# - The :Z labels stay. They are for SELinux systems, and other systems ignore them.
+# - Like compose.yaml, the files that decide how this container is configured
+#   are mounted read-only inside it.
+
+services:
+  volume-perms:
+    image: docker.io/library/golang:trixie
+    user: "0:0"
+    volumes:
+      - go-pkg-cache:/go/pkg
+      - go-build-cache:/go/cache
+      - go-bin:/go/bin
+    command: ["chown", "-R", "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}", "/go/pkg", "/go/cache", "/go/bin"]
+    restart: "no"
+
+  dev:
+    image: docker.io/library/golang:trixie
+    container_name: lsp-adapter-dev
+    init: true
+    user: "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}"
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
+    environment:
+      - HOME=/tmp/developer-home
+      - GOCACHE=/go/cache
+      - LSP_ADAPTER_IN_DEV=1
+    volumes:
+      - .:/workspaces/lsp-adapter:Z
+      - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
+      - ./compose.docker.yaml:/workspaces/lsp-adapter/compose.docker.yaml:ro,Z
+      - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
+      - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
+      - ./.git/hooks:/workspaces/lsp-adapter/.git/hooks:ro,Z
+      - go-pkg-cache:/go/pkg
+      - go-build-cache:/go/cache
+      - go-bin:/go/bin
+    working_dir: /workspaces/lsp-adapter
+    entrypoint: ["/workspaces/lsp-adapter/dev-entrypoint.sh"]
+
+volumes:
+  go-pkg-cache:
+    name: global-go-pkg-cache
+  go-build-cache:
+    name: global-go-build-cache
+  go-bin:
+    name: lsp-adapter-go-bin

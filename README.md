@@ -714,8 +714,9 @@ It builds the tests and the binary they inject into the container, in the dev
 container through the engine, then runs them on the host against that same
 container. To test another container: `make test-live TARGET=<name>`. A
 failing test shows its reason and the command exits with an error. `ENGINE`
-(default `podman`) is the only other setting; the dev container's name and
-mount path are fixed at the top of the Makefile and match `compose.yaml`.
+(default `podman`, see "Which engine" below) is the only other setting; the
+dev container's name and mount path are fixed at the top of the Makefile and
+match `compose.yaml`.
 
 They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and
@@ -746,7 +747,7 @@ general-purpose template (lsp-adapter itself stays agnostic about
 image/tooling choices - see above).
 
 ```sh
-podman compose up -d
+make dev-up    # podman compose up -d (docker: see "Which engine" below)
 podman exec -it lsp-adapter-dev sh -c '
   go -C tools get -tool golang.org/x/tools/cmd/goimports@latest &&
   go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest &&
@@ -758,8 +759,24 @@ lsp-adapter run editor
 
 `compose.yaml` also sets `LSP_ADAPTER_IN_DEV=1`, which is how the Makefile
 knows it is inside this container (see "Install" above). Changing
-`compose.yaml` needs the container recreated (`podman compose down`, then
-`up -d`); `podman restart` does not apply a new environment.
+`compose.yaml` needs the container recreated (`make dev-down`, then
+`make dev-up`); `podman restart` does not apply a new environment.
+
+**Which engine.** The Makefile uses podman unless you say otherwise. To use
+docker, say it once for your copy of the repo:
+
+```sh
+make set-engine ENGINE=docker
+```
+
+This writes `Makefile.local` (it is in `.gitignore`, so it stays yours and is
+never committed), and every later `make` command uses docker without you
+typing it. `make where` shows which engine is set. For docker, `make dev-up`
+starts the dev container from `compose.docker.yaml` instead of
+`compose.yaml`: docker has no `keep-id`, so that file runs the container as
+your own user id and first hands the cache volumes to it. It is not tested
+(written without a docker engine at hand); fix what your docker disagrees
+with. Typing `ENGINE=...` on the command line still wins over the file.
 
 A few things worth knowing if you're trying to understand *why* it's
 shaped this way, not just trying to use it:
