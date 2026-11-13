@@ -228,7 +228,7 @@ func testOptions(run Runner) Options {
 		Project: "/home/u/proj",
 		Rules: []config.FormatRule{{
 			Route:   config.Route{Container: "box", Mount: "/ws/proj"},
-			Pattern: "*", Argv: []string{"fmt", "{path}"}, Timeout: 5 * time.Second,
+			Pattern: "*", Steps: [][]string{{"fmt", "{path}"}}, Timeout: 5 * time.Second,
 			Source: config.SourceProject, Section: "[box.format]",
 		}},
 		Targets: map[string]Target{"box": {Mapper: pathmap.New("/home/u/proj", "/ws/proj", "/cache"), Runner: run}},

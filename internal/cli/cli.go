@@ -637,7 +637,7 @@ func printFormatters(w io.Writer, in statusInput) error {
 			if in.All {
 				from = r.Source + "\t"
 			}
-			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, r.Container, in.State(stateOf), commandLine(r.Argv))
+			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, r.Container, in.State(stateOf), chainLine(r.Steps))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -647,6 +647,17 @@ func printFormatters(w io.Writer, in statusInput) error {
 		fmt.Fprintf(w, "\n+ %d universal formatter(s) (--all to list)\n", hidden)
 	}
 	return nil
+}
+
+// chainLine writes the commands of a formatter for people to read: one
+// command as it is, a chain with " | " between the commands, as in a shell
+// (the chain is not run by a shell: each command finishes before the next).
+func chainLine(steps [][]string) string {
+	parts := make([]string, len(steps))
+	for i, argv := range steps {
+		parts[i] = commandLine(argv)
+	}
+	return strings.Join(parts, " | ")
 }
 
 // commandLine writes a command for people to read: arguments with spaces or

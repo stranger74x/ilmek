@@ -542,6 +542,23 @@ format-timeout = "10s"            # optional; the default is 5s
   input and prints the result on standard output. `{path}` in an argument is
   the file's path inside the container. It runs in the project's directory
   inside the container.
+- **Several commands in a row** (a chain) are a list of commands, one array
+  each, in the order they run:
+
+  ```toml
+  "*.ts" = [["eslint_d", "--fix-to-stdout", "--stdin"], ["prettier", "--stdin-filepath", "{path}"]]
+  ```
+
+  Each command gets the output of the one before as its input, and the last
+  one's output is what the editor gets. It is not a shell pipe: each command
+  runs to the end before the next starts, so a slow first command is not
+  hidden, and a failing one is never missed. If any command fails (exit code,
+  not UTF-8, prints nothing for a file that has text), the whole format stops,
+  your file is left alone, and the message names which command it was ("step 2
+  of 3"). `format-timeout` is for the whole chain, not for each command, and
+  `{path}` works in every command. Write the commands over several lines if
+  they get long (trailing commas and `#` comments are fine). One command stays
+  the plain array above, and a mixture of the two forms is an error.
 - If two patterns match one file, that is an error naming both: there is no
   order, and no "more specific" to guess from. A file that no pattern matches
   is an error too.
@@ -553,7 +570,8 @@ format-timeout = "10s"            # optional; the default is 5s
 
 `lsp-adapter status` shows which formatters are in use for the project
 (`--all` adds the universal ones): the pattern, the container and whether it is
-running, and the command. If the formatters cannot be read, it shows the
+running, and the command (a chain is shown with `|` between its commands).
+If the formatters cannot be read, it shows the
 config error in full, and says none are in use until it is fixed. A misspelled
 key in a config file is named with a guess, for example `unknown key "lsp"
 ... did you mean "lsps"?`.

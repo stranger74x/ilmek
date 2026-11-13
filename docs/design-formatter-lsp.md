@@ -161,7 +161,7 @@ filename pattern and the command for it:
 The syntax is illustrative in its details, but the shape is settled. Why this
 shape and not an array of `{ target, command }` entries: it needs no inline
 tables or arrays of tables, which the parser does not read and would be the
-most error-prone thing to add; the same pattern twice in one section is the
+most error-prone thing to add (a chain needs only a list of arrays, below); the same pattern twice in one section is the
 duplicate-key error the parser already gives; and it is valid TOML, so editors
 highlight it.
 
@@ -187,10 +187,32 @@ highlight it.
   config does. What it gives up is a general pattern plus an exception for one
   kind of file; for formatters, which are normally one per language, that is
   rare.
+- **Chains.** Several formatters for one kind of file are a list of commands,
+  one array each, in the order they run:
+  `"*.ts" = [["eslint_d", "--stdin"], ["prettier", "--stdin-filepath", "{path}"]]`.
+  One command stays the plain flat array; the first element tells which form it
+  is, and a mixture is an error. Every command is a filter, text in and text
+  out: each gets the output of the one before, and the last one's output is the
+  result. They run one after the other, not at the same time. Any command that
+  fails stops the whole format and nothing is applied, and the error names the
+  command ("step 2 of 3"). `format-timeout` is for the whole chain, and each
+  command is given what is left of it. `{path}` works in every command. A command
+  with `{file}` is a filter too (section 3: the copy mode wraps an in-place tool
+  as one), so it can sit anywhere in a chain. Why this shape: a list of commands
+  in order is how tools people already use do it (conform.nvim's ordered list
+  per filetype, treefmt's ordering, pre-commit hooks, CI steps), and an array
+  of arrays is standard TOML, so editors and TOML linters still read the file.
+  Rejected: a lone `"|"` element as a separator (a made-up token, and no way to
+  pass a literal `|`); a shell string such as `sh -c "a | b"` (no fail-fast in
+  a plain `sh`, and `{path}` pasted unquoted into a script); named formatters
+  defined once and referenced by name (more concepts, more tables; it can be
+  added later without breaking a working config, if repeating a command across
+  patterns becomes a real burden).
 - Parser impact is small: a section named `X.format` belongs to container `X`
   (so a container named `*.format` is rejected, and a container whose name has
   a dot is quoted as TOML says), keys are unquoted from their quotes, and the
-  values are flat string arrays, which are already supported.
+  values are flat string arrays, which are already supported, or a list of
+  them (an array closes at its last bracket, and nothing deeper is read).
 
 **D6. The agent stays a materializer, one per session, started when needed.**
 Most sessions never need one (a diagnostics-only linter, for example). The

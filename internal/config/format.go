@@ -21,11 +21,14 @@ import (
 //	[my-project-dev.format]
 //	"*.go" = ["goimports"]
 //	"*.py" = ["black", "-q", "--stdin-filename", "{path}", "-"]
+//	"*.ts" = [["eslint_d", "--fix-to-stdout", "--stdin"], ["prettier", "--stdin-filepath", "{path}"]]
 //
 // A pattern is matched against the file's name only, never its directory, as
 // path.Match does (* ? [a-z]; no **). The command reads the text on its
 // standard input and prints the result on its standard output; "{path}" in
-// an argument is the file's path inside the container. A [x.format] table
+// an argument is the file's path inside the container. A list of commands (an
+// array of arrays) is a chain: the commands run in order, and each one gets
+// the output of the one before as its input. A [x.format] table
 // belongs to the block-form section [x], which names the container; a
 // container with formatters and no language servers says lsps = [].
 
@@ -33,13 +36,13 @@ import (
 // says otherwise (format-timeout).
 const DefaultFormatTimeout = 5 * time.Second
 
-// FormatRule says which command formats the files that Pattern matches, and
-// in which container it runs.
+// FormatRule says which commands format the files that Pattern matches, and
+// in which container they run.
 type FormatRule struct {
 	Route // the container, and where the project is mounted in it
 
 	Pattern string
-	Argv    []string
+	Steps   [][]string    // one command, or a chain of them; each is a non-empty argv
 	Timeout time.Duration // never zero
 	Source  string        // SourceProject or SourceUniversal
 	Section string        // the table it was written in, [box.format], for messages
@@ -94,7 +97,7 @@ func formatRulesFromDoc(doc Doc, source string) ([]FormatRule, error) {
 			if err := checkPattern(pattern); err != nil {
 				return nil, fmt.Errorf("%s: pattern %q: %w", table, pattern, err)
 			}
-			argv, err := parseFormatCommand(doc[name][rawKey])
+			steps, err := parseFormatSteps(doc[name][rawKey])
 			if err != nil {
 				return nil, fmt.Errorf("%s: %q: %w", table, pattern, err)
 			}
@@ -108,7 +111,7 @@ func formatRulesFromDoc(doc Doc, source string) ([]FormatRule, error) {
 			claimedBy[pattern] = table
 			out = append(out, FormatRule{
 				Route:   Route{Container: container, Mount: mount},
-				Pattern: pattern, Argv: argv, Timeout: timeout, Source: source, Section: table,
+				Pattern: pattern, Steps: steps, Timeout: timeout, Source: source, Section: table,
 			})
 		}
 	}
@@ -148,22 +151,63 @@ func checkPattern(p string) error {
 	return nil
 }
 
-// parseFormatCommand reads the command of one formatter.
-func parseFormatCommand(raw string) ([]string, error) {
-	argv, err := ParseArray(raw)
-	if err != nil {
-		return nil, fmt.Errorf("the command must be an array like [\"goimports\"]: %w", err)
-	}
-	if len(argv) == 0 || argv[0] == "" {
-		return nil, errors.New("the command is empty")
-	}
-	for _, a := range argv {
-		if strings.Contains(a, "{file}") {
-			return nil, errors.New("{file} (for formatters that only edit a file in place) is not supported yet; " +
-				"use a formatter that reads standard input")
+// parseFormatSteps reads what a pattern runs: one command, ["goimports"], or a
+// list of commands, [["goimports"], ["gofmt", "-s"]], which is a chain. The
+// first element tells which; a mixture of the two is an error, not a guess.
+func parseFormatSteps(raw string) ([][]string, error) {
+	var steps [][]string
+	if IsArrayOfArrays(raw) {
+		var err error
+		if steps, err = ParseArrays(raw); err != nil {
+			return nil, fmt.Errorf("the commands must be a list of arrays like [[\"goimports\"], [\"gofmt\", \"-s\"]]: %w", err)
+		}
+	} else {
+		argv, err := ParseArray(raw)
+		if err != nil {
+			if mixesStringsAndArrays(raw) {
+				return nil, errors.New("a command and a list of commands cannot be mixed: write either " +
+					"[\"goimports\", \"-x\"] (one command) or [[\"goimports\"], [\"gofmt\", \"-s\"]] (a chain)")
+			}
+			return nil, fmt.Errorf("the command must be an array like [\"goimports\"] (or a list of them, for a chain): %w", err)
+		}
+		if len(argv) > 0 {
+			steps = [][]string{argv}
 		}
 	}
-	return argv, nil
+	if len(steps) == 0 {
+		return nil, errors.New("the command is empty")
+	}
+	for i, argv := range steps {
+		where := ""
+		if len(steps) > 1 {
+			where = fmt.Sprintf("step %d: ", i+1)
+		}
+		if len(argv) == 0 || argv[0] == "" {
+			return nil, fmt.Errorf("%sthe command is empty", where)
+		}
+		for _, a := range argv {
+			if strings.Contains(a, "{file}") {
+				return nil, fmt.Errorf("%s{file} (for formatters that only edit a file in place) is not supported yet; "+
+					"use a formatter that reads standard input", where)
+			}
+		}
+	}
+	return steps, nil
+}
+
+// mixesStringsAndArrays reports whether the array raw has an array among its
+// elements although it started with a string.
+func mixesStringsAndArrays(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 2 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return false
+	}
+	for _, p := range splitOutsideStrings(raw[1:len(raw)-1], ',') {
+		if strings.HasPrefix(strings.TrimSpace(p), "[") {
+			return true
+		}
+	}
+	return false
 }
 
 // loadFormatFile reads the formatters of one config file, and checks the

@@ -7,10 +7,11 @@
 //	[section.name]
 //	key = "value"
 //	items = ["a", "b", "c"]   # or spread across multiple lines
+//	steps = [["a", "x"], ["b"]]   # a list of arrays, for a formatter chain
 //
 // This is intentionally not a full TOML implementation. lsp-adapter's config
 // files only ever need flat string key=value pairs (plus flat string
-// arrays) inside optional section headers, so a hand-rolled parser keeps
+// arrays, and one list of them) inside optional section headers, so a hand-rolled parser keeps
 // the binary dependency-free (no module fetch needed at build time) and
 // the file format easy to hand-edit.
 //
@@ -18,8 +19,9 @@
 // (a comma, a '#' or a ']' inside quotes is part of the string), a '#'
 // outside quotes starts a comment, and a key set twice or a section opened
 // twice is an error. What it does not: single-quoted strings, numbers,
-// nested tables, arrays of tables - a file that uses them fails loudly
-// instead of being half-understood.
+// nested tables, arrays of tables, arrays nested deeper than a list of
+// arrays - a file that uses them fails loudly instead of being
+// half-understood.
 package config
 
 import (
@@ -139,10 +141,33 @@ func stripComment(line string) string {
 	return line
 }
 
-// arrayClosed reports whether the closing bracket of an array that started
-// in s has been seen (a ']' inside a string does not count).
+// arrayClosed reports whether the array that started in s has been closed:
+// its brackets, counted outside strings, are balanced (a '[' or ']' inside a
+// string does not count). A list of arrays closes at the last bracket, not the
+// first.
 func arrayClosed(s string) bool {
-	return indexOutsideStrings(s, ']') >= 0
+	depth := 0
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[':
+			depth++
+		case c == ']':
+			depth--
+			if depth <= 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // unquoteString reads s as exactly one double-quoted string. Anything else
@@ -176,17 +201,7 @@ func ParseArray(raw string) ([]string, error) {
 	if inner == "" {
 		return nil, nil
 	}
-	// Split at commas outside strings only: an element may contain one.
-	var parts []string
-	for rest := inner; ; {
-		i := indexOutsideStrings(rest, ',')
-		if i < 0 {
-			parts = append(parts, rest)
-			break
-		}
-		parts = append(parts, rest[:i])
-		rest = rest[i+1:]
-	}
+	parts := splitOutsideStrings(inner, ',')
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
@@ -200,6 +215,76 @@ func ParseArray(raw string) ([]string, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// IsArrayOfArrays reports whether raw, an array, holds arrays ([["a"], ["b"]])
+// and not strings (["a", "b"]). The first element decides; ParseArrays and
+// ParseArray then reject a mixture.
+func IsArrayOfArrays(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "[") {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(raw[1:]), "[")
+}
+
+// ParseArrays parses a raw list of arrays, [["a", "b"], ["c"]], into its
+// arrays. As in ParseArray, a trailing comma is fine and a missing comma is an
+// error. Nothing but arrays may be in it, and they may hold only strings.
+func ParseArrays(raw string) ([][]string, error) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
+		return nil, fmt.Errorf(`expected a list of arrays like [["a"], ["b", "c"]], got %q`, raw)
+	}
+	inner := strings.TrimSpace(raw[1 : len(raw)-1])
+	if inner == "" {
+		return nil, nil
+	}
+	var out [][]string
+	for _, p := range splitOutsideStrings(inner, ',') {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue // trailing comma
+		}
+		if !strings.HasPrefix(p, "[") {
+			return nil, fmt.Errorf("expected an array like [\"a\", \"b\"] inside the list, got %s "+
+				"(a list holds arrays only, and each one needs a comma after it)", p)
+		}
+		arr, err := ParseArray(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, arr)
+	}
+	return out, nil
+}
+
+// splitOutsideStrings splits s at the commas that are in no string and in no
+// inner array: an element may contain a comma, and so may an inner array.
+func splitOutsideStrings(s string, sep byte) []string {
+	var parts []string
+	depth, start := 0, 0
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[':
+			depth++
+		case c == ']':
+			depth--
+		case c == sep && depth == 0:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
 }
 
 // Get returns the value of key in section (or "" for top-level), and

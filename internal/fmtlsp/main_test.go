@@ -12,7 +12,7 @@ import (
 func rule(container, mount, pattern string) config.FormatRule {
 	return config.FormatRule{
 		Route:   config.Route{Container: container, Mount: mount},
-		Pattern: pattern, Argv: []string{"fmt"}, Section: "[" + container + ".format]",
+		Pattern: pattern, Steps: [][]string{{"fmt"}}, Section: "[" + container + ".format]",
 	}
 }
 

@@ -382,7 +382,7 @@ func TestStampedVersionWins(t *testing.T) {
 func formatRule(pattern, source, container string, argv ...string) config.FormatRule {
 	return config.FormatRule{
 		Route:   config.Route{Container: container, Mount: "/workspaces/{name}"},
-		Pattern: pattern, Argv: argv, Source: source, Section: "[" + container + ".format]",
+		Pattern: pattern, Steps: [][]string{argv}, Source: source, Section: "[" + container + ".format]",
 	}
 }
 
@@ -453,5 +453,20 @@ func TestPrintStatusShowsAFormatterConfigError(t *testing.T) {
 func TestCommandLineQuotesWhatNeedsIt(t *testing.T) {
 	if got := commandLine([]string{"prettier", "--x", "a b", "", `q"q`}); got != `prettier --x "a b" "" "q\"q"` {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A chain is shown as the commands joined by " | ", each as it is written.
+func TestPrintStatusShowsAChainOfCommands(t *testing.T) {
+	in := statusFixture()
+	chain := formatRule("*.ts", config.SourceProject, "universal", "x")
+	chain.Steps = [][]string{{"eslint_d", "--stdin"}, {"prettier", "--stdin-filepath", "{path}"}}
+	in.Formats = []config.FormatRule{chain}
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	if r := statusRows(buf.String())["*.ts"]; !strings.HasSuffix(strings.TrimSpace(r), "eslint_d --stdin | prettier --stdin-filepath {path}") {
+		t.Errorf("the row: %q", r)
 	}
 }

@@ -51,11 +51,11 @@ func TestFormatRulesFromDoc(t *testing.T) {
 	}
 	py := got["*.py"]
 	if py.Container != "box" || py.Mount != "/ws/{name}" || py.Timeout != 10*time.Second ||
-		!reflect.DeepEqual(py.Argv, []string{"black", "-q", "--stdin-filename", "{path}", "-"}) ||
+		!reflect.DeepEqual(py.Steps, [][]string{{"black", "-q", "--stdin-filename", "{path}", "-"}}) ||
 		py.Source != SourceProject || py.Section != "[box.format]" {
 		t.Errorf("*.py: %+v", py)
 	}
-	if got["Makefile"].Pattern != "Makefile" || got["Makefile"].Argv[0] != "mkfmt" {
+	if got["Makefile"].Pattern != "Makefile" || got["Makefile"].Steps[0][0] != "mkfmt" {
 		t.Errorf("a bare key: %+v", got["Makefile"])
 	}
 	md := got["*.md"]
@@ -151,8 +151,8 @@ lsps = []
 		{"Bar.md", "abc"},
 	} {
 		got, err := FormatterFor(rs, tc.file)
-		if err != nil || got.Argv[0] != tc.want {
-			t.Errorf("%s: %v, %v; want %s", tc.file, got.Argv, err, tc.want)
+		if err != nil || got.Steps[0][0] != tc.want {
+			t.Errorf("%s: %v, %v; want %s", tc.file, got.Steps, err, tc.want)
 		}
 	}
 	// the pattern is case sensitive, matches a whole name, and never a path
@@ -263,10 +263,10 @@ lsps = ["gopls"]
 	if !reflect.DeepEqual(order, []string{"*.go", "*.py", "*.sh"}) {
 		t.Errorf("patterns %v, want them sorted", order)
 	}
-	if r := by["*.go"]; r.Argv[0] != "goimports" || r.Source != SourceProject || r.Container != "box" {
+	if r := by["*.go"]; r.Steps[0][0] != "goimports" || r.Source != SourceProject || r.Container != "box" {
 		t.Errorf("the project must win for *.go: %+v", r)
 	}
-	if r := by["*.sh"]; r.Argv[0] != "shfmt" || r.Source != SourceUniversal || r.Container != UniversalKeyword {
+	if r := by["*.sh"]; r.Steps[0][0] != "shfmt" || r.Source != SourceUniversal || r.Container != UniversalKeyword {
 		t.Errorf("*.sh: %+v", r)
 	}
 

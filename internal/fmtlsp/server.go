@@ -441,7 +441,6 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 	if !ok {
 		return nil, fail("no container %q is set up for %s", rule.Container, rule.Section)
 	}
-	name := path.Base(rule.Argv[0])
 	if doc.partial {
 		return nil, fail("the editor sent part of a change, and this formatter only understands whole files")
 	}
@@ -450,41 +449,59 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 	}
 
 	ctrPath := target.Mapper.ToContainer(hostPath)
-	argv := make([]string, len(rule.Argv))
-	for i, a := range rule.Argv {
-		argv[i] = strings.ReplaceAll(a, "{path}", ctrPath)
-	}
 
+	// The commands run one after the other, each on the output of the one
+	// before. Nothing is applied unless every one of them succeeds, and the
+	// time limit is for the whole chain.
 	start := time.Now()
-	res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, Stdin: []byte(doc.text), Timeout: rule.Timeout})
-	took := time.Since(start)
-	switch {
-	case ctx.Err() != nil: // the editor cancelled, or is gone
-		return nil, &rpcError{codeCancelled, "cancelled"}
-	case errors.Is(err, context.DeadlineExceeded):
-		return nil, fail("%s did not finish within %s and was stopped", name, rule.Timeout)
-	case err != nil:
-		return nil, fail("%s: %v", name, err)
-	case res.ExitCode != 0:
-		msg := fmt.Sprintf("%s failed (exit %d)", name, res.ExitCode)
-		if x := excerpt(res.Stderr, target.Mapper, hostPath); x != "" {
-			msg += ": " + x
+	deadline := start.Add(rule.Timeout)
+	var took time.Duration
+	text := []byte(doc.text)
+	for i, step := range rule.Steps {
+		name := path.Base(step[0])
+		if len(rule.Steps) > 1 {
+			name = fmt.Sprintf("%s (step %d of %d)", name, i+1, len(rule.Steps))
 		}
-		return nil, fail("%s", msg)
-	case !utf8.Valid(res.Stdout):
-		return nil, fail("%s printed output that is not valid UTF-8; the file was left alone", name)
-	case len(bytes.TrimSpace(res.Stdout)) == 0 && len(strings.TrimSpace(doc.text)) != 0:
-		return nil, fail("%s printed nothing for a file that has text; the file was left alone (does it read its standard input?)", name)
-	}
+		argv := make([]string, len(step))
+		for j, a := range step {
+			argv[j] = strings.ReplaceAll(a, "{path}", ctrPath)
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, fail("%s was not started: the %s for the whole format was used up", name, rule.Timeout)
+		}
 
-	diffStart := time.Now()
-	edits := linediff.Diff(doc.text, string(res.Stdout))
-	trace.Logf("formatted %s in %s (command %s, diff %s): %d edits", base,
-		time.Since(start).Round(time.Millisecond), took.Round(time.Millisecond),
-		time.Since(diffStart).Round(time.Microsecond), len(edits))
-	if len(res.Stderr) > 0 {
-		trace.Logf("%s said on stderr: %s", name, excerpt(res.Stderr, target.Mapper, hostPath))
+		stepStart := time.Now()
+		res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, Stdin: text, Timeout: remaining})
+		took += time.Since(stepStart)
+		switch {
+		case ctx.Err() != nil: // the editor cancelled, or is gone
+			return nil, &rpcError{codeCancelled, "cancelled"}
+		case errors.Is(err, context.DeadlineExceeded):
+			return nil, fail("%s did not finish within %s and was stopped", name, rule.Timeout)
+		case err != nil:
+			return nil, fail("%s: %v", name, err)
+		case res.ExitCode != 0:
+			msg := fmt.Sprintf("%s failed (exit %d)", name, res.ExitCode)
+			if x := excerpt(res.Stderr, target.Mapper, hostPath); x != "" {
+				msg += ": " + x
+			}
+			return nil, fail("%s", msg)
+		case !utf8.Valid(res.Stdout):
+			return nil, fail("%s printed output that is not valid UTF-8; the file was left alone", name)
+		case len(bytes.TrimSpace(res.Stdout)) == 0 && len(bytes.TrimSpace(text)) != 0:
+			return nil, fail("%s printed nothing for a file that has text; the file was left alone (does it read its standard input?)", name)
+		}
+		if len(res.Stderr) > 0 {
+			trace.Logf("%s said on stderr: %s", name, excerpt(res.Stderr, target.Mapper, hostPath))
+		}
+		text = res.Stdout
 	}
+	diffStart := time.Now()
+	edits := linediff.Diff(doc.text, string(text))
+	trace.Logf("formatted %s in %s (%d command(s) %s, diff %s): %d edits", base,
+		time.Since(start).Round(time.Millisecond), len(rule.Steps), took.Round(time.Millisecond),
+		time.Since(diffStart).Round(time.Microsecond), len(edits))
 	return textEdits(doc.text, edits), nil
 }
 
