@@ -42,12 +42,16 @@ Debug adapters (DAP) stay out of scope, as the README already says.
 replays it), and finds the project like this:
 
 - start from the root the editor reports (`rootUri` or `workspaceFolders`);
-- search upward for the nearest `.lsp-adapter.toml`; that file's directory is
-  the project root. The editor's root is a *language* root (for example the
+- search upward for the nearest directory that has a `.lsp-adapter.toml` or a
+  `.git` (a file counts too: worktrees, submodules); that directory is the
+  project root. The editor's root is a *language* root (for example the
   `go.mod` directory) and may be a subdirectory, so it is only the starting
-  point;
-- no file found: use the universal definitions, with the editor's root as the
-  project root. `lsp-shim up` creates a project file when there should be one;
+  point. The nearest marker wins and nothing is merged: a monorepo has one
+  file at its root, a submodule is a project of its own. A `.git` in the home
+  directory or in `/` is not a marker (it would make the whole home directory
+  the root and `up` would mount it); a `.lsp-adapter.toml` anywhere is;
+- no marker found: use the universal definitions, with the editor's root as the
+  project root. `up` creates a project file there (D9);
 - several workspace folders that resolve to different routes, a null root, or
   a folder added later that resolves differently: a loud error, because one
   server process lives in one container;
@@ -266,13 +270,22 @@ formatting for now; they get a clear message. A command that prints the
 editor-side snippet (Helix `languages.toml`, Neovim Lua, Zed JSON) from the
 config is an idea for later.
 
-**D9. The project file: `up` and `down`.** The project root is the directory
-of `.lsp-adapter.toml` (D2). `lsp-adapter up` writes the file when a project
-has none, and its first line is a marker comment. `down` deletes the file only
-if it still is exactly what `up` wrote, and refuses otherwise, so it can never
-remove something you edited. A plain empty file would give `down` no way to
-know. This does not help when the editor sends no root at all: that case is a
-loud error (D2). What `up` writes besides the marker is open (see section 5).
+**D9. The project file: `up` and `down`.** `up`, `down`, `sync` and `status`
+find the project with the same rule as the shim (D2), starting from `--project`
+or the current directory, so a command run in a subdirectory and the editor
+agree on the project and so on the container's name. A project with a `.git`
+or a `.lsp-adapter.toml` needs nothing more, and `up` writes nothing. Only for
+a directory with no marker at all, `up` writes a `.lsp-adapter.toml` after the
+container started (a failed `up` leaves nothing behind), never over an existing
+file. It holds only a comment, whose first line is a marker: an empty project
+file means "the universal definitions apply here". `down` deletes the file only
+if it still is exactly what `up` wrote, after the container stopped. A changed
+file that still has the marker line is left and `down` says so; a file without
+it (the user's own) is neither touched nor mentioned. This does not help when
+the editor sends no root at all: that case is a loud error (D2). Chosen over
+writing the marker into `.git/info/exclude`: that edits the repository's own
+metadata (a worktree keeps it elsewhere), while this needs no write in a git
+project at all.
 
 **D10. Diagnostics (linters) are out of scope.** Not worth it: formatting
 replaced command-line mode, while diagnostics replace nothing and need a
@@ -288,9 +301,11 @@ mode. A later `[X.lint]` table next to `[X.format]` would break nothing.
 
 ## 3. Read-only mounts and `copy` mode
 
-Copy mode is the command containing `{file}` (see D5). With the project
-mounted read-only, a copy cannot be written next to the original. It goes in a writable scratch directory inside the project tree, so
-formatters still find their config by walking up. Config rules that match by
+Copy mode is the command containing `{file}` (see D5). A copy cannot always be
+written next to the original (a container that mounts the project read-only,
+which `init`'s template does not: only its `.git` is read-only). It then goes
+in a writable scratch directory inside the project tree, so formatters still
+find their config by walking up. Config rules that match by
 path (for example prettier `overrides`) may then behave differently. So `copy`
 stays a rare fallback, `stdout` the default, and the scratch location a
 documented setting. The copy keeps the original extension, is deleted right
@@ -314,8 +329,6 @@ diagnostics out of scope (D10).
 
 Still open:
 
-- what `up` writes besides the marker comment (it may need nothing more if an
-  empty project file means "the universal definitions apply here");
 - the time limit's real fit: measure the formatters on real projects during
   the prototype; the limit for planting and starting the worker;
 - build with `.git` mounted read-only: does version stamping still work (it

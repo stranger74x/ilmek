@@ -162,3 +162,15 @@ services:
     volumes:
       - ${LSP_ADAPTER_PROJECT_ROOT}/.git:/workspaces/${LSP_ADAPTER_PROJECT_NAME}/.git:ro
 `
+
+// plantedProjectFile is what `lsp-adapter up` writes as .lsp-adapter.toml in a
+// directory with neither that file nor a .git above it. Its first line is the
+// marker `down` looks for, and `down` removes the file only while it is
+// exactly this text.
+const plantedProjectFile = plantedProjectFileMarker + `
+# so that this directory is found as the project. "lsp-adapter down" removes
+# this file again if you have not changed it. If you want routes of your own
+# for this project, add them below (see the README); then it stays.
+`
+
+const plantedProjectFileMarker = `# Created by "lsp-adapter up"`

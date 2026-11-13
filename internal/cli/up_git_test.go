@@ -14,7 +14,7 @@ func fakeEngine(t *testing.T, cfg string) (logFile string) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "podman")
 	logFile = filepath.Join(dir, "calls.log")
-	script := "#!/bin/sh\necho \"$*\" >> \"" + logFile + "\"\n"
+	script := "#!/bin/sh\necho \"$*\" >> \"" + logFile + "\"\n[ -z \"$FAKE_ENGINE_FAIL\" ] || exit 1\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

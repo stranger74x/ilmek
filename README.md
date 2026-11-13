@@ -34,7 +34,7 @@ invoked under (BusyBox-style argv[0] dispatch):
     gopls  -> ...
     yaml-language-server -> ...
 
-<project-root>/.lsp-adapter.toml   # project-specific override (optional)
+<project-root>/.lsp-adapter.toml   # project-specific override (optional; `up` may plant a comment-only one)
 ```
 
 `definitions.toml` and a project's `.lsp-adapter.toml` share the same
@@ -224,10 +224,32 @@ its first message, `initialize`. The shim reads that message before it
 starts the server, and then gives it to the server unchanged.
 
 The project is the nearest directory, at or above the editor's folder, that
-has a `.lsp-adapter.toml`. So an editor opened on a language root (the
-`go.mod` directory) inside a bigger project still finds the project's file.
-A folder with no such file above it is its own project, and the universal
-definitions apply.
+has a `.lsp-adapter.toml` or a `.git`. So an editor opened on a language root
+(the `go.mod` directory) inside a bigger project still finds the project, and
+a git project needs no file of ours at all. Some details:
+
+- The nearest marker wins and nothing is merged. A monorepo needs one
+  `.lsp-adapter.toml` at its root. A git submodule is a project of its own and
+  does not see its parent's file; give it its own if it needs one.
+- A `.git` in your home directory or in `/` is **not** a marker (a dotfiles
+  repository, a stray `git init`). Otherwise your whole home directory would
+  become the project, and `up` would mount it into a container. A
+  `.lsp-adapter.toml` in home still counts, since someone wrote it on purpose.
+- A folder with no marker above it is its own project, and the universal
+  definitions apply.
+
+`lsp-adapter up`, `down`, `sync` and `status` find the project the same way,
+starting from `--project` (the current directory by default). So running `up`
+in a subdirectory of a repository starts the container of the repository, the
+one the editor's shim will look for. `up` says which project it chose and why,
+for example `project: /home/you/proj (.git in /home/you/proj)`.
+
+For a directory with **no marker at all** (not a git project), `up` creates a
+`.lsp-adapter.toml` that holds only a short comment, so the editor finds the
+same project. `down` removes it again, but only while it is exactly what `up`
+wrote: if you added routes to it, it stays, and `down` says so. A file you
+wrote yourself is never touched or mentioned. In a git project `up` creates
+nothing, so git never sees a new file.
 
 What cannot be decided is an error, said in words, and nothing is started:
 the editor opened folders of different projects (one server runs in one

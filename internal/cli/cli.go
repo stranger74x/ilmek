@@ -26,6 +26,7 @@ import (
 	"lsp-adapter/internal/fmtlsp"
 	"lsp-adapter/internal/matcache"
 	"lsp-adapter/internal/naming"
+	"lsp-adapter/internal/project"
 )
 
 func Run(args []string) int {
@@ -124,19 +125,32 @@ func (f *commandFlags) parse(args []string) (string, error) {
 	return filepath.Abs(f.project)
 }
 
+// parseProject is parse, then the project that directory belongs to: the
+// nearest directory above it with a .lsp-adapter.toml or a .git (see package
+// project). The shim finds its project the same way, so a command run in a
+// subdirectory and an editor opened there agree on the project, and so on the
+// container's name.
+func (f *commandFlags) parseProject(args []string) (project.Result, error) {
+	dir, err := f.parse(args)
+	if err != nil {
+		return project.Result{}, err
+	}
+	return project.Find([]string{dir})
+}
+
 // parseProjectOnly is for commands that take nothing but --project:
 // anything left over is a mistake (a mistyped command word would otherwise
 // be silently ignored), so it is rejected.
-func parseProjectOnly(cmd string, args []string) (string, error) {
+func parseProjectOnly(cmd string, args []string) (project.Result, error) {
 	f := newFlags(cmd)
-	project, err := f.parse(args)
+	found, err := f.parseProject(args)
 	if err != nil {
-		return "", err
+		return project.Result{}, err
 	}
 	if f.NArg() > 0 {
-		return "", fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, f.Arg(0))
+		return project.Result{}, fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, f.Arg(0))
 	}
-	return project, nil
+	return found, nil
 }
 
 func noArgs(cmd string, args []string) error {
@@ -283,11 +297,11 @@ func writeIfMissing(path, content string) error {
 // are left untouched and not reported; only what actually changed is
 // printed.
 func cmdSync(args []string) error {
-	project, err := parseProjectOnly("sync", args)
+	found, err := parseProjectOnly("sync", args)
 	if err != nil {
 		return err
 	}
-	names, err := config.AllKnownBinaryNames(project)
+	names, err := config.AllKnownBinaryNames(found.Root)
 	if err != nil {
 		return err
 	}
@@ -333,10 +347,11 @@ func cmdDown(args []string) error { return cmdCompose("down", args) }
 // cmdCompose starts ("up") or stops ("down") the universal container of a
 // project.
 func cmdCompose(verb string, args []string) error {
-	project, err := parseProjectOnly(verb, args)
+	found, err := parseProjectOnly(verb, args)
 	if err != nil {
 		return err
 	}
+	project := found.Root
 	name, err := naming.UniversalContainer(project)
 	if err != nil {
 		return err
@@ -351,11 +366,64 @@ func cmdCompose(verb string, args []string) error {
 	}
 	if verb == "up" {
 		fmt.Printf("starting universal container %q for %s\n", name, project)
+		fmt.Printf("project: %s (%s)\n", project, found.Why)
 		fmt.Println(gitNote)
-		return engine.ComposeUp(files, name, project)
+		if err := engine.ComposeUp(files, name, project); err != nil {
+			return err
+		}
+		if !found.Found { // nothing marks this directory as a project yet
+			return plantProjectFile(project)
+		}
+		return nil
 	}
 	fmt.Printf("stopping universal container %q for %s\n", name, project)
-	return engine.ComposeDown(files, name, project)
+	if err := engine.ComposeDown(files, name, project); err != nil {
+		return err
+	}
+	return removePlantedProjectFile(project)
+}
+
+// plantProjectFile writes the project file `up` plants in a directory that has
+// neither a .lsp-adapter.toml nor a .git above it, so that the editor's shim
+// finds the same project. It is written after the container started, so a
+// failed up leaves nothing behind, and never over an existing file.
+func plantProjectFile(project string) error {
+	path := filepath.Join(project, config.ProjectConfigFile)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(plantedProjectFile); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Printf("created %s: it marks this directory as the project (`lsp-adapter down` removes it)\n", path)
+	return nil
+}
+
+// removePlantedProjectFile is the other half, run by down: it deletes the
+// project file only if it is exactly what up wrote, so it can never remove
+// something you edited. A file that is not ours is not mentioned at all; one
+// that is ours but was changed is left, and down says so.
+func removePlantedProjectFile(project string) error {
+	path := filepath.Join(project, config.ProjectConfigFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil // none, or not readable: nothing of ours to remove
+	}
+	switch {
+	case string(data) == plantedProjectFile:
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		fmt.Printf("removed %s (`lsp-adapter up` had created it)\n", path)
+	case strings.HasPrefix(string(data), plantedProjectFileMarker):
+		fmt.Printf("left %s in place: it was changed after `lsp-adapter up` created it\n", path)
+	}
+	return nil
 }
 
 // universalComposeFiles are the compose files for this project's universal
@@ -398,10 +466,11 @@ func cmdStatus(args []string) error {
 	all := false
 	f.BoolVar(&all, "all", false, "")
 	f.BoolVar(&all, "a", false, "")
-	project, err := f.parse(args)
+	found, err := f.parseProject(args)
 	if err != nil {
 		return err
 	}
+	project := found.Root
 	if f.NArg() > 0 {
 		return fmt.Errorf("status: unexpected argument %q (see `lsp-adapter help`)", f.Arg(0))
 	}

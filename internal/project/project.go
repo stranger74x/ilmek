@@ -1,8 +1,8 @@
 // Package project answers one question: which project is this editor session
 // in? The editor says where it was opened in its `initialize` request; the
-// project is the nearest directory above that holds a .lsp-adapter.toml, so
-// an editor opened on a language root (the go.mod directory, say) inside a
-// bigger project still finds the project's file. See D2 in
+// project is the nearest directory above that holds a .lsp-adapter.toml or a
+// .git, so an editor opened on a language root (the go.mod directory, say)
+// inside a bigger project still finds the project. See D2 in
 // docs/design-formatter-lsp.md.
 package project
 
@@ -22,6 +22,10 @@ import (
 type Result struct {
 	Root string // the project's directory on the host, absolute
 	Why  string
+	// Found is true when a marker (.lsp-adapter.toml or .git) was found at Root.
+	// False means there is none above the folder asked about, and Root is just
+	// that folder; `lsp-adapter up` then plants a project file there.
+	Found bool
 }
 
 // FromInitialize returns the folders the editor opened, from the body of its
@@ -94,9 +98,9 @@ func folderPath(uri string) (string, error) {
 }
 
 // Find decides the project for the folders an editor opened. Each folder is
-// searched upward for a .lsp-adapter.toml, and the directory that holds it is
-// the project. A folder with none above it is its own project, which uses the
-// universal definitions.
+// searched upward for the nearest directory that holds a .lsp-adapter.toml or
+// a .git (see lookup), and that directory is the project. A folder with
+// neither above it is its own project, which uses the universal definitions.
 //
 // Folders that belong to different projects are an error: one server process
 // lives in one container. So is no folder at all: there is nothing else to go
@@ -120,11 +124,24 @@ func Find(folders []string) (Result, error) {
 	return found, nil
 }
 
-// lookup searches dir and the directories above it for a project file.
+// lookup searches dir and the directories above it for the nearest project
+// marker: a regular .lsp-adapter.toml, or a .git (a directory, or a file, as in
+// a worktree or a submodule). The nearest one wins and nothing is merged, so a
+// submodule is a project of its own and does not see its parent's file. In one
+// directory the .lsp-adapter.toml is named first.
+//
+// A .git in the home directory or in / is not a marker: a stray `git init`, or
+// a dotfiles repository, there would make the whole home directory the project
+// root, and `lsp-adapter up` would mount it into a container. A
+// .lsp-adapter.toml is always one, since someone wrote it on purpose.
 func lookup(dir string) Result {
+	home := homeDir()
 	for d := dir; ; {
 		if info, err := os.Stat(filepath.Join(d, config.ProjectConfigFile)); err == nil && info.Mode().IsRegular() {
-			return Result{Root: d, Why: config.ProjectConfigFile + " in " + d}
+			return Result{Root: d, Why: config.ProjectConfigFile + " in " + d, Found: true}
+		}
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil && !isHomeOrRoot(d, home) {
+			return Result{Root: d, Why: ".git in " + d, Found: true}
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
@@ -132,5 +149,31 @@ func lookup(dir string) Result {
 		}
 		d = parent
 	}
-	return Result{Root: dir, Why: "the editor's folder (no " + config.ProjectConfigFile + " above it)"}
+	return Result{Root: dir, Why: "no " + config.ProjectConfigFile + " or .git above it, so the folder itself", Found: false}
+}
+
+// homeDir is the user's home directory, or "" when it is not known.
+func homeDir() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return h
+}
+
+// isHomeOrRoot reports whether d is the home directory or the filesystem root.
+// It compares the directories themselves, so a symlinked home is recognized.
+func isHomeOrRoot(d, home string) bool {
+	if filepath.Dir(d) == d {
+		return true
+	}
+	if home == "" {
+		return false
+	}
+	a, errA := os.Stat(d)
+	b, errB := os.Stat(home)
+	if errA == nil && errB == nil {
+		return os.SameFile(a, b)
+	}
+	return filepath.Clean(d) == filepath.Clean(home)
 }
