@@ -95,8 +95,8 @@ type Route struct {
 	// literal placeholder "{name}", replaced at resolution time (see
 	// ResolveMount) with the project directory's own basename - so the
 	// same universal container's mount path stays recognizable per
-	// project (e.g. /workspace/backend) instead of every project
-	// flattening to the same generic /workspace. Purely cosmetic/robustness
+	// project (e.g. /workspaces/backend) instead of every project
+	// flattening to the same generic /workspaces. Purely cosmetic/robustness
 	// - the H/C/R translation itself works identically either way - but it
 	// matters for editors that canonicalize file:// URIs from the LSP:
 	// a distinct mount name is one less thing that can look ambiguous.
@@ -197,7 +197,7 @@ func LoadRoot() (Root, error) {
 //     expanded forms' "container" value):
 //
 //     [universal]
-//     mount = "/workspace/{name}"
+//     mount = "/workspaces/{name}"
 //     lsps = ["yaml-language-server", "bash-language-server", "taplo"]
 //
 //   - Expanded ([binary-name] section with explicit container/mount

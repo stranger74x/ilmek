@@ -18,15 +18,15 @@ const defaultDefinitions = `# lsp-adapter universal LSP routing table.
 #
 # "{name}" in mount is replaced with the project directory's own
 # basename at resolution time, so every project gets a distinctly-named
-# mount (/workspace/backend, /workspace/frontend, ...) inside the SAME
+# mount (/workspaces/backend, /workspaces/frontend, ...) inside the SAME
 # shared universal container definition, instead of every project
 # flattening to the same generic path. Purely a robustness nicety - drop
-# it for a flat "/workspace" if you'd rather - but it costs nothing and
+# it for a flat "/workspaces" if you'd rather - but it costs nothing and
 # gives editors that canonicalize file:// URIs one less way to get
 # confused between projects.
 
 [universal]
-mount = "/workspace/{name}"
+mount = "/workspaces/{name}"
 lsps = [
   "yaml-language-server",
   "bash-language-server",
@@ -46,7 +46,7 @@ lsps = [
 #
 #   [rust-analyzer]
 #   container = "universal"
-#   mount = "/workspace/{name}"
+#   mount = "/workspaces/{name}"
 #
 # All three forms can be freely mixed in one file. A project's own
 # .lsp-adapter.toml (at its root) can define the same binary name, in
@@ -84,8 +84,8 @@ services:
     image: node:22-slim
     container_name: ${LSP_ADAPTER_CONTAINER_NAME}
     init: true
-    working_dir: /workspace/${LSP_ADAPTER_PROJECT_NAME}
+    working_dir: /workspaces/${LSP_ADAPTER_PROJECT_NAME}
     volumes:
-      - ${LSP_ADAPTER_PROJECT_ROOT}:/workspace/${LSP_ADAPTER_PROJECT_NAME}
+      - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}
     command: ["sleep", "infinity"]
 `

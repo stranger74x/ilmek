@@ -67,7 +67,7 @@ func (e Engine) composeBin() []string {
 // LSP_ADAPTER_PROJECT_ROOT for the bind-mount source.
 // LSP_ADAPTER_PROJECT_NAME (projectRoot's own basename) is injected too,
 // for compose files that mount the project under a project-named
-// subdirectory (e.g. /workspace/${LSP_ADAPTER_PROJECT_NAME}) instead of a
+// subdirectory (e.g. /workspaces/${LSP_ADAPTER_PROJECT_NAME}) instead of a
 // flat path shared by every project - this must resolve to exactly the
 // same value as Route.ResolveMount's "{name}" substitution, since both
 // sides need to agree on where the project actually ends up inside the

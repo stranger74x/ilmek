@@ -43,7 +43,7 @@ shape, and all three syntaxes below can be freely mixed:
 # block form - the normal way to list the universal environment's LSPs:
 # state the container+mount rule once, list every binary that follows it
 [universal]
-mount = "/workspace/{name}"
+mount = "/workspaces/{name}"
 lsps = [
   "yaml-language-server",
   "bash-language-server",
@@ -58,15 +58,15 @@ clangd = "my-project-dev:/src"
 # entry that needs something the other two forms can't express
 [gopls]
 container = "universal"
-mount = "/workspace/{name}"
+mount = "/workspaces/{name}"
 ```
 
 `{name}` in a `mount` value is replaced with the project directory's own
 basename at resolution time - so the same universal container definition
 gives every project a distinctly-named mount
-(`/workspace/backend`, `/workspace/frontend`, ...) instead of every
+(`/workspaces/backend`, `/workspaces/frontend`, ...) instead of every
 project flattening to the same generic path. It's optional (a plain
-`/workspace` works too) and mainly worth it for `[universal]`'s block -
+`/workspaces` works too) and mainly worth it for `[universal]`'s block -
 a project-specific container's compose.yaml usually already has one
 fixed, known bind target, so there's rarely a reason to templatize it
 there. `lsp-adapter up`/`down` inject a matching `LSP_ADAPTER_PROJECT_NAME`

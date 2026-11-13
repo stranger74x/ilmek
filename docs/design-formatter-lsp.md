@@ -144,7 +144,7 @@ next to `mount` and `lsps`, in a sub-table named `format`. Each line is a
 filename pattern and the command for it:
 
     [universal]
-    mount          = "/workspace/{name}"
+    mount          = "/workspaces/{name}"
     lsps           = ["gopls", "clangd"]
     format-timeout = "5s"                      # optional, 5s by default
 
