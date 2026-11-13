@@ -28,11 +28,18 @@ DEV_CONTAINER := lsp-adapter-dev
 CONTAINER_DIR := /workspaces/lsp-adapter
 
 # Makefile.local is not in git. `make set-engine ENGINE=docker` writes it, so
-# you say which engine you use once per checkout and never type it again.
-# Typing ENGINE=... on the command line still wins over it.
--include Makefile.local
+# you say which engine you use once per checkout and never type it again. It
+# holds one word, the engine. It is read as plain text and never run as make
+# code: it is not in git, and the project is writable from the container, so
+# anything else in it would be a way for the container to run a command on the
+# host without git showing it. Typing ENGINE=... on the command line still
+# wins over it. (Reading a file this way needs GNU make 4.2 or newer.)
+ENGINE_LOCAL := $(strip $(file < Makefile.local))
+ifneq ($(filter-out podman docker,$(ENGINE_LOCAL)),)
+$(error Makefile.local must hold just "podman" or "docker", not "$(ENGINE_LOCAL)". Delete it (rm Makefile.local); if you did not write it, look at what changed your project)
+endif
 
-ENGINE   ?= podman
+ENGINE   ?= $(if $(ENGINE_LOCAL),$(ENGINE_LOCAL),podman)
 # The compose file of the dev container: the docker one for docker.
 COMPOSE_FILE = $(if $(filter docker,$(ENGINE)),compose.docker.yaml,compose.yaml)
 PREFIX   ?= $(HOME)/.local/bin
@@ -71,7 +78,7 @@ FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
 IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
 WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
 
-ENGINE_SAYS = engine: $(ENGINE)$(if $(wildcard Makefile.local),  (set in Makefile.local; make set-engine changes it))
+ENGINE_SAYS = engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (set in Makefile.local; make set-engine changes it))
 
 .PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container set-engine dev-up dev-down
 
@@ -149,7 +156,7 @@ require-dev-container:
 set-engine: ## [host only] remember the engine for this checkout: make set-engine ENGINE=docker (or podman)
 	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
 	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
-	@printf '# Written by make set-engine. Not in git.\nENGINE = %s\n' "$(ENGINE)" > Makefile.local
+	@printf '%s\n' "$(ENGINE)" > Makefile.local
 	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
 
 dev-up: require-host ## [host only] start the dev container (compose.yaml for podman, compose.docker.yaml for docker)

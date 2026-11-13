@@ -791,9 +791,13 @@ docker, say it once for your copy of the repo:
 make set-engine ENGINE=docker
 ```
 
-This writes `Makefile.local` (it is in `.gitignore`, so it stays yours and is
-never committed), and every later `make` command uses docker without you
-typing it. `make where` shows which engine is set. For docker, `make dev-up`
+This writes `Makefile.local` with one word in it (it is in `.gitignore`, so it
+stays yours and is never committed), and every later `make` command uses
+docker without you typing it. `make` reads that file as plain text, and only
+`podman` or `docker` are accepted: the project is writable from the dev
+container and the file is not in git, so anything else in it would be a way
+to run a command on your host without git showing it. (Reading it this way
+needs GNU make 4.2 or newer.) `make where` shows which engine is set. For docker, `make dev-up`
 starts the dev container from `compose.docker.yaml` instead of
 `compose.yaml`: docker has no `keep-id`, so that file runs the container as
 your own user id and first hands the cache volumes to it. It is not tested
