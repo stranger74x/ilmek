@@ -841,12 +841,15 @@ shaped this way, not just trying to use it:
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
 - **`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`, and
-  `.git/hooks`** are mounted read-only, layered on top of the
+  the whole `.git`** are mounted read-only, layered on top of the
   read-write project mount - a compromised or just-buggy process
   inside the container shouldn't be able to modify the very files that
-  decide how it gets configured and started next time. `tools/go.mod`
-  and `tools/gopls/go.mod` are deliberately *not* locked down - those
-  are meant to be edited from inside, via `go get -tool`.
+  decide how it gets configured and started next time, or plant a git
+  hook or setting that would run on your host. Because of the read-only
+  `.git`, **git is used on the host only**: that is how this project is
+  meant to be worked on, so nothing in the container needs to commit.
+  `tools/go.mod` and `tools/gopls/go.mod` are deliberately *not* locked
+  down - those are meant to be edited from inside, via `go get -tool`.
 
 ## Not done / deliberately left out
 

@@ -50,7 +50,11 @@ services:
       - ./compose.docker.yaml:/workspaces/lsp-adapter/compose.docker.yaml:ro,Z
       - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
       - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
-      - ./.git/hooks:/workspaces/lsp-adapter/.git/hooks:ro,Z
+      # The whole .git, not only .git/hooks: a writable .git/config can point
+      # core.hooksPath somewhere else, or set core.fsmonitor, and have the
+      # host run a command the next time git is used there. Git is used on the
+      # host only, never in this container.
+      - ./.git:/workspaces/lsp-adapter/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
       - go-bin:/go/bin
