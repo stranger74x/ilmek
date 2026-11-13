@@ -50,6 +50,10 @@ services:
       - ./compose.docker.yaml:/workspaces/lsp-adapter/compose.docker.yaml:ro,Z
       - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
       - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
+      # The Makefile is run by the host (make install, make dev-up, ...), and
+      # .lsp-adapter.toml decides what runs in which container.
+      - ./Makefile:/workspaces/lsp-adapter/Makefile:ro,Z
+      - ./.lsp-adapter.toml:/workspaces/lsp-adapter/.lsp-adapter.toml:ro,Z
       # The whole .git, not only .git/hooks: a writable .git/config can point
       # core.hooksPath somewhere else, or set core.fsmonitor, and have the
       # host run a command the next time git is used there. Git is used on the

@@ -92,8 +92,8 @@ above. For a project's own container (its `compose.yaml`):
    `.git/config` can point `core.hooksPath` somewhere else). Only list files
    that exist: a mount of a missing path fails to start, or the engine creates
    it empty in your project. This repository's own `compose.yaml` is an
-   example of the pattern: it protects its compose file, its two scripts and
-   the whole `.git`.
+   example of the pattern: it protects its compose file, its two scripts, the
+   `Makefile`, `.lsp-adapter.toml` and the whole `.git`.
 4. **Read the `.lsp-adapter.toml` of a repository you did not write** before
    you run `lsp-adapter sync` or open it in the editor. It decides which
    program runs in which container.

@@ -844,8 +844,9 @@ shaped this way, not just trying to use it:
   rather than left to whatever a shell falls back to (which turned out
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
-- **`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`, and
-  the whole `.git`** are mounted read-only, layered on top of the
+- **`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`, the
+  `Makefile`, `.lsp-adapter.toml`, and the whole `.git`** are mounted
+  read-only, layered on top of the
   read-write project mount - a compromised or just-buggy process
   inside the container shouldn't be able to modify the very files that
   decide how it gets configured and started next time, or plant a git
