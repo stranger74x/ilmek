@@ -73,7 +73,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `lsp-adapter - transparent podman-exec LSP bridge
 
 Usage:
-  lsp-adapter init                          create ~/.config/lsp-adapter, default config and shims
+  lsp-adapter init    [--engine podman|docker]
+                                            create ~/.config/lsp-adapter, default config and shims
   lsp-adapter sync    [--project DIR]       create any shim missing for the declared LSPs
                                             (run after editing definitions.toml or .lsp-adapter.toml)
   lsp-adapter up      [--project DIR]       start the universal container for a project
@@ -146,7 +147,17 @@ func noArgs(cmd string, args []string) error {
 }
 
 func cmdInit(args []string) error {
-	if err := noArgs("init", args); err != nil {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // errors are reported once, by Run
+	engineFlag := fs.String("engine", "", "")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("init: %w (see `lsp-adapter help`)", err)
+	}
+	if err := noArgs("init", fs.Args()); err != nil {
+		return err
+	}
+	engine, err := initEngine(*engineFlag)
+	if err != nil {
 		return err
 	}
 	dir, err := config.Dir()
@@ -170,9 +181,9 @@ func cmdInit(args []string) error {
 		return err
 	}
 	for _, f := range []struct{ path, content string }{
-		{rootPath, defaultRootConfig},
+		{rootPath, rootConfig(engine)},
 		{defsPath, defaultDefinitions},
-		{composePath, defaultUniversalCompose},
+		{composePath, universalCompose(engine)},
 	} {
 		if err := writeIfMissing(f.path, f.content); err != nil {
 			return err
@@ -189,6 +200,34 @@ func cmdInit(args []string) error {
 	}
 	fmt.Printf("%s ready (%d shim(s) in %s)\n", dir, len(names), shimsDir)
 	return nil
+}
+
+// initEngine is the engine init writes its files for: --engine if given,
+// otherwise the one an existing config.toml already names, otherwise podman.
+// init never overwrites a file, so --engine against a config.toml that names
+// the other engine is an error and not a quiet half-change.
+func initEngine(flagValue string) (string, error) {
+	if flagValue != "" && flagValue != "podman" && flagValue != "docker" {
+		return "", fmt.Errorf("init: --engine must be podman or docker, not %q", flagValue)
+	}
+	rootPath, err := config.RootConfigPath()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(rootPath); err != nil {
+		if flagValue != "" {
+			return flagValue, nil
+		}
+		return "podman", nil
+	}
+	root, err := config.LoadRoot()
+	if err != nil {
+		return "", err
+	}
+	if flagValue != "" && flagValue != root.OCIEngine {
+		return "", fmt.Errorf("init: %s already says oci_engine = %q and init never overwrites a file; edit it (and universal-compose.yaml) yourself, or remove the files and run init again", rootPath, root.OCIEngine)
+	}
+	return root.OCIEngine, nil
 }
 
 // syncShims makes sure the shims directory (created if needed) holds a

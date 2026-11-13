@@ -3,6 +3,7 @@ package container
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,8 @@ func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
 				"LSP_ADAPTER_PROJECT_NAME=" + tc.wantProject,
 				"LSP_ADAPTER_CONTAINER_NAME=" + name,
 				"LSP_ADAPTER_PROJECT_ROOT=" + tc.root,
+				"LSP_ADAPTER_UID=" + strconv.Itoa(os.Getuid()),
+				"LSP_ADAPTER_GID=" + strconv.Itoa(os.Getgid()),
 			} {
 				if !strings.Contains(string(got), want) {
 					t.Errorf("missing %q in:\n%s", want, got)

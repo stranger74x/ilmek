@@ -1,9 +1,9 @@
 package cli
 
-const defaultRootConfig = `# lsp-adapter root config - ~/.config/lsp-adapter/config.toml
-
-oci_engine = "podman"
-`
+// rootConfig is the config.toml that init writes for engine ("podman" or "docker").
+func rootConfig(engine string) string {
+	return "# lsp-adapter root config - ~/.config/lsp-adapter/config.toml\n\noci_engine = \"" + engine + "\"\n"
+}
 
 const defaultDefinitions = `# lsp-adapter universal LSP routing table.
 # ~/.config/lsp-adapter/definitions.toml
@@ -53,14 +53,24 @@ lsps = [
 # any form, to override an entry for that project only.
 `
 
-const defaultUniversalCompose = `# lsp-adapter universal environment.
+// universalCompose is the universal-compose.yaml that init writes for engine
+// ("podman" or "docker"): the same head, then the engine's own flavour.
+func universalCompose(engine string) string {
+	if engine == "docker" {
+		return universalComposeHead + universalComposeDocker
+	}
+	return universalComposeHead + universalComposePodman
+}
+
+const universalComposeHead = `# lsp-adapter universal environment.
 # ~/.config/lsp-adapter/universal-compose.yaml
 #
-# lsp-adapter runs this with -p <computed-name>, and injects three env
+# lsp-adapter runs this with -p <computed-name>, and injects these env
 # vars you can reference here:
 #   LSP_ADAPTER_CONTAINER_NAME  - the deterministic per-project container name
 #   LSP_ADAPTER_PROJECT_ROOT    - the host project root to bind-mount
 #   LSP_ADAPTER_PROJECT_NAME    - the project root's own basename
+#   LSP_ADAPTER_UID, _GID       - your user and group id
 #
 # LSP_ADAPTER_PROJECT_NAME must land at the same place definitions.toml's
 # "{name}" placeholder resolves to (see that file's comments) - both sides
@@ -74,16 +84,50 @@ const defaultUniversalCompose = `# lsp-adapter universal environment.
 # init process as PID 1 reaps them.
 #
 # Ships as a plain, professional off-the-shelf image with no bespoke layer -
-# swap the image for whatever bundles the LSPs listed in definitions.toml,
-# and pick whatever user-namespace/user setup fits that image; lsp-adapter
-# itself has no opinion on it beyond what's needed to make the mounts
-# above line up.
+# swap the image for whatever bundles the LSPs listed in definitions.toml;
+# lsp-adapter itself has no opinion on it beyond what's needed to make the
+# mounts above line up.
+`
+
+const universalComposePodman = `#
+# This is the podman flavour. userns_mode: keep-id runs the container as your
+# own user id, so it reads your files as you. x-podman in_pod: false stops
+# podman-compose from putting the container in a pod (keep-id does not work
+# with that). Your user id has no entry in the image's /etc/passwd, so HOME is
+# pinned to /tmp instead of being left unresolved.
+
+x-podman:
+  in_pod: false
 
 services:
   universal:
     image: node:22-slim
     container_name: ${LSP_ADAPTER_CONTAINER_NAME}
     init: true
+    userns_mode: "keep-id"
+    environment:
+      HOME: /tmp
+    working_dir: /workspaces/${LSP_ADAPTER_PROJECT_NAME}
+    volumes:
+      - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}
+    command: ["sleep", "infinity"]
+`
+
+const universalComposeDocker = `#
+# This is the docker flavour. docker has no keep-id, so the container is run
+# as your own user and group id instead (lsp-adapter injects them as
+# LSP_ADAPTER_UID and LSP_ADAPTER_GID). Your user id has no entry in the
+# image's /etc/passwd, so HOME is pinned to /tmp instead of being left
+# unresolved.
+
+services:
+  universal:
+    image: node:22-slim
+    container_name: ${LSP_ADAPTER_CONTAINER_NAME}
+    init: true
+    user: "${LSP_ADAPTER_UID}:${LSP_ADAPTER_GID}"
+    environment:
+      HOME: /tmp
     working_dir: /workspaces/${LSP_ADAPTER_PROJECT_NAME}
     volumes:
       - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}

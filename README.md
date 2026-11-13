@@ -25,7 +25,7 @@ invoked under (BusyBox-style argv[0] dispatch):
 
 ```
 ~/.config/lsp-adapter/
-  config.toml              # oci_engine = "podman"
+  config.toml              # oci_engine = "podman" (or "docker")
   definitions.toml         # universal LSP routing table
   universal-compose.yaml   # compose definition for the universal environment
   shims/
@@ -101,6 +101,13 @@ plant a link outside the shims directory), and not `lsp-adapter` or
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
+
+`init` writes its files for podman. For docker, run `lsp-adapter init --engine
+docker`: it writes `oci_engine = "docker"` and a docker flavour of
+`universal-compose.yaml` (podman has `keep-id`, docker does not, so the docker
+file runs the container as your own user and group id instead). `init` never
+overwrites a file you have; once `config.toml` exists, plain `init` follows the
+engine written in it.
 
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
@@ -795,8 +802,9 @@ shaped this way, not just trying to use it:
   The simple model is the choice, so new features are built inside it.
 - No env-var expansion in `definitions.toml`/`.lsp-adapter.toml` beyond
   what's documented above.
-- Docker support exists in the code path (`oci_engine = "docker"`) but
-  has only actually been tested with podman.
+- Docker support exists in the code path (`oci_engine = "docker"`) and
+  has a template (`init --engine docker`), but has only actually been tested
+  with podman.
 - The `Content-Type` header is dropped when a message is re-framed (only
   `Content-Length` is written); in practice no implementation sends
   anything but UTF-8.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -82,7 +83,7 @@ func (e Engine) ComposeDown(composeFile, containerName, projectRoot string) erro
 }
 
 // compose runs one compose subcommand for composeFile as project
-// containerName, with the three LSP_ADAPTER_* variables the compose file
+// containerName, with the LSP_ADAPTER_* variables the compose file
 // can refer to. Up and down share it so they can never disagree about them.
 func (e Engine) compose(composeFile, containerName, projectRoot string, sub ...string) error {
 	argv := append(e.composeBin(), "-f", composeFile, "-p", containerName)
@@ -92,6 +93,10 @@ func (e Engine) compose(composeFile, containerName, projectRoot string, sub ...s
 		"LSP_ADAPTER_CONTAINER_NAME="+containerName,
 		"LSP_ADAPTER_PROJECT_ROOT="+projectRoot,
 		"LSP_ADAPTER_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
+		// For compose files that run the container as the caller (docker has
+		// no keep-id): user: "${LSP_ADAPTER_UID}:${LSP_ADAPTER_GID}".
+		"LSP_ADAPTER_UID="+strconv.Itoa(os.Getuid()),
+		"LSP_ADAPTER_GID="+strconv.Itoa(os.Getgid()),
 	)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
