@@ -422,3 +422,61 @@ func TestLoadRootRejectsWhatItWouldIgnore(t *testing.T) {
 		}
 	}
 }
+
+// A misspelled key names what it was probably meant to be. The mistake that
+// prompted this: `lsp` for `lsps` is read as the single-binary form, and the
+// error used to say only "expected container, mount".
+func TestUnknownKeyErrorsSayWhatWasProbablyMeant(t *testing.T) {
+	for name, tc := range map[string]struct {
+		src      string
+		wantAll  []string
+		wantNone []string
+	}{
+		"lsp for lsps": {
+			"[universal]\nmount = \"/w\"\nlsp = [\"gopls\"]\n",
+			[]string{`unknown key "lsp"`, `did you mean "lsps"?`, "container, mount", "lsps"}, nil},
+		"moutn for mount, in a block": {
+			"[universal]\nmount = \"/w\"\nlsps = [\"gopls\"]\nmoutn = \"/x\"\n",
+			[]string{`unknown key "moutn"`, `did you mean "mount"?`}, nil},
+		"contaner for container": {
+			"[clangd]\ncontaner = \"universal\"\nmount = \"/w\"\n",
+			[]string{`did you mean "container"?`}, nil},
+		"nothing close": {
+			"[clangd]\ncontainer = \"universal\"\nmount = \"/w\"\nbanana = \"x\"\n",
+			[]string{`unknown key "banana"`}, []string{"did you mean"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := Parse(strings.NewReader(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = routesFromDoc(doc)
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			for _, w := range tc.wantAll {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q lacks %q", err, w)
+				}
+			}
+			for _, w := range tc.wantNone {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("error %q has %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+func TestEditDistance(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		{"", "", 0}, {"lsp", "lsps", 1}, {"moutn", "mount", 2}, {"mount", "mount", 0}, {"abc", "", 3}, {"kitten", "sitting", 3},
+	} {
+		if got := editDistance(tc.a, tc.b); got != tc.want {
+			t.Errorf("editDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}

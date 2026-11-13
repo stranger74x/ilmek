@@ -551,6 +551,13 @@ format-timeout = "10s"            # optional; the default is 5s
 - Commands that only edit a file in place (`{file}`) are not supported yet, and
   say so.
 
+`lsp-adapter status` shows which formatters are in use for the project
+(`--all` adds the universal ones): the pattern, the container and whether it is
+running, and the command. If the formatters cannot be read, it shows the
+config error in full, and says none are in use until it is fixed. A misspelled
+key in a config file is named with a guess, for example `unknown key "lsp"
+... did you mean "lsps"?`.
+
 The editor needs one entry, with no arguments (Helix):
 
 ```toml

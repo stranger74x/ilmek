@@ -378,3 +378,80 @@ func TestStampedVersionWins(t *testing.T) {
 		t.Errorf("versionString() = %q", v)
 	}
 }
+
+func formatRule(pattern, source, container string, argv ...string) config.FormatRule {
+	return config.FormatRule{
+		Route:   config.Route{Container: container, Mount: "/workspaces/{name}"},
+		Pattern: pattern, Argv: argv, Source: source, Section: "[" + container + ".format]",
+	}
+}
+
+func TestPrintStatusListsTheProjectFormatters(t *testing.T) {
+	in := statusFixture()
+	in.Formats = []config.FormatRule{
+		formatRule("*.go", config.SourceProject, "proj-dev", "goimports"),
+		formatRule("*.py", config.SourceProject, "universal", "black", "-q", "--stdin-filename", "{path}", "-"),
+		formatRule("*.md", config.SourceUniversal, "universal", "prettier", "--stdin-filepath", "a b.md"),
+	}
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	rows := statusRows(out)
+	if r := rows["*.go"]; !strings.Contains(r, "proj-dev") || !strings.Contains(r, "running (pid 7)") || !strings.HasSuffix(strings.TrimSpace(r), "goimports") {
+		t.Errorf("the go row: %q", r)
+	}
+	// universal is shown with the project's own container state, not "universal"
+	if r := rows["*.py"]; !strings.Contains(r, "stopped") || !strings.Contains(r, "black -q --stdin-filename {path} -") {
+		t.Errorf("the python row: %q", r)
+	}
+	if _, listed := rows["*.md"]; listed {
+		t.Error("a universal formatter is listed without --all")
+	}
+	if !strings.Contains(out, "+ 1 universal formatter(s) (--all to list)") {
+		t.Errorf("no hidden-count line:\n%s", out)
+	}
+
+	in.All = true
+	buf.Reset()
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	if r := statusRows(buf.String())["*.md"]; !strings.Contains(r, config.SourceUniversal) || !strings.Contains(r, `prettier --stdin-filepath "a b.md"`) {
+		t.Errorf("--all: the markdown row: %q", r)
+	}
+}
+
+func TestPrintStatusSaysWhenThereAreNoFormatters(t *testing.T) {
+	var buf bytes.Buffer
+	if err := printStatus(&buf, statusFixture()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "no project-specific formatters") {
+		t.Errorf("status:\n%s", buf.String())
+	}
+}
+
+// A formatter config that is wrong is shown in full, and the routes above it
+// are still shown: status is where you look for what is wrong.
+func TestPrintStatusShowsAFormatterConfigError(t *testing.T) {
+	in := statusFixture()
+	in.FormatErr = errors.New("/home/u/proj/.lsp-adapter.toml: [proj-dev.format]: pattern \"*.go\" is written twice")
+	var buf bytes.Buffer
+	if err := printStatus(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"formatters: CONFIG ERROR", `pattern "*.go" is written twice`, "gopls"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCommandLineQuotesWhatNeedsIt(t *testing.T) {
+	if got := commandLine([]string{"prettier", "--x", "a b", "", `q"q`}); got != `prettier --x "a b" "" "q\"q"` {
+		t.Errorf("got %s", got)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -81,8 +82,9 @@ Usage:
   lsp-adapter up      [--project DIR]       start the universal container for a project
   lsp-adapter down    [--project DIR]       stop the universal container for a project
   lsp-adapter status  [--project DIR] [--all]
-                                            show the universal container and the project's own
-                                            routes; --all adds the universal fallback routes
+                                            show the universal container, the project's own
+                                            routes and formatters (or why they cannot be read);
+                                            --all adds the universal ones
   lsp-adapter run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
   lsp-adapter clean                         remove the cache of out-of-project files
                                             (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
@@ -482,6 +484,9 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A mistake in the formatters is shown by status, not allowed to hide the
+	// rest of it: status is where you look to find out what is wrong.
+	formats, formatsErr := config.LoadFormatRules(project)
 	engine, err := loadEngine()
 	if err != nil {
 		return err
@@ -513,6 +518,8 @@ func cmdStatus(args []string) error {
 		Universal: universal,
 		All:       all,
 		Routes:    routes,
+		Formats:   formats,
+		FormatErr: formatsErr,
 		ShimsDir:  shimsDir,
 		Self:      self,
 		State:     state,
@@ -528,6 +535,8 @@ type statusInput struct {
 	Universal string // computed universal container name for Project
 	All       bool   // also list the universal table's routes
 	Routes    []config.SourcedRoute
+	Formats   []config.FormatRule // the formatters found, sorted by pattern
+	FormatErr error               // why they could not be read, if they could not
 	ShimsDir  string
 	Self      string                            // path this binary's shims should point at
 	State     func(container string) string     // "running (pid N)" / "stopped"
@@ -588,7 +597,69 @@ func printStatus(w io.Writer, in statusInput) error {
 		}
 		fmt.Fprintln(w)
 	}
+	return printFormatters(w, in)
+}
+
+// printFormatters lists what formats which files: the project's own
+// formatters, and with --all the universal ones too. A formatter config that
+// cannot be read is always shown, in full: this is where to look for why a
+// format does nothing.
+func printFormatters(w io.Writer, in statusInput) error {
+	fmt.Fprintln(w)
+	if in.FormatErr != nil {
+		fmt.Fprintf(w, "formatters: CONFIG ERROR, none are in use until it is fixed:\n  %v\n", in.FormatErr)
+		return nil
+	}
+	var shown []config.FormatRule
+	hidden := 0
+	for _, r := range in.Formats {
+		if in.All || r.Source == config.SourceProject {
+			shown = append(shown, r)
+		} else {
+			hidden++
+		}
+	}
+	if len(shown) == 0 {
+		fmt.Fprintln(w, "no project-specific formatters")
+	} else {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		if in.All {
+			fmt.Fprintln(tw, "FORMATS\tFROM\tCONTAINER\tSTATE\tCOMMAND")
+		} else {
+			fmt.Fprintln(tw, "FORMATS\tCONTAINER\tSTATE\tCOMMAND")
+		}
+		for _, r := range shown {
+			stateOf := r.Container
+			if r.Container == config.UniversalKeyword {
+				stateOf = in.Universal
+			}
+			from := ""
+			if in.All {
+				from = r.Source + "\t"
+			}
+			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, r.Container, in.State(stateOf), commandLine(r.Argv))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if hidden > 0 {
+		fmt.Fprintf(w, "\n+ %d universal formatter(s) (--all to list)\n", hidden)
+	}
 	return nil
+}
+
+// commandLine writes a command for people to read: arguments with spaces or
+// quotes are quoted, the others are not.
+func commandLine(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = a
+		if a == "" || strings.ContainsAny(a, " \t\"'") {
+			parts[i] = strconv.Quote(a)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // shimState says whether the shims-dir symlink for name exists and points

@@ -25,8 +25,15 @@ const SelfName = "lsp-adapter"
 
 // checkKeys fails on any key in section that is not one of allowed. A
 // misspelled key ("moutn") would otherwise be ignored without a word, and
-// the setting it was meant to carry would quietly stay at its default.
+// the setting it was meant to carry would quietly stay at its default. Keys
+// of the other form of a section (see otherForm) are only used to guess what
+// a misspelling was meant to be: `lsp` for `lsps` must not be reported as
+// "expected container, mount", which sends you looking in the wrong place.
 func checkKeys(doc Doc, section string, allowed ...string) error {
+	return checkKeysHint(doc, section, allowed, nil)
+}
+
+func checkKeysHint(doc Doc, section string, allowed, otherForm []string) error {
 	keys := make([]string, 0, len(doc[section]))
 	for k := range doc[section] {
 		keys = append(keys, k)
@@ -37,11 +44,55 @@ func checkKeys(doc Doc, section string, allowed ...string) error {
 		for _, a := range allowed {
 			known = known || k == a
 		}
-		if !known {
-			return fmt.Errorf("unknown key %q (expected %s)", k, strings.Join(allowed, ", "))
+		if known {
+			continue
 		}
+		msg := fmt.Sprintf("unknown key %q (expected %s", k, strings.Join(allowed, ", "))
+		if len(otherForm) > 0 {
+			msg += "; or, for a block of servers, " + strings.Join(otherForm, ", ")
+		}
+		msg += ")"
+		if guess := closestKey(k, append(append([]string{}, allowed...), otherForm...)); guess != "" {
+			msg += fmt.Sprintf(" - did you mean %q?", guess)
+		}
+		return errors.New(msg)
 	}
 	return nil
+}
+
+// closestKey is the candidate that key is most likely a misspelling of, or ""
+// when none is close enough (two edits, and fewer than half the letters).
+func closestKey(key string, candidates []string) string {
+	best, bestDist := "", 3
+	for _, c := range candidates {
+		d := editDistance(key, c)
+		if d < bestDist && d*2 < len(c) {
+			best, bestDist = c, d
+		}
+	}
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b.
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
 }
 
 // checkBinaryName rejects names that cannot be a shim. The name becomes a
@@ -281,7 +332,7 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 			}
 			continue
 		}
-		if err := checkKeys(doc, name, "container", "mount"); err != nil {
+		if err := checkKeysHint(doc, name, []string{"container", "mount"}, []string{"mount", "lsps", "format-timeout"}); err != nil {
 			return nil, fmt.Errorf("[%s]: %w", name, err)
 		}
 		container, ok := doc.Get(name, "container")
