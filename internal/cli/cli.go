@@ -180,10 +180,15 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
+	gitComposePath, err := config.UniversalGitComposePath()
+	if err != nil {
+		return err
+	}
 	for _, f := range []struct{ path, content string }{
 		{rootPath, rootConfig(engine)},
 		{defsPath, defaultDefinitions},
 		{composePath, universalCompose(engine)},
+		{gitComposePath, universalComposeGit},
 	} {
 		if err := writeIfMissing(f.path, f.content); err != nil {
 			return err
@@ -336,7 +341,7 @@ func cmdCompose(verb string, args []string) error {
 	if err != nil {
 		return err
 	}
-	composePath, err := config.UniversalComposePath()
+	files, gitNote, err := universalComposeFiles(project)
 	if err != nil {
 		return err
 	}
@@ -346,10 +351,38 @@ func cmdCompose(verb string, args []string) error {
 	}
 	if verb == "up" {
 		fmt.Printf("starting universal container %q for %s\n", name, project)
-		return engine.ComposeUp(composePath, name, project)
+		fmt.Println(gitNote)
+		return engine.ComposeUp(files, name, project)
 	}
 	fmt.Printf("stopping universal container %q for %s\n", name, project)
-	return engine.ComposeDown(composePath, name, project)
+	return engine.ComposeDown(files, name, project)
+}
+
+// universalComposeFiles are the compose files for this project's universal
+// container: universal-compose.yaml, plus universal-compose.git.yaml when the
+// project has a .git (it mounts it read-only; see that file). Up and down both
+// ask here, so they cannot disagree. The note says in one line what was
+// decided. A project without a .git must still start, so that is no error.
+func universalComposeFiles(project string) (files []string, gitNote string, err error) {
+	composePath, err := config.UniversalComposePath()
+	if err != nil {
+		return nil, "", err
+	}
+	gitComposePath, err := config.UniversalGitComposePath()
+	if err != nil {
+		return nil, "", err
+	}
+	files = []string{composePath}
+	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return files, ".git: this project has none, nothing to make read-only", nil
+		}
+		return files, fmt.Sprintf(".git: cannot be read (%v), so it is not made read-only", err), nil
+	}
+	if _, err := os.Stat(gitComposePath); err != nil {
+		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (lsp-adapter init writes it)", gitComposePath), nil
+	}
+	return append(files, gitComposePath), ".git: read-only in the container", nil
 }
 
 // cmdStatus reports the universal container for the project and the

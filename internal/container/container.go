@@ -62,7 +62,8 @@ func (e Engine) composeBin() []string {
 }
 
 // ComposeUp starts (or ensures running) the service defined in
-// composeFile, using containerName as both the compose project name and
+// composeFiles (the first is the base, later ones are merged over it by the
+// compose engine), using containerName as both the compose project name and
 // the injected LSP_ADAPTER_CONTAINER_NAME so the compose file can pin
 // container_name to it, and projectRoot injected as
 // LSP_ADAPTER_PROJECT_ROOT for the bind-mount source.
@@ -73,20 +74,24 @@ func (e Engine) composeBin() []string {
 // same value as Route.ResolveMount's "{name}" substitution, since both
 // sides need to agree on where the project actually ends up inside the
 // container.
-func (e Engine) ComposeUp(composeFile, containerName, projectRoot string) error {
-	return e.compose(composeFile, containerName, projectRoot, "up", "-d")
+func (e Engine) ComposeUp(composeFiles []string, containerName, projectRoot string) error {
+	return e.compose(composeFiles, containerName, projectRoot, "up", "-d")
 }
 
 // ComposeDown tears down the compose project started by ComposeUp.
-func (e Engine) ComposeDown(composeFile, containerName, projectRoot string) error {
-	return e.compose(composeFile, containerName, projectRoot, "down")
+func (e Engine) ComposeDown(composeFiles []string, containerName, projectRoot string) error {
+	return e.compose(composeFiles, containerName, projectRoot, "down")
 }
 
-// compose runs one compose subcommand for composeFile as project
+// compose runs one compose subcommand for composeFiles as project
 // containerName, with the LSP_ADAPTER_* variables the compose file
 // can refer to. Up and down share it so they can never disagree about them.
-func (e Engine) compose(composeFile, containerName, projectRoot string, sub ...string) error {
-	argv := append(e.composeBin(), "-f", composeFile, "-p", containerName)
+func (e Engine) compose(composeFiles []string, containerName, projectRoot string, sub ...string) error {
+	argv := e.composeBin()
+	for _, f := range composeFiles { // later files add to the earlier ones
+		argv = append(argv, "-f", f)
+	}
+	argv = append(argv, "-p", containerName)
 	argv = append(argv, sub...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(),

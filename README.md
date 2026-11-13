@@ -28,6 +28,7 @@ invoked under (BusyBox-style argv[0] dispatch):
   config.toml              # oci_engine = "podman" (or "docker")
   definitions.toml         # universal LSP routing table
   universal-compose.yaml   # compose definition for the universal environment
+  universal-compose.git.yaml  # adds .git read-only, when the project has one
   shims/
     clangd -> ../../../local/bin/lsp-adapter   (or wherever you installed it)
     gopls  -> ...
@@ -72,6 +73,24 @@ fixed, known bind target, so there's rarely a reason to templatize it
 there. `lsp-adapter up`/`down` inject a matching `LSP_ADAPTER_PROJECT_NAME`
 env var (see `universal-compose.yaml`'s comments) so the compose file's
 own bind-mount target can use the exact same value.
+
+The universal container mounts the project read-write, so the tools you add to
+it can write what they need (formatters, generators, caches). Only the
+project's **`.git`** is mounted read-only. Two reasons: if anything in the
+container goes wrong your history is safe and you can roll back, and a
+writable `.git/config` or `.git/hooks` is a way for code in the container to
+get a command run on your host the next time you use git there. The idea of
+the project is that a container is a tool, not the place you live in: you
+work, with git too, on the host.
+
+The read-only `.git` lives in its own small file,
+`universal-compose.git.yaml`, which `up` (and `down`) add on top of
+`universal-compose.yaml` only when the project has a `.git`. So a project
+without one still starts, and `up` says in one line what it decided. To
+check that it works, try `touch .git/x` inside the container: it must fail.
+If you do not want this, delete the file. A project's own container (its
+`compose.yaml`) is yours to decide; protecting it is only a recommendation
+(this repo's own dev container is one example).
 
 If a name is defined in more than one form, the more explicit one wins
 (block/expanded over quick form). The same name in two different sections

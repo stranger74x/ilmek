@@ -77,6 +77,12 @@ const universalComposeHead = `# lsp-adapter universal environment.
 # are plain basename(project root), so they always agree without lsp-adapter
 # having to reconcile them itself.
 #
+# The project is mounted read-write, so the tools you add here can write what
+# they need (formatters, code generators, caches). Its .git is the exception:
+# lsp-adapter adds universal-compose.git.yaml (next to this file) on top of
+# this one when the project has a .git, and that file mounts it read-only. A
+# project without a .git starts without it.
+#
 # init: true is worth keeping: with "sleep infinity" as PID 1, nothing
 # reaps orphaned children, so anything an LSP forks and abandons (or a
 # process left behind when its podman exec client was killed - see the
@@ -132,4 +138,27 @@ services:
     volumes:
       - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}
     command: ["sleep", "infinity"]
+`
+
+// universalComposeGit is universal-compose.git.yaml, the same for every engine.
+const universalComposeGit = `# lsp-adapter: the read-only .git of the universal container.
+# ~/.config/lsp-adapter/universal-compose.git.yaml
+#
+# lsp-adapter adds this file on top of universal-compose.yaml (a second -f),
+# only when the project has a .git. A project without one starts without it:
+# a mount of a path that does not exist would make the container fail to
+# start, or have the engine create an empty .git inside your project.
+#
+# It mounts .git read-only, for two reasons: whatever goes wrong in the
+# container, your history is safe and you can roll back; and a writable
+# .git/config or .git/hooks is a way for code in the container to get a command
+# run on your HOST the next time you use git there. Work with git on the host.
+#
+# It uses the same variables as universal-compose.yaml. If you change the
+# project's mount path there, change it here too.
+
+services:
+  universal:
+    volumes:
+      - ${LSP_ADAPTER_PROJECT_ROOT}/.git:/workspaces/${LSP_ADAPTER_PROJECT_NAME}/.git:ro
 `

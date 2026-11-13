@@ -221,6 +221,10 @@ A read-only project as a whole is not workable: source-changing tools
 (`go mod tidy`, generators, formatters run by hand), build outputs the host
 needs (`make build` writes `./lsp-adapter`), and tools that write into the
 project (Rust `target/`, Node `node_modules`, Python caches, clangd's index).
+The template that `init` writes takes only the first, cheapest part of this:
+`.git` read-only, project read-write. It lives in a second compose file that
+`up`/`down` add only when the project has a `.git`, so a project without one
+still starts. The rest stays a recommendation for a project's own container.
 So the layers are:
 
 1. control-plane files read-only (above);

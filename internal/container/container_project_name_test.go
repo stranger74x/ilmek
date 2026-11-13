@@ -12,7 +12,8 @@ import (
 // container name and the project root reach the compose file the same way,
 // and only the subcommand differs.
 func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
-	const name, compose = "lsp-universal-backend-abc123", "compose.yaml"
+	const name = "lsp-universal-backend-abc123"
+	composeFiles := []string{"compose.yaml", "compose.git.yaml"}
 	for _, tc := range []struct {
 		verb        string
 		run         func(Engine, string) error
@@ -20,10 +21,10 @@ func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
 		wantSubcmd  string
 		wantProject string
 	}{
-		{"up", func(e Engine, root string) error { return e.ComposeUp(compose, name, root) },
+		{"up", func(e Engine, root string) error { return e.ComposeUp(composeFiles, name, root) },
 			"/home/user/projects/backend", "-p " + name + " up -d", "backend"},
 		// a trailing slash on the root must not leak into the basename
-		{"down", func(e Engine, root string) error { return e.ComposeDown(compose, name, root) },
+		{"down", func(e Engine, root string) error { return e.ComposeDown(composeFiles, name, root) },
 			"/home/user/projects/backend/", "-p " + name + " down", "backend"},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
@@ -44,7 +45,7 @@ func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, want := range []string{
-				"-f " + compose + " " + tc.wantSubcmd,
+				"-f compose.yaml -f compose.git.yaml " + tc.wantSubcmd,
 				"LSP_ADAPTER_PROJECT_NAME=" + tc.wantProject,
 				"LSP_ADAPTER_CONTAINER_NAME=" + name,
 				"LSP_ADAPTER_PROJECT_ROOT=" + tc.root,

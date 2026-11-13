@@ -151,6 +151,11 @@ func DefinitionsPath() (string, error) { return inDir("definitions.toml") }
 // UniversalComposePath returns ~/.config/lsp-adapter/universal-compose.yaml.
 func UniversalComposePath() (string, error) { return inDir("universal-compose.yaml") }
 
+// UniversalGitComposePath returns ~/.config/lsp-adapter/universal-compose.git.yaml:
+// the small second compose file that up/down add only for a project that has
+// a .git.
+func UniversalGitComposePath() (string, error) { return inDir("universal-compose.git.yaml") }
+
 // LoadRoot loads the top-level engine settings.
 func LoadRoot() (Root, error) {
 	path, err := RootConfigPath()
