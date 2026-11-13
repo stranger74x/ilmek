@@ -238,9 +238,9 @@ So the layers are:
 3. commands that change source or produce host-visible output run on purpose
    in a second, on-demand service with the same image and a writable mount.
 
-lsp-shim works with any of this. It recommends the layout in the README and
-a `SECURITY.md`, and `up` may later print or generate the overlay lines. No
-trust database is planned.
+lsp-shim works with any of this. It recommends the layout in `SECURITY.md`
+(written: threat model, limits, recommendations), and `up` may later print or
+generate the overlay lines. No trust database is planned.
 
 **D8. Editors.** Helix first, and prove the whole flow there before anything
 else. What was verified in the editors' docs:

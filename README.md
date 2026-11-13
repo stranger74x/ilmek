@@ -90,7 +90,7 @@ without one still starts, and `up` says in one line what it decided. To
 check that it works, try `touch .git/x` inside the container: it must fail.
 If you do not want this, delete the file. A project's own container (its
 `compose.yaml`) is yours to decide; protecting it is only a recommendation
-(this repo's own dev container is one example).
+(see `SECURITY.md`; this repo's own dev container is one example).
 
 If a name is defined in more than one form, the more explicit one wins
 (block/expanded over quick form). The same name in two different sections
