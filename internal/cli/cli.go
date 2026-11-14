@@ -137,7 +137,30 @@ func (f *commandFlags) parseProject(args []string) (project.Result, error) {
 	if err != nil {
 		return project.Result{}, err
 	}
+	// Before anything starts: a mistyped --project must not reach the engine,
+	// where a bind mount of a path that is not there is an error at best and a
+	// new directory owned by root at worst. `down` is the exception, so that a
+	// container whose project was deleted can still be stopped.
+	if f.Name() != "down" {
+		switch fi, err := os.Stat(dir); {
+		case err != nil:
+			return project.Result{}, fmt.Errorf("%s: --project %s: %s", f.Name(), dir, describePathError(err))
+		case !fi.IsDir():
+			return project.Result{}, fmt.Errorf("%s: --project %s is not a directory", f.Name(), dir)
+		}
+	}
 	return project.Find([]string{dir})
+}
+
+// describePathError says why a path cannot be used, without the path again.
+func describePathError(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "no such directory"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	}
+	return err.Error()
 }
 
 // parseProjectOnly is for commands that take nothing but --project:

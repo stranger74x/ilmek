@@ -242,7 +242,9 @@ a git project needs no file of ours at all. Some details:
   `.lsp-adapter.toml` in that folder yourself if you really mean it.
 
 `lsp-adapter up`, `down`, `sync` and `status` find the project the same way,
-starting from `--project` (the current directory by default). So running `up`
+starting from `--project` (the current directory by default; it must be an
+existing directory, checked before anything is started, except for `down`,
+which can still stop the container of a project you have deleted). So running `up`
 in a subdirectory of a repository starts the container of the repository, the
 one the editor's shim will look for. `up` says which project it chose and why,
 for example `project: /home/you/proj (.git in /home/you/proj)`.

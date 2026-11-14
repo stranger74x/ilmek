@@ -82,7 +82,7 @@ func TestParseProjectOnlyRejectsLeftovers(t *testing.T) {
 	if _, err := parseProjectOnly("up", []string{"stray"}); err == nil || !strings.Contains(err.Error(), `"stray"`) {
 		t.Fatalf("stray word: err = %v, want an unexpected-argument error", err)
 	}
-	if _, err := parseProjectOnly("up", []string{"--project", "/p"}); err != nil {
+	if _, err := parseProjectOnly("up", []string{"--project", t.TempDir()}); err != nil {
 		t.Fatalf("valid invocation rejected: %v", err)
 	}
 }

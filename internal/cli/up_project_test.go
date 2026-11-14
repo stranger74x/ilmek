@@ -245,3 +245,36 @@ func TestDownIsNeverRefusedForTheHomeDirectory(t *testing.T) {
 		t.Errorf("down in home: code %d: %s (engine calls %d)", code, errOut, engineCalls(t, logFile))
 	}
 }
+
+// A project path that is not a directory is refused before the engine is
+// touched, for every command that starts or lists something for a project.
+func TestAProjectThatIsNotADirectoryIsRefusedBeforeAnythingStarts(t *testing.T) {
+	home, cfg := projectUnderTempHome(t)
+	logFile := fakeEngine(t, cfg)
+	work := mustMkdir(t, filepath.Join(home, "work"))
+	file := filepath.Join(work, "afile")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(work, "typo")
+
+	for _, cmd := range []string{"up", "status", "sync"} {
+		for path, want := range map[string]string{missing: "no such directory", file: "is not a directory"} {
+			code, _, errOut := runCLI(t, cmd, "--project", path)
+			if code == 0 || !strings.Contains(errOut, cmd+": --project "+path) || !strings.Contains(errOut, want) {
+				t.Errorf("%s --project %s: code %d, stderr %q, want %q", cmd, path, code, errOut, want)
+			}
+		}
+	}
+	if n := engineCalls(t, logFile); n != 0 {
+		t.Errorf("the engine was called %d times for projects that do not exist", n)
+	}
+	if exists(missing) || exists(filepath.Join(file, config.ProjectConfigFile)) {
+		t.Error("something was created for a project that does not exist")
+	}
+
+	// down is the exception: a container whose project is gone must be stoppable
+	if code, _, errOut := runCLI(t, "down", "--project", missing); code != 0 || engineCalls(t, logFile) != 1 {
+		t.Errorf("down for a deleted project: code %d: %s (engine calls %d)", code, errOut, engineCalls(t, logFile))
+	}
+}
