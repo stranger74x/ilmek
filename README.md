@@ -592,6 +592,8 @@ format-timeout = "10s"            # optional; the default is 5s
   - The tool is given the copy's path where `{file}` is, reads nothing on its
     standard input, and what it prints on its standard output is ignored. Its
     exit code and standard error are used as for any command.
+  - The copy is readable by its owner only (mode 600), since it can hold an
+    unsaved buffer with something in it that is not on disk anywhere else.
   - There is no fallback. If the directory is not writable (a read-only
     mount), the format fails and says so, because a copy in `/tmp` would not
     find your project's config and the result would differ without a word.

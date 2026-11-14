@@ -119,6 +119,16 @@ func TestThePrefixCanBeIgnoredWithoutIgnoringTheProjectFile(t *testing.T) {
 	}
 }
 
+// The copy can hold an unsaved buffer: only its owner may read it.
+func TestTheCopyIsReadableByItsOwnerOnly(t *testing.T) {
+	useScratchList(t)
+	dir := t.TempDir()
+	st, exit, out, _, msg := runOnCopy(t, filepath.Join(dir, "a.env"), "TOKEN=x\n", 5*time.Second, "sh", "-c", `stat -c %a "$1" >"$1"`, "sh", "{file}")
+	if st != statusOK || exit != 0 || string(out) != "600\n" {
+		t.Errorf("status %d, exit %d, mode %q, %s", st, exit, out, msg)
+	}
+}
+
 func TestTheCommandRunsInTheGivenDirectoryAndReadsNothing(t *testing.T) {
 	useScratchList(t)
 	dir := t.TempDir()

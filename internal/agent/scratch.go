@@ -70,7 +70,9 @@ func createScratch(copyOf string, data []byte) (path string, release func(), err
 		id := hex.EncodeToString(rnd[:])
 		path = filepath.Join(dir, ScratchPrefix+id+"-"+base)
 		marker := listScratch(id, path)
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+		// Readable by its owner only: the text may be an unsaved buffer, with
+		// something in it that is not on disk anywhere else.
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			unlistScratch(marker)
 			continue

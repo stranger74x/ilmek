@@ -343,7 +343,8 @@ mode (its default name is `.conform.$RANDOM.$FILENAME`).
   part so that concurrent formats of one file never meet; the file's own name
   last so the extension is kept. Not kept: an exact name, so rules keyed on
   `Dockerfile` or `Makefile` do not match, which is documented.
-- Created exclusively and without following links. Read back only if it is
+- Created exclusively, without following links, and readable by its owner only
+  (it may be an unsaved buffer). Read back only if it is
   still a plain file (a command that swapped it for a link is told so, and the
   link is not followed), within the size limit. The tool's own standard output
   is ignored.
