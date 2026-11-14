@@ -12,8 +12,14 @@ import (
 // Request is one formatter run: a command (never a shell string), where to
 // run it, what it reads on its standard input, and how long it may take.
 type Request struct {
-	Argv    []string
-	Dir     string
+	Argv []string
+	Dir  string
+	// CopyOf is empty for a command that reads its standard input. For a
+	// command that edits a file in place it is the container path of the real
+	// file: Stdin is the new text of it, "{file}" in Argv is the path of a
+	// temporary copy that the container-side helper makes next to it, and the
+	// result's Stdout is that copy after the command.
+	CopyOf  string
 	Stdin   []byte
 	Timeout time.Duration
 }
@@ -40,7 +46,7 @@ type AgentRunner struct {
 }
 
 func (r AgentRunner) Run(ctx context.Context, req Request) (Result, error) {
-	res, err := r.Sup.Run(ctx, agent.RunRequest{Argv: req.Argv, Dir: req.Dir, Stdin: req.Stdin, Timeout: req.Timeout})
+	res, err := r.Sup.Run(ctx, agent.RunRequest{Argv: req.Argv, Dir: req.Dir, CopyOf: req.CopyOf, Stdin: req.Stdin, Timeout: req.Timeout})
 	switch {
 	case err != nil:
 		return Result{}, err

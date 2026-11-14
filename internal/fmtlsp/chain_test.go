@@ -21,6 +21,8 @@ func chainRunner(sleep time.Duration) *fakeRunner {
 			return Result{ExitCode: 3, Stderr: []byte("/ws/proj/main.go:1:1: no good\n")}, nil
 		case "nothing":
 			return Result{}, nil
+		case "edit": // an in-place tool: the helper hands back the copy as the output
+			return Result{Stdout: append(append([]byte(nil), r.Stdin...), "edited\n"...)}, nil
 		}
 		panic("unknown fake tool " + r.Argv[0])
 	}}
@@ -118,5 +120,31 @@ func TestSingleCommandMessagesHaveNoStep(t *testing.T) {
 	r := s.wait(s.startFormat(mainGo))
 	if r.Error == nil || !strings.Contains(r.Error.Message, "fail failed (exit 3)") || strings.Contains(r.Error.Message, "step") {
 		t.Errorf("error %+v", r.Error)
+	}
+}
+
+// A command with {file} asks the helper for a temporary copy of the file it is
+// formatting. The host does not fill the placeholder in: only the helper
+// knows the copy's path. A command without it reads standard input as before.
+// It is a step like any other, so it can be anywhere in a chain.
+func TestAFileCommandIsOneStepOfAChain(t *testing.T) {
+	run := chainRunner(0)
+	s := startServer(t, chainOptions(run, []string{"up"}, []string{"edit", "-i", "{file}", "--also={path}"}, []string{"bang"}))
+	s.open(mainGo, "abc\n")
+	got := edits(t, s.wait(s.startFormat(mainGo)))
+	if a := applyLSP(t, "abc\n", got); a != "ABC\nedited!\n" {
+		t.Errorf("applied: %q", a)
+	}
+	if len(run.calls) != 3 {
+		t.Fatalf("%d commands ran, want 3", len(run.calls))
+	}
+	for i, wantCopy := range []string{"", "/ws/proj/main.go", ""} {
+		if run.calls[i].CopyOf != wantCopy {
+			t.Errorf("command %d: CopyOf %q, want %q", i+1, run.calls[i].CopyOf, wantCopy)
+		}
+	}
+	// {file} is left for the helper; {path} is the real file's path, filled in here
+	if a := run.calls[1].Argv; a[2] != "{file}" || a[3] != "--also=/ws/proj/main.go" {
+		t.Errorf("the second command's argv: %q", a)
 	}
 }

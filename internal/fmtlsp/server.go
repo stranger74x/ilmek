@@ -463,8 +463,12 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 			name = fmt.Sprintf("%s (step %d of %d)", name, i+1, len(rule.Steps))
 		}
 		argv := make([]string, len(step))
+		copyOf := ""
 		for j, a := range step {
 			argv[j] = strings.ReplaceAll(a, "{path}", ctrPath)
+			if j > 0 && strings.Contains(a, "{file}") {
+				copyOf = ctrPath // a command that edits a file in place: the helper makes the copy
+			}
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -472,7 +476,7 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		}
 
 		stepStart := time.Now()
-		res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, Stdin: text, Timeout: remaining})
+		res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, CopyOf: copyOf, Stdin: text, Timeout: remaining})
 		took += time.Since(stepStart)
 		switch {
 		case ctx.Err() != nil: // the editor cancelled, or is gone

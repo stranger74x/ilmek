@@ -90,20 +90,22 @@ func TestParseFormatSteps(t *testing.T) {
 		want [][]string
 		err  string
 	}{
-		"one command":             {`["goimports"]`, [][]string{{"goimports"}}, ""},
-		"one command with args":   {`["black", "-q", "-"]`, [][]string{{"black", "-q", "-"}}, ""},
-		"a chain":                 {`[["goimports"], ["gofmt", "-s"]]`, [][]string{{"goimports"}, {"gofmt", "-s"}}, ""},
-		"a chain of one":          {`[["goimports"]]`, [][]string{{"goimports"}}, ""},
-		"nothing":                 {`[]`, nil, "the command is empty"},
-		"an empty first command":  {`[[]]`, nil, "the command is empty"},
-		"an empty second command": {`[["a"], []]`, nil, "step 2: the command is empty"},
-		"an empty name":           {`[["a"], [""]]`, nil, "step 2: the command is empty"},
-		"strings and arrays":      {`["a", ["b"]]`, nil, "cannot be mixed"},
-		"arrays and strings":      {`[["a"], "b"]`, nil, "the commands must be a list of arrays"},
-		"a string, then arrays":   {`["a", ["b"], ["c"]]`, nil, "cannot be mixed"},
-		"a bare string":           {`"goimports"`, nil, "the command must be an array"},
-		"{file} in step 2":        {`[["a"], ["b", "{file}"]]`, nil, "step 2: {file}"},
-		"{file} in a single one":  {`["b", "{file}"]`, nil, "{file} (for formatters"},
+		"one command":               {`["goimports"]`, [][]string{{"goimports"}}, ""},
+		"one command with args":     {`["black", "-q", "-"]`, [][]string{{"black", "-q", "-"}}, ""},
+		"a chain":                   {`[["goimports"], ["gofmt", "-s"]]`, [][]string{{"goimports"}, {"gofmt", "-s"}}, ""},
+		"a chain of one":            {`[["goimports"]]`, [][]string{{"goimports"}}, ""},
+		"nothing":                   {`[]`, nil, "the command is empty"},
+		"an empty first command":    {`[[]]`, nil, "the command is empty"},
+		"an empty second command":   {`[["a"], []]`, nil, "step 2: the command is empty"},
+		"an empty name":             {`[["a"], [""]]`, nil, "step 2: the command is empty"},
+		"strings and arrays":        {`["a", ["b"]]`, nil, "cannot be mixed"},
+		"arrays and strings":        {`[["a"], "b"]`, nil, "the commands must be a list of arrays"},
+		"a string, then arrays":     {`["a", ["b"], ["c"]]`, nil, "cannot be mixed"},
+		"a bare string":             {`"goimports"`, nil, "the command must be an array"},
+		"{file} in step 2":          {`[["a"], ["b", "-i", "{file}"]]`, [][]string{{"a"}, {"b", "-i", "{file}"}}, ""},
+		"{file} in a single one":    {`["b", "{file}"]`, [][]string{{"b", "{file}"}}, ""},
+		"{file} inside an argument": {`["b", "--out={file}"]`, [][]string{{"b", "--out={file}"}}, ""},
+		"{file} as the command":     {`[["a"], ["{file}"]]`, nil, "step 2: the command itself cannot be {file}"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := parseFormatSteps(tc.raw)

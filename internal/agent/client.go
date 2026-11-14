@@ -330,6 +330,7 @@ func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
 type RunRequest struct {
 	Argv    []string      // the command and its arguments; no shell is involved
 	Dir     string        // the working directory, an absolute path in the container
+	CopyOf  string        // "", or the absolute path of the file Stdin is a new text of (see scratch.go)
 	Stdin   []byte        // what the command reads on its standard input
 	Timeout time.Duration // how long it may run, at most 10 minutes
 }
@@ -356,7 +357,13 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 	case int64(len(r.Stdin)) > MaxFileBytes:
 		return RunResult{}, &CommandError{Msg: fmt.Sprintf("%d bytes of input, over the %d byte limit", len(r.Stdin), MaxFileBytes)}
 	}
-	body := encodeRun(runSpec{Timeout: r.Timeout, Dir: r.Dir, Argv: r.Argv, Stdin: r.Stdin})
+	switch {
+	case r.CopyOf != "" && r.CopyOf[0] != '/':
+		return RunResult{}, &CommandError{Msg: fmt.Sprintf("the file %q is not an absolute path", r.CopyOf)}
+	case r.CopyOf != "" && !anyArgHasFile(r.Argv[1:]):
+		return RunResult{}, &CommandError{Msg: "a run on a copy of a file needs " + filePlaceholder + " in an argument"}
+	}
+	body := encodeRun(runSpec{Timeout: r.Timeout, Dir: r.Dir, CopyOf: r.CopyOf, Argv: r.Argv, Stdin: r.Stdin})
 	id, cl, err := c.send(kindRun, body, maxRunResult, r.Timeout+RunGrace)
 	if err != nil {
 		return RunResult{}, err

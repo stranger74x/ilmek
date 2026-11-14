@@ -28,7 +28,9 @@ import (
 // standard input and prints the result on its standard output; "{path}" in
 // an argument is the file's path inside the container. A list of commands (an
 // array of arrays) is a chain: the commands run in order, and each one gets
-// the output of the one before as its input. A [x.format] table
+// the output of the one before as its input. A command that only edits a file
+// in place has "{file}" in an argument instead: it is given a temporary copy
+// of the text, and what the command leaves in the copy is its output. A [x.format] table
 // belongs to the block-form section [x], which names the container; a
 // container with formatters and no language servers says lsps = [].
 
@@ -185,11 +187,8 @@ func parseFormatSteps(raw string) ([][]string, error) {
 		if len(argv) == 0 || argv[0] == "" {
 			return nil, fmt.Errorf("%sthe command is empty", where)
 		}
-		for _, a := range argv {
-			if strings.Contains(a, "{file}") {
-				return nil, fmt.Errorf("%s{file} (for formatters that only edit a file in place) is not supported yet; "+
-					"use a formatter that reads standard input", where)
-			}
+		if strings.Contains(argv[0], "{file}") {
+			return nil, fmt.Errorf("%sthe command itself cannot be {file}: it is the place of the file in an argument", where)
 		}
 	}
 	return steps, nil

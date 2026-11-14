@@ -3,6 +3,7 @@ package fmtlsp
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -525,7 +526,7 @@ func TestEndToEndSetupErrors(t *testing.T) {
 		{"no formatters configured", "[box]\nmount = \"/ws\"\nlsps = [\"gopls\"]\n", nil, "no formatters are configured"},
 		{"no config at all", "", nil, "no formatters are configured"},
 		{"a mistake in the formatters", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"src/*.go\" = [\"x\"]\n", nil, `no "/"`},
-		{"a formatter that is run in place", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"fmt\", \"{file}\"]\n", nil, "{file}"},
+		{"a command that is {file} itself", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"{file}\"]\n", nil, "{file}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t, true)
@@ -556,5 +557,59 @@ func TestEndToEndSetupErrors(t *testing.T) {
 				t.Errorf("not in the server's log: %q", p.errOut)
 			}
 		})
+	}
+}
+
+// A formatter that only edits a file in place, through the whole path: the
+// helper makes a copy next to the real file, `sed -i` edits the copy, the
+// result is what the editor gets, and nothing is left in the project.
+func TestEndToEndAFormatterThatEditsInPlace(t *testing.T) {
+	w := newWorld(t, true)
+	w.config("", `"*.go" = ["sed", "-i", "-e", "s/[[:space:]]*$//", "{file}"]`)
+	if err := os.MkdirAll(filepath.Join(w.project, "pkg", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := "the saved text, which the editor's buffer has moved on from   \n"
+	for _, f := range []string{"main.go", "pkg/sub/util.go"} {
+		if err := os.WriteFile(filepath.Join(w.project, f), []byte(saved), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := w.start()
+	p.handshake()
+
+	text := "package main   \n\nfunc main() {}\t\n"
+	got := edits(t, p.format("main.go", text))
+	if a := applyLSP(t, text, got); a != "package main\n\nfunc main() {}\n" {
+		t.Errorf("applied: %q", a)
+	}
+	// a file in a subdirectory: the copy is next to it, and the result is the same
+	p.change(w.uri("pkg/sub/util.go"), 0, "x   \n")
+	got = edits(t, p.format("pkg/sub/util.go", "x   \n"))
+	if a := applyLSP(t, "x   \n", got); a != "x\n" {
+		t.Errorf("a file in a subdirectory: applied %q", a)
+	}
+
+	p.shutdown()
+	if c := p.end(5 * time.Second); c != 0 {
+		t.Errorf("exit code %d (stderr: %s)", c, p.errOut)
+	}
+	// the files on disk are as they were saved, and no copy is left anywhere
+	err := filepath.WalkDir(w.project, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(d.Name(), agent.ScratchPrefix) {
+			t.Errorf("a temporary copy was left: %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"main.go", "pkg/sub/util.go"} {
+		if data, _ := os.ReadFile(filepath.Join(w.project, f)); string(data) != saved {
+			t.Errorf("%s on disk was changed: %q", f, data)
+		}
 	}
 }

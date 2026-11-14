@@ -7,8 +7,7 @@ from `initialize` (`internal/project`), the formatters in the config
 (`[container.format]`, in `internal/config`), the helper in the container that
 runs the commands (`internal/agent`, with its launcher and supervisor), and the
 removal of command-line mode together with the project root variable (see D2).
-Left: the `{file}` mode for formatters that edit a file in place (part of D5),
-the lazy start of the agent of an LSP session (step 4), and step 6. Where
+Left: nothing of the planned steps. `{file}` mode, the lazy agent start and step 6 are done. Where
 something is only a proposed default, or still has to be checked, it says so
 (see "Open questions"). Everything else is settled.
 
@@ -173,8 +172,8 @@ highlight it.
   the buffer goes to stdin and the result comes from stdout. `{path}` is the
   file's real path in the container, for tools that pick a language or config
   from the path (`--stdin-filepath {path}`). `{file}` is the path of a writable
-  copy the wrapper makes; the tool edits it in place, and the wrapper reads it
-  back as the result (copy mode, see section 3).
+  copy the helper makes next to the real file; the tool edits it in place, and
+  the helper reads it back as the result (copy mode, see section 3).
 - The working directory is the project root inside the container.
 - Settled rules: the same pattern twice in one file is an error; a project
   entry beats a universal one; two containers claiming the same pattern in one
@@ -321,18 +320,50 @@ only, one file, whole-line ranges, a regex with named groups for gcc-like
 output, a severity map, old results cleared on every run, no project-wide
 mode. A later `[X.lint]` table next to `[X.format]` would break nothing.
 
-## 3. Read-only mounts and `copy` mode
+## 3. Copy mode (`{file}`)
 
-Copy mode is the command containing `{file}` (see D5). A copy cannot always be
-written next to the original (a container that mounts the project read-only,
-which `init`'s template does not: only its `.git` is read-only). It then goes
-in a writable scratch directory inside the project tree, so formatters still
-find their config by walking up. Config rules that match by
-path (for example prettier `overrides`) may then behave differently. So `copy`
-stays a rare fallback, `stdout` the default, and the scratch location a
-documented setting. The copy keeps the original extension, is deleted right
-after each format, and leftovers are swept when a session starts. `up` can
-add the pattern to `.git/info/exclude`.
+Copy mode is the command containing `{file}` (see D5): the in-place tool is
+wrapped so that it looks like every other command, text in and text out. The
+container-side helper does it, in one request (the run request has a
+"copy of" field; the agent protocol is v3).
+
+Where the copy goes decides how reliable the format is. Tools find their
+configuration (`.prettierrc`, `pyproject.toml`, a nested `.editorconfig`, a
+nested `go.mod`) and apply path rules by walking up from the file they are
+given, so the copy must be where the real file is. The first idea here was a
+scratch directory at the project root; it was dropped, because a nested config
+would not be found and the tool would behave differently on the copy than on
+the real file, without a word. The copy is therefore a hidden file **next to the
+real one**, which is also what conform.nvim does for formatters without a stdin
+mode (its default name is `.conform.$RANDOM.$FILENAME`).
+
+- Name: `.lsp-adapter-tmp-<32 hex digits>-<name of the file>`. A fixed prefix
+  so that a project that uses the tool can list `.lsp-adapter-tmp-*` in its
+  `.gitignore` (the dash keeps it from matching `.lsp-adapter.toml`); a random
+  part so that concurrent formats of one file never meet; the file's own name
+  last so the extension is kept. Not kept: an exact name, so rules keyed on
+  `Dockerfile` or `Makefile` do not match, which is documented.
+- Created exclusively and without following links. Read back only if it is
+  still a plain file (a command that swapped it for a link is told so, and the
+  link is not followed), within the size limit. The tool's own standard output
+  is ignored.
+- No fallback to another directory. Where the copy cannot be made (a read-only
+  mount, a missing directory), the format fails with the reason. Predictable
+  beats best-effort: a copy in `/tmp` would not find the project's config and the
+  result would differ without a word. The universal template mounts the
+  project read-write, so this only concerns a project's own container that
+  mounts it read-only.
+- Removed after every run however it ended (success, failure, timeout, cancel).
+  Each copy is noted before it is made, in a list in the container's `/tmp`
+  (one note per copy under a directory named for the helper's process id).
+  A helper that starts sweeps the notes of helpers that are gone, removing
+  only a plain file with the prefix, and leaves a running helper's copies
+  alone. Failing to write a note does not fail the format.
+- The host does not fill `{file}` in: only the helper knows the copy's path.
+  `{path}` is still the real file's path, filled in by the host.
+- What cannot be helped: a tool that leaves backup files next to its target,
+  and the few milliseconds in which the copy exists (a file watcher can see
+  it; a `.gitignore` line keeps git from showing it).
 
 ## 4. Not changing, not doing
 
@@ -372,7 +403,7 @@ Still open:
 2. Root from `initialize` (D2). `run` becomes optional.
 3. The formatter LSP and the worker (D3, D4, D5), with live tests: a format
    round trip, a stopped container, a killed worker, a failing formatter.
-   (Done, except `{file}`; two patterns matching one file is an error, with
+   (Done, including `{file}`; two patterns matching one file is an error, with
    no precedence rule: the safe start, since it can be relaxed later without
    changing what any working config does.)
 4. Lazy agent start (D6).

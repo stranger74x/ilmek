@@ -23,12 +23,13 @@ func TestRunRequestRoundTrip(t *testing.T) {
 		{Timeout: 5 * time.Second, Dir: "/ws/proj", Argv: []string{"goimports"}, Stdin: []byte("package main\n")},
 		{Timeout: 250 * time.Millisecond, Dir: "/", Argv: []string{"black", "-q", "--stdin-filename", "/ws/ünï cödé.py", "-"}},
 		{Timeout: time.Second, Dir: "/x", Argv: []string{"a", "", "b"}, Stdin: []byte{0, 1, 2, 0xff, '\n', 0}},
+		{Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/pkg/ünï.go", Argv: []string{"fmt", "-w", "{file}"}, Stdin: []byte("package x\n")},
 	} {
 		got, err := decodeRun(encodeRun(in))
 		if err != nil {
 			t.Fatalf("%+v: %v", in, err)
 		}
-		if got.Timeout != in.Timeout || got.Dir != in.Dir || !reflect.DeepEqual(got.Argv, in.Argv) || !bytes.Equal(got.Stdin, in.Stdin) {
+		if got.Timeout != in.Timeout || got.Dir != in.Dir || got.CopyOf != in.CopyOf || !reflect.DeepEqual(got.Argv, in.Argv) || !bytes.Equal(got.Stdin, in.Stdin) {
 			t.Errorf("got %+v, want %+v", got, in)
 		}
 	}
@@ -46,7 +47,11 @@ func TestDecodeRunRejectsWhatIsWrong(t *testing.T) {
 		"too many arguments": {Timeout: time.Second, Dir: "/ws", Argv: make([]string, maxArgs+1)},
 		"an argument too long": {Timeout: time.Second, Dir: "/ws",
 			Argv: []string{"fmt", strings.Repeat("a", maxArgLen+1)}},
-		"a dir too long": {Timeout: time.Second, Dir: "/" + strings.Repeat("a", maxPathLen), Argv: []string{"fmt"}},
+		"a dir too long":             {Timeout: time.Second, Dir: "/" + strings.Repeat("a", maxPathLen), Argv: []string{"fmt"}},
+		"a relative file to copy":    {Timeout: time.Second, Dir: "/ws", CopyOf: "pkg/a.go", Argv: []string{"fmt", "{file}"}},
+		"a copy with no {file}":      {Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/a.go", Argv: []string{"fmt", "-w"}},
+		"{file} only as the command": {Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/a.go", Argv: []string{"{file}"}},
+		"a file path too long":       {Timeout: time.Second, Dir: "/ws", CopyOf: "/" + strings.Repeat("a", maxPathLen), Argv: []string{"fmt", "{file}"}},
 	} {
 		if spec.Argv != nil && spec.Argv[0] == "" && name == "too many arguments" {
 			spec.Argv[0] = "fmt"
@@ -498,4 +503,32 @@ func TestOversizedRequestBodyIsBrokenFraming(t *testing.T) {
 		t.Error("Serve accepted an empty run body")
 	}
 	_ = fmt.Sprint
+}
+
+// A whole request with a file to copy, through the helper's real loop and over
+// its wire format: the command edits the copy in place, and what comes back is
+// the copy.
+func TestRunOnACopyOverTheWire(t *testing.T) {
+	useScratchList(t)
+	dir := t.TempDir()
+	h := startHelper(t)
+	h.run(7, runSpec{Timeout: 5 * time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"),
+		Argv: []string{"sh", "-c", `printf '// edited\n' >>"$1"`, "sh", "{file}"}, Stdin: []byte("package main\n")})
+	id, status, payload := h.next()
+	exit, out, _, err := decodeRunResult(payload)
+	if id != 7 || status != statusOK || err != nil || exit != 0 || string(out) != "package main\n// edited\n" {
+		t.Errorf("(%d, %d): exit %d, stdout %q, %v", id, status, exit, out, err)
+	}
+	if got := names(t, dir); len(got) != 0 {
+		t.Errorf("left behind: %q", got)
+	}
+	// a request that asks for a copy without saying where it goes in the command
+	// is refused as malformed, and the helper carries on
+	h.send(frame(8, kindRun, encodeRun(runSpec{Timeout: time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"), Argv: []string{"true"}})))
+	if id, status, _ := h.next(); id != 8 || status != statusErr {
+		t.Errorf("(%d, %d): want a refusal", id, status)
+	}
+	if err := h.close(); err != nil {
+		t.Errorf("Serve: %v", err)
+	}
 }

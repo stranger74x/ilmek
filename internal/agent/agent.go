@@ -49,6 +49,8 @@ func Main() int {
 	if self, err := os.Executable(); err == nil {
 		pruneSuperseded(self)
 	}
+	sweepScratch()
+	defer finishScratchList()
 	if err := Serve(os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "lsp-adapter-agent: %v\n", err)
 		return 1

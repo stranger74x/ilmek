@@ -565,8 +565,40 @@ format-timeout = "10s"            # optional; the default is 5s
 - A project entry replaces a universal one with the very same pattern.
 - A container with formatters and no language servers is written
   `lsps = []`. The table needs the block form (`mount` and `lsps`).
-- Commands that only edit a file in place (`{file}`) are not supported yet, and
-  say so.
+- **A tool that only edits a file in place** (it has no standard-input mode)
+  has `{file}` in an argument:
+
+  ```toml
+  "*.xyz" = ["xyz-fmt", "-i", "{file}"]
+  ```
+
+  The helper in the container writes the text to format into a temporary copy
+  **next to the real file**, runs the tool on the copy, reads the copy back as
+  the tool's output, and deletes it. So it is one more command like the others,
+  and it can be anywhere in a chain. Details that make it predictable:
+
+  - The copy is in the same directory as the file, so the tool finds its config
+    exactly as it would for the real file (it walks up from there). Its name is
+    `.lsp-adapter-tmp-<random>-<name of the file>`: a fixed prefix, a random part
+    so that two formats never meet, and the file's own name at the end so the
+    extension is kept. Put `.lsp-adapter-tmp-*` in your project's `.gitignore`
+    (it never matches `.lsp-adapter.toml`), so that a `git status` at the very
+    moment of a format does not show it.
+  - The tool is given the copy's path where `{file}` is, reads nothing on its
+    standard input, and what it prints on its standard output is ignored. Its
+    exit code and standard error are used as for any command.
+  - There is no fallback. If the directory is not writable (a read-only
+    mount), the format fails and says so, because a copy in `/tmp` would not
+    find your project's config and the result would differ without a word.
+  - The copy is removed however the command ends: success, failure, timeout,
+    cancel. If the helper itself is killed in between, the next helper that
+    starts in that container removes the leftover (only files with that prefix
+    that it made itself).
+  - The real file is never touched. A name-based rule such as `Dockerfile` or
+    `Makefile` will not match the copy's name; a tool that has an option for
+    that (`--stdin-filepath {path}`) is better used with standard input. A tool
+    that also writes backup files next to its target (`file.orig`) will leave
+    them: turn that off in its options.
 
 `lsp-adapter status` shows which formatters are in use for the project
 (`--all` adds the universal ones): the pattern, the container and whether it is

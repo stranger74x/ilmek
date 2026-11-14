@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -16,9 +17,14 @@ import (
 // Request kinds and their bodies:
 //
 //	kindFetch   the absolute path of a file. The response is its content.
-//	kindRun     u32 timeoutMs | u32 dirLen | dir | u32 nArgs | nArgs x (u32 len |
-//	            arg) | the command's standard input (the rest of the body). The
-//	            response is the command's result (see encodeRunResult).
+//	kindRun     u32 timeoutMs | u32 dirLen | dir | u32 copyLen | copyOf | u32
+//	            nArgs | nArgs x (u32 len | arg) | the command's standard input
+//	            (the rest of the body). The response is the command's result
+//	            (see encodeRunResult). With a copyOf (the absolute path of a
+//	            file), the input is written to a temporary copy next to that
+//	            file, "{file}" in the arguments is the copy's path, the command
+//	            reads nothing, and the result's output is the copy as the
+//	            command left it (see scratch.go).
 //	kindCancel  u32 id of a run to stop. There is no response to it; the run it
 //	            stops answers with status 1.
 //
@@ -34,7 +40,7 @@ import (
 const (
 	// Hello is the first thing the agent writes. It identifies the
 	// protocol, and its version: bump it with any wire change.
-	Hello = "lsp-adapter-agent v2\n"
+	Hello = "lsp-adapter-agent v3\n"
 
 	// NamePrefix is what the injected binary's file name starts with; main
 	// uses it to tell "run as the agent" from "run as a shim".
@@ -77,6 +83,7 @@ var errMalformed = errors.New("malformed request")
 type runSpec struct {
 	Timeout time.Duration
 	Dir     string
+	CopyOf  string // "": an ordinary run; else the file to make a temporary copy next to
 	Argv    []string
 	Stdin   []byte
 }
@@ -90,6 +97,7 @@ func appendString(b []byte, s string) []byte {
 func encodeRun(r runSpec) []byte {
 	b := binary.BigEndian.AppendUint32(nil, uint32(r.Timeout.Milliseconds()))
 	b = appendString(b, r.Dir)
+	b = appendString(b, r.CopyOf)
 	b = binary.BigEndian.AppendUint32(b, uint32(len(r.Argv)))
 	for _, a := range r.Argv {
 		b = appendString(b, a)
@@ -130,6 +138,7 @@ func decodeRun(body []byte) (runSpec, error) {
 	c := &cursor{b: body}
 	ms := c.u32()
 	dir := c.str(maxPathLen)
+	copyOf := c.str(maxPathLen)
 	n := c.u32()
 	if c.err == nil && (n == 0 || n > maxArgs) {
 		return runSpec{}, fmt.Errorf("%w: %d arguments (1 to %d are allowed)", errMalformed, n, maxArgs)
@@ -149,8 +158,12 @@ func decodeRun(body []byte) (runSpec, error) {
 		return runSpec{}, fmt.Errorf("%w: the directory %q is not an absolute path", errMalformed, dir)
 	case argv[0] == "":
 		return runSpec{}, fmt.Errorf("%w: the command is empty", errMalformed)
+	case copyOf != "" && copyOf[0] != '/':
+		return runSpec{}, fmt.Errorf("%w: the file %q is not an absolute path", errMalformed, copyOf)
+	case copyOf != "" && !anyArgHasFile(argv[1:]):
+		return runSpec{}, fmt.Errorf("%w: a run on a copy of a file needs {file} in an argument", errMalformed)
 	}
-	return runSpec{Timeout: timeout, Dir: dir, Argv: argv, Stdin: c.b}, nil
+	return runSpec{Timeout: timeout, Dir: dir, CopyOf: copyOf, Argv: argv, Stdin: c.b}, nil
 }
 
 // encodeRunResult is the payload of a run response: i32 exit code | u32
@@ -175,4 +188,17 @@ func decodeRunResult(payload []byte) (exit int, stdout, stderr []byte, err error
 		return 0, nil, nil, fmt.Errorf("a run result with %d bytes of output in %d", n, len(rest))
 	}
 	return exit, rest[:n], rest[n:], nil
+}
+
+// filePlaceholder is where a command that works on a file in place is given
+// the path of its temporary copy.
+const filePlaceholder = "{file}"
+
+func anyArgHasFile(args []string) bool {
+	for _, a := range args {
+		if strings.Contains(a, filePlaceholder) {
+			return true
+		}
+	}
+	return false
 }

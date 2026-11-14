@@ -1,3 +1,4 @@
 /lsp-adapter
 /live.test
 /Makefile.local
+.lsp-adapter-tmp-*

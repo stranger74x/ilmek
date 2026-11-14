@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -16,13 +17,53 @@ import (
 var maxStdout = MaxFileBytes
 
 // runCommand runs a command the way a run request asks and returns the
-// response for it: the status and the payload.
+// response for it: the status and the payload. A request with a copyOf is
+// run on a temporary copy of the file (see scratch.go); anything else is
+// runPlain.
+func runCommand(ctx context.Context, spec runSpec) (byte, []byte) {
+	if spec.CopyOf == "" {
+		return runPlain(ctx, spec)
+	}
+	path, release, err := createScratch(spec.CopyOf, spec.Stdin)
+	if err != nil {
+		return statusErr, errPayload(err)
+	}
+	defer release()
+
+	// The command is given the copy and reads nothing; what it prints on its
+	// standard output is not the result, the copy is.
+	argv := append([]string(nil), spec.Argv...)
+	for i := 1; i < len(argv); i++ {
+		argv[i] = strings.ReplaceAll(argv[i], filePlaceholder, path)
+	}
+	copySpec := spec
+	copySpec.Argv, copySpec.Stdin = argv, nil
+	status, payload := runPlain(ctx, copySpec)
+	if status != statusOK {
+		return status, payload
+	}
+	exit, _, stderr, err := decodeRunResult(payload)
+	if err != nil {
+		return statusErr, errPayload(err)
+	}
+	if exit != 0 {
+		return statusOK, encodeRunResult(int32(exit), nil, stderr)
+	}
+	data, err := readScratch(path)
+	if err != nil {
+		return statusErr, errPayload(fmt.Errorf("%s: %w", spec.Argv[0], err))
+	}
+	return statusOK, encodeRunResult(0, data, stderr)
+}
+
+// runPlain runs the command of spec with its standard input and returns the
+// response for it.
 //
 // The command is started in a process group of its own, and the group is
 // what is killed: when the time is up, when ctx ends (a cancel, or the agent
 // going away), when it prints too much, and once more when it has exited, so
 // that nothing it started outlives it.
-func runCommand(ctx context.Context, spec runSpec) (byte, []byte) {
+func runPlain(ctx context.Context, spec runSpec) (byte, []byte) {
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Stdin = bytes.NewReader(spec.Stdin)

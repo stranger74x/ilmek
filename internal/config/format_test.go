@@ -92,7 +92,7 @@ func TestFormatRulesErrors(t *testing.T) {
 		{"not an array", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = \"goimports\"\n", "must be an array"},
 		{"an empty command", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = []\n", "the command is empty"},
 		{"an empty program name", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"\"]\n", "the command is empty"},
-		{"in-place is not supported yet", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"fmt\", \"{file}\"]\n", "{file}"},
+		{"the command itself is {file}", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"{file}\", \"x\"]\n", "the command itself cannot be {file}"},
 		{"the same pattern in two containers", "[a]\nmount = \"/a\"\nlsps = []\n[a.format]\n\"*.go\" = [\"x\"]\n[b]\nmount = \"/b\"\nlsps = []\n[b.format]\n\"*.go\" = [\"y\"]\n", `pattern "*.go" is in both [a.format] and [b.format]`},
 		{"the same pattern bare and quoted", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\nMakefile = [\"x\"]\n\"Makefile\" = [\"y\"]\n", `written twice`},
 		{"a bad timeout", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"soon\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "format-timeout"},
