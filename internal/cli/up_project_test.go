@@ -189,3 +189,59 @@ func TestFailedEngineCallsKeepTheProjectFileConsistent(t *testing.T) {
 		t.Error("down removed the file although the container was not stopped")
 	}
 }
+
+// How many times the fake engine was called.
+func engineCalls(t *testing.T, logFile string) int {
+	t.Helper()
+	data, err := os.ReadFile(logFile)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(strings.Split(strings.TrimSpace(string(data)), "\n"))
+}
+
+// With nothing marking a directory as a project, the directory itself would be
+// the project, and be mounted into the container: for the home directory that
+// is everything you have. up refuses before it starts anything, and plants
+// nothing. A .lsp-adapter.toml there, written on purpose, is a marker, and
+// allowed; down is never refused, so that a container can always be stopped.
+func TestUpRefusesTheHomeDirectoryAsAProject(t *testing.T) {
+	home, cfg := projectUnderTempHome(t)
+	logFile := fakeEngine(t, cfg)
+
+	code, out, errOut := runCLI(t, "up", "--project", home)
+	if code == 0 || !strings.Contains(errOut, "refusing to use "+home+" as a project") || !strings.Contains(errOut, "your home directory") {
+		t.Fatalf("code %d, stdout %q, stderr %q: want a refusal", code, out, errOut)
+	}
+	if n := engineCalls(t, logFile); n != 0 {
+		t.Errorf("the engine was called %d times before the refusal", n)
+	}
+	if exists(filepath.Join(home, config.ProjectConfigFile)) {
+		t.Error("a project file was planted in the home directory")
+	}
+	// a subdirectory of home is fine, and is not mistaken for home
+	sub := mustMkdir(t, filepath.Join(home, "work", "plain"))
+	if code, _, errOut := runCLI(t, "up", "--project", sub); code != 0 {
+		t.Errorf("up in a subdirectory of home: code %d: %s", code, errOut)
+	}
+
+	// a project file in home that someone wrote on purpose is a marker: allowed
+	if err := os.WriteFile(filepath.Join(home, config.ProjectConfigFile), []byte("# on purpose\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := engineCalls(t, logFile)
+	if code, _, errOut := runCLI(t, "up", "--project", home); code != 0 || engineCalls(t, logFile) != before+1 {
+		t.Errorf("up with a project file in home: code %d: %s", code, errOut)
+	}
+}
+
+func TestDownIsNeverRefusedForTheHomeDirectory(t *testing.T) {
+	home, cfg := projectUnderTempHome(t)
+	logFile := fakeEngine(t, cfg)
+	if code, _, errOut := runCLI(t, "down", "--project", home); code != 0 || engineCalls(t, logFile) != 1 {
+		t.Errorf("down in home: code %d: %s (engine calls %d)", code, errOut, engineCalls(t, logFile))
+	}
+}

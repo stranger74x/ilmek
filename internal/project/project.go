@@ -152,6 +152,11 @@ func lookup(dir string) Result {
 	return Result{Root: dir, Why: "no " + config.ProjectConfigFile + " or .git above it, so the folder itself", Found: false}
 }
 
+// IsHomeOrRoot reports whether dir is the user's home directory or /. Neither
+// may become a project by default: a project is mounted into a container, and
+// that would be everything you have.
+func IsHomeOrRoot(dir string) bool { return isHomeOrRoot(dir, homeDir()) }
+
 // homeDir is the user's home directory, or "" when it is not known.
 func homeDir() string {
 	h, err := os.UserHomeDir()

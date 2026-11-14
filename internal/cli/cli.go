@@ -353,12 +353,20 @@ func cmdCompose(verb string, args []string) error {
 	if err != nil {
 		return err
 	}
-	project := found.Root
-	name, err := naming.UniversalContainer(project)
+	root := found.Root
+	if verb == "up" && !found.Found && project.IsHomeOrRoot(root) {
+		// Nothing marks this as a project, and the folder itself would be
+		// mounted into the container: for your home directory that is
+		// everything you have, your keys included.
+		return fmt.Errorf("up: refusing to use %s as a project: it is your home directory (or /), and it has no %s or .git of its own, "+
+			"so everything in it would be mounted into a container. Go into a project directory first; "+
+			"if you really do want this directory, create a %s in it yourself", root, config.ProjectConfigFile, config.ProjectConfigFile)
+	}
+	name, err := naming.UniversalContainer(root)
 	if err != nil {
 		return err
 	}
-	files, gitNote, err := universalComposeFiles(project)
+	files, gitNote, err := universalComposeFiles(root)
 	if err != nil {
 		return err
 	}
@@ -367,22 +375,22 @@ func cmdCompose(verb string, args []string) error {
 		return err
 	}
 	if verb == "up" {
-		fmt.Printf("starting universal container %q for %s\n", name, project)
-		fmt.Printf("project: %s (%s)\n", project, found.Why)
+		fmt.Printf("starting universal container %q for %s\n", name, root)
+		fmt.Printf("project: %s (%s)\n", root, found.Why)
 		fmt.Println(gitNote)
-		if err := engine.ComposeUp(files, name, project); err != nil {
+		if err := engine.ComposeUp(files, name, root); err != nil {
 			return err
 		}
 		if !found.Found { // nothing marks this directory as a project yet
-			return plantProjectFile(project)
+			return plantProjectFile(root)
 		}
 		return nil
 	}
-	fmt.Printf("stopping universal container %q for %s\n", name, project)
-	if err := engine.ComposeDown(files, name, project); err != nil {
+	fmt.Printf("stopping universal container %q for %s\n", name, root)
+	if err := engine.ComposeDown(files, name, root); err != nil {
 		return err
 	}
-	return removePlantedProjectFile(project)
+	return removePlantedProjectFile(root)
 }
 
 // plantProjectFile writes the project file `up` plants in a directory that has

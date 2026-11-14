@@ -40,9 +40,12 @@ the file contents, the protocol messages.
   write may contain one. Program names in it become files in your shims
   directory, so a name with a `/`, or the name `lsp-adapter` itself, is
   refused.
-- **`.git` in your home directory is never a project root.** Otherwise a stray
-  `git init` or a dotfiles repository would make your whole home the project,
-  and `up` would mount it into a container.
+- **Your home directory is never made a project by accident.** A `.git` in
+  it is not a project marker (a stray `git init` or a dotfiles repository would
+  otherwise make your whole home the project), and `lsp-adapter up` refuses to
+  use your home directory or `/` when nothing marks it, because `up` would mount
+  it into a container. A `.lsp-adapter.toml` you write there yourself is
+  respected.
 
 ## What it does not protect against
 

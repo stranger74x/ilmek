@@ -251,3 +251,22 @@ func TestFindIgnoresAGitInASymlinkedHome(t *testing.T) {
 		t.Errorf("the real path of home was taken as a project: %+v", got)
 	}
 }
+
+func TestIsHomeOrRoot(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	mkdirs(t, root, "home/work/")
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	for dir, want := range map[string]bool{
+		"/": true, home: true, link: true, // a symlink to home is home
+		filepath.Join(home, "work"): false, root: false,
+	} {
+		if got := IsHomeOrRoot(dir); got != want {
+			t.Errorf("IsHomeOrRoot(%q) = %v, want %v", dir, got, want)
+		}
+	}
+}

@@ -236,7 +236,10 @@ a git project needs no file of ours at all. Some details:
   become the project, and `up` would mount it into a container. A
   `.lsp-adapter.toml` in home still counts, since someone wrote it on purpose.
 - A folder with no marker above it is its own project, and the universal
-  definitions apply.
+  definitions apply. The exception is `lsp-adapter up`: it refuses to make your
+  home directory or `/` a project that way, because the whole folder would be
+  mounted into the container. Go into a project directory, or put a
+  `.lsp-adapter.toml` in that folder yourself if you really mean it.
 
 `lsp-adapter up`, `down`, `sync` and `status` find the project the same way,
 starting from `--project` (the current directory by default). So running `up`
