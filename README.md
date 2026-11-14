@@ -128,6 +128,15 @@ file runs the container as your own user and group id instead). `init` never
 overwrites a file you have; once `config.toml` exists, plain `init` follows the
 engine written in it.
 
+`up` and `down` run `<engine> compose`. To use another compose tool, for example
+`podman-compose` (whose `x-podman` setting the podman flavour of the compose
+file uses), set `LSP_ADAPTER_COMPOSE_BIN=podman-compose`; a command with
+arguments is split at spaces. They give the compose file these variables to use:
+`LSP_ADAPTER_CONTAINER_NAME` (the container's name for this project),
+`LSP_ADAPTER_PROJECT_ROOT` (the project's directory on the host),
+`LSP_ADAPTER_PROJECT_NAME` (its last part), and `LSP_ADAPTER_UID` and
+`LSP_ADAPTER_GID` (your user and group id, for engines without `keep-id`).
+
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
 `make test-full` and `make fuzz` need Go, which lives only in the dev
@@ -449,7 +458,7 @@ to the project's principles:
   needs nothing there) to `/tmp/lsp-adapter-agent-<first 12 hex digits of
   the binary's SHA-256>`; every later session just runs it. The name is
   content-addressed, so versions never collide and "is it already
-  there?" is simply "does exec work?". That file (2-4 MB, depending on build flags) sits in the
+  there?" is simply "does exec work?". That file (3-5 MB, depending on build flags) sits in the
   container's writable layer and goes away with the container. Every
   rebuild would add another one, so an agent removes the copies of older
   builds next to it when it starts (only files named exactly like an

@@ -1,15 +1,16 @@
 # Design note: formatters as a language server, project root from `initialize`
 
-Status: draft. The decisions below were agreed in discussion. Of the order of
-work in section 6, steps 1, 2, 3 and 5 exist: the formatter LSP (`lsp-adapter
-format-lsp`, with `internal/fmtlsp` and `internal/linediff`), the project root
-from `initialize` (`internal/project`), the formatters in the config
-(`[container.format]`, in `internal/config`), the helper in the container that
-runs the commands (`internal/agent`, with its launcher and supervisor), and the
-removal of command-line mode together with the project root variable (see D2).
-Left: nothing of the planned steps. `{file}` mode, the lazy agent start and step 6 are done. Where
-something is only a proposed default, or still has to be checked, it says so
-(see "Open questions"). Everything else is settled.
+Status: implemented. Every step of the order of work in section 6 exists: the
+formatter LSP (`lsp-adapter format-lsp`, with `internal/fmtlsp` and
+`internal/linediff`), the project root from `initialize` (`internal/project`),
+the formatters in the config (`[container.format]`, with chains and `{file}`,
+in `internal/config`), the helper in the container that runs the commands
+(`internal/agent`, with its launcher and supervisor), the lazy start of the
+agent, `up` and `down` with the read-only `.git` and the project file, the
+removal of command-line mode together with the project root variable (D2), and
+`SECURITY.md`. The decisions below were agreed in discussion and tested in daily
+use with Helix. Where something is only a proposed default, or still has to be
+checked, it says so (see "Open questions").
 
 Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
 comes later as one mechanical patch (binary, shims directory, config and
@@ -377,25 +378,33 @@ mode (its default name is `.conform.$RANDOM.$FILENAME`).
 ## 5. Open questions
 
 Settled in discussion and no longer open: the overlap and override rules, the
-config shape (D5), the time limit (5 s), writing our own line diff, one
-helper for both jobs (D4), `run` staying for now, `up` and `down` (D9),
-diagnostics out of scope (D10).
+config shape (D5, with chains), the time limit (5 s, for the whole chain), writing
+our own line diff, one helper for both jobs (D4), `run` staying for now, `up`
+and `down` (D9), diagnostics out of scope (D10).
+
+Settled by testing, in daily use with Helix: the cost of the helper (the first
+format 222 ms, the next ones 1-2 ms, against 135 ms for a `podman exec`; the
+agent starts in 72-79 ms, on demand), that a killed editor client leaves no
+helper behind, and that a build in the dev container works with `.git` mounted
+read-only.
 
 Still open:
 
-- the time limit's real fit: measure the formatters on real projects during
-  the prototype; the limit for planting and starting the worker;
-- build with `.git` mounted read-only: does version stamping still work (it
-  only reads, but test it);
-- named-volume ownership under rootless keep-id (the `:U` option);
 - how Helix's own request timeout compares with ours (not verified);
-- not verified in the editors: how Neovim picks the client that formats;
-  whether a VS Code extension can ship a default formatter for a language;
-  whether Zed accepts a server defined only in settings; Emacs;
+- how Helix behaves when a file of another project is formatted (the formatter
+  serves one project per process and answers with an error; the reaction of the
+  editor is not verified);
+- not verified in the editors, and not documented for that reason: how Neovim
+  picks the client that formats; whether a VS Code extension can ship a default
+  formatter for a language; whether Zed accepts a server defined only in
+  settings; Emacs;
+- named-volume ownership under rootless keep-id (the `:U` option), only needed
+  if artifact directories as volumes are ever recommended (`SECURITY.md` does
+  not);
 - whether anyone still runs a non-formatter command-line tool through shims
   (likely not);
-- the final name (working name `lsp-shim`, and the rename happens after the
-  prototype and before publishing) and whether `run` goes away later.
+- the final name (working name `lsp-shim`, and the rename happens before
+  publishing) and whether `run` goes away later.
 
 ## 6. Order of work
 
