@@ -125,10 +125,13 @@ test: ## everything before a commit: gofmt, vet, tests with -race (short output)
 test-full: ## the same tests with all of their output
 	go test -count=1 -race -v ./...
 
-fuzz: ## fuzz the three parsers for FUZZTIME each (default 30s)
+fuzz: ## fuzz every parser of untrusted or hand-written input for FUZZTIME each (default 30s)
 	go test -run xxx -fuzz=FuzzBody -fuzztime=$(FUZZTIME) ./internal/rewrite
 	go test -run xxx -fuzz=FuzzReadTarEntry -fuzztime=$(FUZZTIME) ./internal/matcache
 	go test -run xxx -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/config
+	go test -run xxx -fuzz=FuzzParseFormatSteps -fuzztime=$(FUZZTIME) ./internal/config
+	go test -run xxx -fuzz=FuzzDecodeRun -fuzztime=$(FUZZTIME) ./internal/agent
+	go test -run xxx -fuzz=FuzzDecodeRunResult -fuzztime=$(FUZZTIME) ./internal/agent
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.

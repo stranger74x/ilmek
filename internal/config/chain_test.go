@@ -121,3 +121,30 @@ func TestParseFormatSteps(t *testing.T) {
 		})
 	}
 }
+
+// FuzzParseFormatSteps feeds the reader of a formatter's commands anything. It
+// must never panic, and what it accepts must be commands that can be run.
+func FuzzParseFormatSteps(f *testing.F) {
+	for _, seed := range []string{
+		`["goimports"]`, `[["goimports"], ["gofmt", "-s"]]`, `[]`, `[[]]`, `["a", ["b"]]`, `[["a"] ["b"]]`,
+		`[["a,b", "]"], ["[", "c"]]`, `[["say \"hi\""]]`, `[[["deep"]]]`, "[\n[\"a\"],\n]", `["b", "{file}"]`, `[["{file}"]]`, ``, `"x"`, `[`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		_ = IsArrayOfArrays(raw)
+		_, _ = ParseArrays(raw)
+		steps, err := parseFormatSteps(raw)
+		if err != nil {
+			return
+		}
+		if len(steps) == 0 {
+			t.Fatalf("accepted %q with no command", raw)
+		}
+		for i, argv := range steps {
+			if len(argv) == 0 || argv[0] == "" || strings.Contains(argv[0], "{file}") {
+				t.Fatalf("accepted %q: command %d is %q", raw, i+1, argv)
+			}
+		}
+	})
+}

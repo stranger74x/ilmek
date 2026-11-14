@@ -777,7 +777,13 @@ hand-written input have fuzz tests, which run their seed cases in every
 go test -fuzz=FuzzBody -fuzztime=60s ./internal/rewrite
 go test -fuzz=FuzzReadTarEntry -fuzztime=60s ./internal/matcache
 go test -fuzz=FuzzParse -fuzztime=60s ./internal/config
+go test -fuzz=FuzzParseFormatSteps -fuzztime=60s ./internal/config
+go test -fuzz=FuzzDecodeRun -fuzztime=60s ./internal/agent
+go test -fuzz=FuzzDecodeRunResult -fuzztime=60s ./internal/agent
 ```
+
+(`make fuzz` runs them all. `FuzzDecodeRunResult` matters most: it reads what
+the helper in the container sends back, and the container is not trusted.)
 
 For the agent: it and the plain `podman cp` path must agree on every kind of
 file (empty, binary, 3 MB, symlinks, loops, directories, pipes), no agent
