@@ -334,9 +334,9 @@ format-timeout = "2s"
 	// Step 5 cut the helper's connection by killing the engine's client. Whether the engine then
 	// also stops the helper in the container is up to the engine, so one helper left is reported,
 	// not failed; more than one would be a leak of ours.
-	switch left := agentCount(t, engine, ctr) - agentsBefore; {
-	case left == 0:
-	case left == 1:
+	switch left := agentCount(t, engine, ctr) - agentsBefore; left {
+	case 0:
+	case 1:
 		t.Logf("live: NOTE: one helper is still running in the container: the engine did not stop it " +
 			"when its client was killed in step 5 (a helper whose input is closed stops by itself)")
 	default:

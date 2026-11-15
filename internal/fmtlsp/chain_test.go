@@ -108,7 +108,7 @@ func TestChainTimeLimitIsForTheWholeChain(t *testing.T) {
 		t.Errorf("%d commands ran, want 2", len(run.calls))
 	}
 	// each command is given what is left, not the whole limit again
-	if a, b := run.calls[0].Timeout, run.calls[1].Timeout; !(b < a && a <= 50*time.Millisecond) {
+	if a, b := run.calls[0].Timeout, run.calls[1].Timeout; b >= a || a > 50*time.Millisecond {
 		t.Errorf("timeouts given: %v then %v, want the second smaller", a, b)
 	}
 }

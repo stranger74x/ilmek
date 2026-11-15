@@ -33,12 +33,11 @@ exit 1
 `
 
 type runWorld struct {
-	t       *testing.T
-	root    string // a temporary directory, symlinks resolved
-	log     string
-	stdinW  *os.File
-	stdout  chan string
-	started bool
+	t      *testing.T
+	root   string // a temporary directory, symlinks resolved
+	log    string
+	stdinW *os.File
+	stdout chan string
 }
 
 // newRunWorld sets up the engine and the configuration, and redirects the
@@ -116,7 +115,7 @@ func initialize(params string) string {
 
 // run sends the messages, closes the editor's side, and runs gopls through
 // Run; it returns what Run returned and what the editor got on stdout.
-func (w *runWorld) run(messages ...string) (code int, err error, editorGot string) {
+func (w *runWorld) run(messages ...string) (code int, editorGot string, err error) {
 	w.t.Helper()
 	var raw strings.Builder
 	for _, m := range messages {
@@ -126,7 +125,7 @@ func (w *runWorld) run(messages ...string) (code int, err error, editorGot strin
 }
 
 // runRaw is run for bytes that are not necessarily messages.
-func (w *runWorld) runRaw(raw string) (code int, err error, editorGot string) {
+func (w *runWorld) runRaw(raw string) (code int, editorGot string, err error) {
 	w.t.Helper()
 	go func() {
 		w.stdinW.WriteString(raw)
@@ -144,7 +143,7 @@ func (w *runWorld) runRaw(raw string) (code int, err error, editorGot string) {
 	}()
 	select {
 	case r := <-done:
-		return r.code, r.err, <-w.stdout
+		return r.code, <-w.stdout, r.err
 	case <-time.After(10 * time.Second):
 		w.t.Fatal("Run did not return")
 		return
@@ -164,7 +163,7 @@ func TestRunFindsTheProjectFromInitialize(t *testing.T) {
 	w := newRunWorld(t)
 	init := initialize(`{"processId":null,"rootUri":"` + w.uri("proj/services/api") + `","capabilities":{}}`)
 	didOpen := `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"` + w.uri("proj/services/api/main.go") + `","text":"x"}}}`
-	code, err, editorGot := w.run(init, didOpen)
+	code, editorGot, err := w.run(init, didOpen)
 	if err != nil || code != 0 {
 		t.Fatalf("code %d, err %v", code, err)
 	}
@@ -198,7 +197,7 @@ func TestRunReplaysEverything(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		msgs = append(msgs, fmt.Sprintf(`{"jsonrpc":"2.0","method":"$/note","params":{"n":%d}}`, i))
 	}
-	if code, err, _ := w.run(msgs...); err != nil || code != 0 {
+	if code, _, err := w.run(msgs...); err != nil || code != 0 {
 		t.Fatalf("code %d, err %v", code, err)
 	}
 	var want strings.Builder
@@ -214,7 +213,7 @@ func TestRunReplaysEverything(t *testing.T) {
 // universal definitions: here none route gopls, so it says so.
 func TestRunFolderWithoutAProjectFile(t *testing.T) {
 	w := newRunWorld(t)
-	_, err, _ := w.run(initialize(`{"rootUri":"` + w.uri("loose") + `"}`))
+	_, _, err := w.run(initialize(`{"rootUri":"` + w.uri("loose") + `"}`))
 	if err == nil || !strings.Contains(err.Error(), `no route defined for "gopls"`) || !strings.Contains(err.Error(), filepath.Join(w.root, "loose")) {
 		t.Errorf("err %v", err)
 	}
@@ -225,7 +224,7 @@ func TestRunFolderWithoutAProjectFile(t *testing.T) {
 func TestRunIgnoresAnOldVariable(t *testing.T) {
 	w := newRunWorld(t)
 	t.Setenv("LSP_ADAPTER_PROJECT_ROOT", filepath.Join(w.root, "proj2"))
-	code, err, _ := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
+	code, _, err := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
 	if err != nil || code != 0 || !strings.Contains(w.file(w.log), "-w /ws/proj box gopls") {
 		t.Fatalf("code %d, err %v, log %q", code, err, w.file(w.log))
 	}
@@ -253,7 +252,7 @@ func TestRunErrorsStartNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newRunWorld(t)
-			code, err, _ := w.run(tc.messages(w)...)
+			code, _, err := w.run(tc.messages(w)...)
 			if err == nil || code == 0 || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("code %d, err %v: want an error with %q", code, err, tc.want)
 			}
@@ -274,7 +273,7 @@ func TestRunRefusesWhatIsNotAnLSPSession(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newRunWorld(t)
-			code, err, _ := w.runRaw(raw)
+			code, _, err := w.runRaw(raw)
 			if err == nil || code == 0 || !strings.Contains(err.Error(), "not a language server session") {
 				t.Errorf("code %d, err %v", code, err)
 			}
