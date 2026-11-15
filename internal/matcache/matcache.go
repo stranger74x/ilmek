@@ -332,7 +332,7 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		if waitErr != nil {
 			return "", fmt.Errorf("%s cp %s:%s: %w: %s", c.engineBin, c.container, src, waitErr, strings.TrimSpace(stderr.String()))
 		}
-		return "", fmt.Errorf("%s cp %s:%s: no archive entry: %v", c.engineBin, c.container, src, nextErr)
+		return "", fmt.Errorf("%s cp %s:%s: no archive entry: %w", c.engineBin, c.container, src, nextErr)
 	}
 	defer stop()
 

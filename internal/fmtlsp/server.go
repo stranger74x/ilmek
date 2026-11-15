@@ -537,7 +537,7 @@ func excerpt(raw []byte, m pathmap.Mapper, file string) string {
 func fileURIPath(uri string) (string, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		return "", fmt.Errorf("%q is not a usable file address: %v", uri, err)
+		return "", fmt.Errorf("%q is not a usable file address: %w", uri, err)
 	}
 	if u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || !strings.HasPrefix(u.Path, "/") {
 		return "", fmt.Errorf("%q is not a file on this machine, so this formatter cannot format it", uri)

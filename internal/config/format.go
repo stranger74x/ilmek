@@ -148,7 +148,7 @@ func checkPattern(p string) error {
 		return errors.New("a pattern matches a file's name, not its path: no \"/\"")
 	}
 	if _, err := path.Match(p, ""); err != nil {
-		return fmt.Errorf("not a valid pattern (%v)", err)
+		return fmt.Errorf("not a valid pattern (%w)", err)
 	}
 	return nil
 }
