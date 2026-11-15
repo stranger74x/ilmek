@@ -85,8 +85,12 @@ func TestReadTarEntrySkipsGlobalHeader(t *testing.T) {
 	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 2}); err != nil {
 		t.Fatal(err)
 	}
-	tw.Write([]byte("ok"))
-	tw.Close()
+	if _, err := tw.Write([]byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	e, err := readTarEntry(&buf)
 	if err != nil || e.typeflag != '0' || e.size != 2 {
 		t.Fatalf("entry = %+v, err = %v", e, err)
@@ -189,9 +193,13 @@ func FuzzReadTarEntry(f *testing.F) {
 		var buf bytes.Buffer
 		tw := tar.NewWriter(&buf)
 		if tw.WriteHeader(h) == nil {
-			tw.Write([]byte(content))
+			if _, err := tw.Write([]byte(content)); err != nil {
+				f.Fatal(err)
+			}
 		}
-		tw.Close()
+		if err := tw.Close(); err != nil {
+			f.Fatal(err)
+		}
 		f.Add(buf.Bytes())
 	}
 	seed(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 5}, "hello")

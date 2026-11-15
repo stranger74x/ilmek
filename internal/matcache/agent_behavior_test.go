@@ -24,14 +24,28 @@ import (
 func readTree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			b, _ := os.ReadFile(p)
-			rel, _ := filepath.Rel(root, p)
+	// An error here must fail the test: two trees that could not be read are
+	// both empty, and "equal".
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				return err
+			}
 			out[rel] = string(b)
 		}
 		return nil
 	})
+	if err != nil {
+		t.Fatalf("reading the tree %s: %v", root, err)
+	}
 	return out
 }
 
@@ -39,9 +53,9 @@ func readTree(t *testing.T, root string) map[string]string {
 // same success or failure, and the same bytes. Otherwise "it works through
 // one path and not the other" would be a bug nobody can reproduce on demand.
 func TestAgentAndEngineAgreeOnEveryKindOfFile(t *testing.T) {
-	f, files, agentCache := newAgentSetup(t) // container paths are host paths here
+	f, files, _ := newAgentSetup(t) // container paths are host paths here
 	engineCache := New(f.bin, "ctr-engine")
-	agentCache = New(f.bin, "ctr-agent")
+	agentCache := New(f.bin, "ctr-agent")
 	agentCache.agentDir = t.TempDir()
 
 	binary := make([]byte, 5000)
@@ -87,7 +101,9 @@ func TestAgentAndEngineAgreeOnEveryKindOfFile(t *testing.T) {
 		scenarios["fifo"] = fifo
 	}
 	scenarios["unreadable"] = mk("unreadable.h", []byte("secret"))
-	os.Chmod(scenarios["unreadable"], 0o000) // (root reads it anyway: then both succeed, still equal)
+	if err := os.Chmod(scenarios["unreadable"], 0o000); err != nil { // (root reads it anyway: then both succeed, still equal)
+		t.Fatal(err)
+	}
 
 	agentCache.StartAgent()
 	waitForAgent(t, agentCache)

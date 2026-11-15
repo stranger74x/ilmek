@@ -163,8 +163,13 @@ func TestLiveShimEndsWithItsServer(t *testing.T) {
 		return s
 	}
 	agents := func() int {
+		// Output that is not a number is a failed command, not "no agents": a wait
+		// for zero would otherwise succeed on garbage.
+		out := inContainer(t, engine, ctr, agentsScript)
 		var n int
-		fmt.Sscan(inContainer(t, engine, ctr, agentsScript), &n)
+		if _, err := fmt.Sscan(out, &n); err != nil {
+			t.Fatalf("cannot read the number of agents from %q: %v", out, err)
+		}
 		return n
 	}
 	// waitAgents waits for the agent count to reach want (the agent starts and

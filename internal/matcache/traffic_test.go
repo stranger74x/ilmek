@@ -216,6 +216,12 @@ func TestRealisticTrafficLeavesACleanCacheAndHandsOutWorkingPaths(t *testing.T) 
 					// a project file, mapped to the host
 				case !tc.unchanged && !strings.HasPrefix(p, "/"):
 					// degenerate references are left as they came
+				case tc.unchanged:
+					// a message that must come back as it went in may hold any URI
+				case strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+					// not a real path (a control character in it): never fetched, left as it came
+				default:
+					t.Errorf("a URI points somewhere unexpected: %q", u)
 				}
 			}
 		})

@@ -126,42 +126,50 @@ func checkInvariantsAtEnd(t *testing.T, scratch string) {
 
 // The checker itself must be able to fail: each of these states is wrong.
 func TestInvariantCheckerCatchesWhatItIsFor(t *testing.T) {
+	// A setup that fails silently would leave a healthy tree, and the test
+	// would then complain that the checker missed nothing: say what went wrong.
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("setting up a bad state: %v", err)
+		}
+	}
 	cases := map[string]func(top string){
 		"newline in a name": func(top string) {
-			os.MkdirAll(filepath.Join(top, "c", "dir\n\tgo_version=x"), 0o700)
-			os.WriteFile(filepath.Join(top, "c", "dir\n\tgo_version=x", "f"), []byte("x"), 0o644)
+			must(os.MkdirAll(filepath.Join(top, "c", "dir\n\tgo_version=x"), 0o700))
+			must(os.WriteFile(filepath.Join(top, "c", "dir\n\tgo_version=x", "f"), []byte("x"), 0o644))
 		},
-		"empty directory": func(top string) { os.MkdirAll(filepath.Join(top, "c", "empty"), 0o700) },
+		"empty directory": func(top string) { must(os.MkdirAll(filepath.Join(top, "c", "empty"), 0o700)) },
 		"leftover temp file": func(top string) {
-			os.MkdirAll(filepath.Join(top, "c"), 0o700)
-			os.WriteFile(filepath.Join(top, "c", ".lsp-adapter-part-123"), []byte("x"), 0o644)
+			must(os.MkdirAll(filepath.Join(top, "c"), 0o700))
+			must(os.WriteFile(filepath.Join(top, "c", ".lsp-adapter-part-123"), []byte("x"), 0o644))
 		},
 		"world-readable directory": func(top string) {
-			os.MkdirAll(filepath.Join(top, "c"), 0o755)
-			os.Chmod(filepath.Join(top, "c"), 0o755)
-			os.WriteFile(filepath.Join(top, "c", "f"), []byte("x"), 0o644)
+			must(os.MkdirAll(filepath.Join(top, "c"), 0o755))
+			must(os.Chmod(filepath.Join(top, "c"), 0o755))
+			must(os.WriteFile(filepath.Join(top, "c", "f"), []byte("x"), 0o644))
 		},
 		"symlink": func(top string) {
-			os.MkdirAll(filepath.Join(top, "c"), 0o700)
-			os.Symlink("/etc/passwd", filepath.Join(top, "c", "link"))
+			must(os.MkdirAll(filepath.Join(top, "c"), 0o700))
+			must(os.Symlink("/etc/passwd", filepath.Join(top, "c", "link")))
 		},
 		"unexpected file mode": func(top string) {
-			os.MkdirAll(filepath.Join(top, "c"), 0o700)
-			os.WriteFile(filepath.Join(top, "c", "f"), []byte("x"), 0o666)
-			os.Chmod(filepath.Join(top, "c", "f"), 0o666)
+			must(os.MkdirAll(filepath.Join(top, "c"), 0o700))
+			must(os.WriteFile(filepath.Join(top, "c", "f"), []byte("x"), 0o666))
+			must(os.Chmod(filepath.Join(top, "c", "f"), 0o666))
 		},
 	}
 	for name, setup := range cases {
 		top := filepath.Join(t.TempDir(), "lsp-adapter-cache")
-		os.MkdirAll(top, 0o700)
+		must(os.MkdirAll(top, 0o700))
 		setup(top)
 		if len(cacheTreeProblems(top)) == 0 {
 			t.Errorf("%s: not noticed", name)
 		}
 	}
 	good := filepath.Join(t.TempDir(), "lsp-adapter-cache")
-	os.MkdirAll(filepath.Join(good, "c", "usr"), 0o700)
-	os.WriteFile(filepath.Join(good, "c", "usr", "f.h"), []byte("x"), 0o644)
+	must(os.MkdirAll(filepath.Join(good, "c", "usr"), 0o700))
+	must(os.WriteFile(filepath.Join(good, "c", "usr", "f.h"), []byte("x"), 0o644))
 	if p := cacheTreeProblems(good); len(p) != 0 {
 		t.Errorf("a healthy tree was flagged: %v", p)
 	}
