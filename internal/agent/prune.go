@@ -50,7 +50,7 @@ func isAgentFileName(name string) bool {
 		return false
 	}
 	for _, c := range rest {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if !strings.ContainsRune("0123456789abcdef", c) {
 			return false
 		}
 	}

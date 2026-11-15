@@ -174,12 +174,12 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 func (c *Client) Dead() bool { return c.dead.Load() }
 
 // markDead records why the client is dead (the first reason stands) and
-// answers every waiting request with it. It reports whether it was the first.
-func (c *Client) markDead(cause error) bool {
+// answers every waiting request with it.
+func (c *Client) markDead(cause error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.dead.Swap(true) {
-		return false
+		return
 	}
 	c.cause = cause
 	for id, cl := range c.pending {
@@ -189,7 +189,6 @@ func (c *Client) markDead(cause error) bool {
 		cl.done <- callResult{err: &deadError{cause}}
 		delete(c.pending, id)
 	}
-	return true
 }
 
 // fail is markDead and the end of the agent process: the agent is broken, or
