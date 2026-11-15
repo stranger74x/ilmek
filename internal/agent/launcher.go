@@ -79,7 +79,7 @@ func (l Launcher) Start() (*Client, error) {
 }
 
 func (l Launcher) launch(remote string) (*Client, error) {
-	return Start(exec.Command(l.Engine, "exec", "-i", l.Container, remote))
+	return Start(exec.Command(l.Engine, "exec", "-i", l.Container, remote)) //nolint:gosec // G204: the engine and container are the user's own config, remote is our own file name
 }
 
 func (l Launcher) copyIn(self, remote string) error {
@@ -89,7 +89,7 @@ func (l Launcher) copyIn(self, remote string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, l.Engine, "cp", self, l.Container+":"+remote)
+	cmd := exec.CommandContext(ctx, l.Engine, "cp", self, l.Container+":"+remote) //nolint:gosec // G204: the user's own engine, copying this program into their own container
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -103,7 +103,7 @@ func (l Launcher) copyIn(self, remote string) error {
 
 // fileHash returns a short, stable name component for the binary at p.
 func fileHash(p string) (string, error) {
-	f, err := os.Open(p)
+	f, err := os.Open(p) //nolint:gosec // G304: p is this program's own file, named by os.Executable
 	if err != nil {
 		return "", err
 	}

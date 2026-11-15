@@ -1,0 +1,43 @@
+# golangci-lint, run by `make lint`. The default linters (errcheck, govet,
+# ineffassign, staticcheck, unused) plus a few that suit a tool that handles
+# paths, processes and untrusted input. Every exception says why, here or on
+# the line it is about (a //nolint comment must name the rule and give a reason;
+# nolintlint checks that).
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - nolintlint
+    - unconvert
+    - unparam
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - std-error-handling # Close, Flush, printing, os.Remove, os.Setenv: nobody checks these
+    rules:
+      # Tests make files with loose modes, run fake commands, compare exact errors
+      # on purpose, and have helpers that are given the same value every time.
+      - path: _test\.go
+        linters: [gosec, errorlint, unparam]
+      # Tests feed fake processes through pipes and capture what they print: a
+      # write that fails shows up as the test failing. (Setting up files is
+      # different, and is checked.)
+      - path: _test\.go
+        linters: [errcheck]
+        text: "Error return value of `([^`]*\\.)?(WriteString|Write|ReadFrom|CopyN|Kill|Wait)` is not checked"
+      # The wire codec turns lengths, time limits and exit codes into fixed-size
+      # integers. They are bounded before they are encoded (the client refuses
+      # what is over a limit, the decoders reject it; both are tested and
+      # fuzzed), and two conversions reinterpret the sign of an exit code on
+      # purpose.
+      - path: internal/agent/(client|protocol|run)\.go
+        linters: [gosec]
+        text: "G115"

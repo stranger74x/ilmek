@@ -64,7 +64,7 @@ func runCommand(ctx context.Context, spec runSpec) (byte, []byte) {
 // going away), when it prints too much, and once more when it has exited, so
 // that nothing it started outlives it.
 func runPlain(ctx context.Context, spec runSpec) (byte, []byte) {
-	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
+	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // G204: running the command the host asked for is what the helper is for
 	cmd.Dir = spec.Dir
 	cmd.Stdin = bytes.NewReader(spec.Stdin)
 	out := &stdoutBuffer{max: int(maxStdout)}

@@ -198,7 +198,7 @@ func readRegularFile(path string) ([]byte, error) {
 	// at it. So open without blocking and look at what it is afterwards
 	// (fstat on the open descriptor, which can't be swapped under us); the
 	// flag has no effect on regular files.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: opening what the host asked for is the helper's job; what it opened is checked next
 	if err != nil {
 		return nil, err
 	}

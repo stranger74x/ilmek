@@ -4,7 +4,7 @@
 # Go lives only in the dev container, so the Go version of the host never
 # matters. You can type every command in either place:
 #
-#   build, test, test-full, fuzz   run in the dev container. Typed on the host,
+#   build, test, test-full, lint, fuzz   run in the dev container. Typed on the host,
 #                                  make runs them there for you, through the
 #                                  container engine.
 #   install, test-live             need the host (the engine, and PREFIX, are
@@ -65,7 +65,7 @@ GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(
 EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # The commands that run in the dev container.
-DEV_COMMANDS := build test test-full fuzz live-files
+DEV_COMMANDS := build test test-full lint fuzz live-files
 
 # One line per package plus every failure and its messages; the rest is hidden.
 # --line-buffered: grep writes at once what it finds instead of in big blocks.
@@ -117,10 +117,14 @@ require-host:
 build: ## build ./lsp-adapter, the way a release is built
 	$(GOBUILD) -o lsp-adapter .
 
-test: ## everything before a commit: gofmt, vet, tests with -race (short output)
+test: ## everything before a commit: gofmt, vet, lint, tests with -race (short output)
 	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted:"; echo "$$out"; exit 1; }
 	go vet ./...
+	golangci-lint run ./...
 	go test -count=1 -race ./... 2>&1 | $(FILTER)
+
+lint: ## static analysis with golangci-lint; the rules, and every exception, are in .golangci.yml
+	golangci-lint run ./...
 
 test-full: ## the same tests with all of their output
 	go test -count=1 -race -v ./...

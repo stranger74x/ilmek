@@ -238,7 +238,7 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		args = append(args, rewriteArg(a, mapper))
 	}
 	trace.Logf("running %s %s", engine.Bin, strings.Join(args, " "))
-	cmd := exec.Command(engine.Bin, args...)
+	cmd := exec.Command(engine.Bin, args...)              //nolint:gosec // G204: running the user's own engine, to start their language server in their container
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
 	cmd.Stderr = os.Stderr                                // server logs pass through untouched
 

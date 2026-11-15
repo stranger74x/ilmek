@@ -139,7 +139,7 @@ arguments is split at spaces. They give the compose file these variables to use:
 
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
-`make test-full` and `make fuzz` need Go, which lives only in the dev
+`make lint`, `make test-full` and `make fuzz` need Go, which lives only in the dev
 container, because the Go on a host can be another version; typed on the
 host, `make` runs them there for you through the container engine, so you
 never type `podman exec`. `make install` and `make test-live` need the host
@@ -760,7 +760,8 @@ With the switch off (the default) it costs one check of a boolean.
 
 ```sh
 go test ./...
-make test       # before a commit: gofmt, go vet, and the tests with -race
+make test       # before a commit: gofmt, go vet, golangci-lint, and the tests with -race
+make lint       # only the static analysis
 ```
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,

@@ -72,7 +72,7 @@ func createScratch(copyOf string, data []byte) (path string, release func(), err
 		marker := listScratch(id, path)
 		// Readable by its owner only: the text may be an unsaved buffer, with
 		// something in it that is not on disk anywhere else.
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: next to the file the host named, checked above; made exclusively, links not followed
 		if errors.Is(err, fs.ErrExist) {
 			unlistScratch(marker)
 			continue
@@ -128,7 +128,7 @@ func readScratch(path string) ([]byte, error) {
 	case fi.Size() > MaxFileBytes:
 		return nil, fmt.Errorf("the command made the file %d bytes long, over the %d byte limit", fi.Size(), MaxFileBytes)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: the copy this helper made, checked to be a plain file just above
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func sweepScratch() {
 		markers, _ := os.ReadDir(dir)
 		for _, m := range markers {
 			mp := filepath.Join(dir, m.Name())
-			if data, err := os.ReadFile(mp); err == nil {
+			if data, err := os.ReadFile(mp); err == nil { //nolint:gosec // G304: a note in this helper's own list directory
 				removeIfScratch(string(data))
 			}
 			_ = os.Remove(mp)
@@ -205,8 +205,10 @@ func removeIfScratch(path string) {
 	if !filepath.IsAbs(path) || !strings.HasPrefix(filepath.Base(path), ScratchPrefix) {
 		return
 	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
-		_ = os.Remove(path)
+	// path comes from a note in /tmp, which the container can write: so only a
+	// plain file with our prefix in its name, checked above and here, is removed.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() { //nolint:gosec // G703: see above
+		_ = os.Remove(path) //nolint:gosec // G703: see above
 	}
 }
 

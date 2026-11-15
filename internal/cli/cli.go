@@ -203,7 +203,7 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the config directory holds routes and shims, nothing secret; 755 as for any config directory
 		return err
 	}
 
@@ -282,7 +282,7 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	if err := os.MkdirAll(shimsDir, 0o755); err != nil {
+	if err := os.MkdirAll(shimsDir, 0o755); err != nil { //nolint:gosec // G301: the shims directory holds links to this program, nothing secret
 		return "", 0, err
 	}
 	self, err := os.Executable()
@@ -308,7 +308,7 @@ func writeIfMissing(path, content string) error {
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { //nolint:gosec // G306: config files with routes and compose settings, nothing secret
 		return err
 	}
 	fmt.Println("wrote", path)
@@ -422,12 +422,12 @@ func cmdCompose(verb string, args []string) error {
 // failed up leaves nothing behind, and never over an existing file.
 func plantProjectFile(project string) error {
 	path := filepath.Join(project, config.ProjectConfigFile)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G304: the project file in the project's own directory; made exclusively, never over an existing file
 	if err != nil {
 		return err
 	}
 	if _, err := f.WriteString(plantedProjectFile); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
@@ -443,9 +443,9 @@ func plantProjectFile(project string) error {
 // that is ours but was changed is left, and down says so.
 func removePlantedProjectFile(project string) error {
 	path := filepath.Join(project, config.ProjectConfigFile)
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the project file in the project's own directory, only compared with what up wrote
 	if err != nil {
-		return nil // none, or not readable: nothing of ours to remove
+		return nil //nolint:nilerr // none, or not readable: nothing of ours to remove
 	}
 	switch {
 	case string(data) == plantedProjectFile:
@@ -481,7 +481,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return files, fmt.Sprintf(".git: cannot be read (%v), so it is not made read-only", err), nil
 	}
 	if _, err := os.Stat(gitComposePath); err != nil {
-		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (lsp-adapter init writes it)", gitComposePath), nil
+		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (lsp-adapter init writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
 	}
 	return append(files, gitComposePath), ".git: read-only in the container", nil
 }
@@ -639,7 +639,7 @@ func printFormatters(w io.Writer, in statusInput) error {
 	fmt.Fprintln(w)
 	if in.FormatErr != nil {
 		fmt.Fprintf(w, "formatters: CONFIG ERROR, none are in use until it is fixed:\n  %v\n", in.FormatErr)
-		return nil
+		return nil //nolint:nilerr // the error is shown to the user right above: status itself worked
 	}
 	var shown []config.FormatRule
 	hidden := 0
@@ -748,7 +748,7 @@ func cmdRun(args []string) error {
 		return fmt.Errorf("resolving %q: %w", args[0], err)
 	}
 
-	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir))
+	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir)) //nolint:gosec // G204: starting the editor the user asked for is what `run` does
 }
 
 // editorEnv returns env as the editor should see it: the shims dir at the

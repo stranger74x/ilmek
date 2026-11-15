@@ -29,7 +29,7 @@ func New(bin string) Engine {
 // from the host PID namespace. Used only to check whether a container is
 // running (see IsRunning) and for `lsp-adapter status`.
 func (e Engine) PID(containerName string) (int, error) {
-	out, err := exec.Command(e.Bin, "inspect", "--format", "{{.State.Pid}}", containerName).Output()
+	out, err := exec.Command(e.Bin, "inspect", "--format", "{{.State.Pid}}", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
 	if err != nil {
 		return 0, fmt.Errorf("%s inspect %s: %w", e.Bin, containerName, wrapStderr(err))
 	}
@@ -93,7 +93,7 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 	}
 	argv = append(argv, "-p", containerName)
 	argv = append(argv, sub...)
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // G204: running the user's own compose tool is what this tool does
 	cmd.Env = append(os.Environ(),
 		"LSP_ADAPTER_CONTAINER_NAME="+containerName,
 		"LSP_ADAPTER_PROJECT_ROOT="+projectRoot,

@@ -307,7 +307,7 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 	timedOut := func() error {
 		return fmt.Errorf("%s cp %s:%s: no answer within %v", c.engineBin, c.container, src, engineTimeout)
 	}
-	cmd := exec.CommandContext(ctx, c.engineBin, "cp", c.container+":"+src, "-")
+	cmd := exec.CommandContext(ctx, c.engineBin, "cp", c.container+":"+src, "-") //nolint:gosec // G204: the user's own engine, asked for one file of their own container
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -387,7 +387,7 @@ func writeAtomic(local string, r io.Reader, size int64) (err error) {
 	}
 	// Predictable, readable regardless of whatever mode bits the file had
 	// inside the container - we only ever need read access to it.
-	if err = os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err = os.Chmod(tmp.Name(), 0o644); err != nil { //nolint:gosec // G302: the directories are private (0700), and 644 for the files is a tested invariant
 		return err
 	}
 	return os.Rename(tmp.Name(), local)
@@ -424,7 +424,7 @@ func (c *Cache) ensureRoot() error {
 // container files, or redirect where they are written. Nothing below it
 // can be reached by others once it is 0700.
 func preparePrivateDir(dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil { //nolint:gosec // G301: the parent is a shared directory such as /tmp that others must be able to pass through
 		return err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -441,7 +441,7 @@ func preparePrivateDir(dir string) error {
 		return fmt.Errorf("refusing to cache in %s: it belongs to another user", dir)
 	}
 	if info.Mode().Perm()&0o077 != 0 { // e.g. left over from an older version (0755)
-		return os.Chmod(dir, 0o700)
+		return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory, and 0700 is what makes it private
 	}
 	return nil
 }

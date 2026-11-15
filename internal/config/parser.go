@@ -42,7 +42,7 @@ type Doc map[string]map[string]string
 
 // ParseFile reads and parses path into a Doc.
 func ParseFile(path string) (Doc, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: reading the config file the caller named is what this does
 	if err != nil {
 		return nil, err
 	}
