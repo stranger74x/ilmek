@@ -140,13 +140,17 @@ vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs 
 test-full: ## the same tests with all of their output
 	go test -count=1 -race -v ./...
 
-fuzz: ## fuzz every parser of untrusted or hand-written input for FUZZTIME each (default 30s)
-	go test -run xxx -fuzz=FuzzBody -fuzztime=$(FUZZTIME) ./internal/rewrite
-	go test -run xxx -fuzz=FuzzReadTarEntry -fuzztime=$(FUZZTIME) ./internal/matcache
-	go test -run xxx -fuzz=FuzzParse -fuzztime=$(FUZZTIME) ./internal/config
-	go test -run xxx -fuzz=FuzzParseFormatSteps -fuzztime=$(FUZZTIME) ./internal/config
-	go test -run xxx -fuzz=FuzzDecodeRun -fuzztime=$(FUZZTIME) ./internal/agent
-	go test -run xxx -fuzz=FuzzDecodeRunResult -fuzztime=$(FUZZTIME) ./internal/agent
+# Finds every Fuzz* test in the project and runs each for FUZZTIME, so that a new
+# fuzz test is never forgotten. The name is anchored: -fuzz takes a pattern, and
+# one that matches two tests (FuzzParse also matches FuzzParseFormatSteps) makes
+# go test refuse to run at all.
+fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
+	@set -e; for pkg in $$(go list ./...); do \
+	  for t in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+	    echo "fuzzing $$t in $$pkg"; \
+	    go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
+	  done; \
+	done
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.

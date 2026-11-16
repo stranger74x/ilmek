@@ -786,15 +786,18 @@ hand-written input have fuzz tests, which run their seed cases in every
 `go test` and can be run longer on demand:
 
 ```sh
-go test -fuzz=FuzzBody -fuzztime=60s ./internal/rewrite
-go test -fuzz=FuzzReadTarEntry -fuzztime=60s ./internal/matcache
-go test -fuzz=FuzzParse -fuzztime=60s ./internal/config
-go test -fuzz=FuzzParseFormatSteps -fuzztime=60s ./internal/config
-go test -fuzz=FuzzDecodeRun -fuzztime=60s ./internal/agent
-go test -fuzz=FuzzDecodeRunResult -fuzztime=60s ./internal/agent
+go test -run '^$' -fuzz '^FuzzBody$' -fuzztime=60s ./internal/rewrite
+go test -run '^$' -fuzz '^FuzzReadTarEntry$' -fuzztime=60s ./internal/matcache
+go test -run '^$' -fuzz '^FuzzParse$' -fuzztime=60s ./internal/config
+go test -run '^$' -fuzz '^FuzzParseFormatSteps$' -fuzztime=60s ./internal/config
+go test -run '^$' -fuzz '^FuzzDecodeRun$' -fuzztime=60s ./internal/agent
+go test -run '^$' -fuzz '^FuzzDecodeRunResult$' -fuzztime=60s ./internal/agent
 ```
 
-(`make fuzz` runs them all. `FuzzDecodeRunResult` matters most: it reads what
+(`make fuzz` finds and runs every fuzz test, so a new one is never forgotten.
+The name is anchored with `^` and `$` because `-fuzz` takes a pattern, and one
+that matches two tests, as `FuzzParse` also matches `FuzzParseFormatSteps`,
+makes `go test` refuse to run. `FuzzDecodeRunResult` matters most: it reads what
 the helper in the container sends back, and the container is not trusted.)
 
 For the agent: it and the plain `podman cp` path must agree on every kind of
