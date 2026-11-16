@@ -139,7 +139,7 @@ arguments is split at spaces. They give the compose file these variables to use:
 
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
-`make lint`, `make test-full` and `make fuzz` need Go, which lives only in the dev
+`make lint`, `make vuln`, `make test-full` and `make fuzz` need Go, which lives only in the dev
 container, because the Go on a host can be another version; typed on the
 host, `make` runs them there for you through the container engine, so you
 never type `podman exec`. `make install` and `make test-live` need the host
@@ -843,7 +843,8 @@ Set `LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
 
 This repo's own dev environment lives here too, defined by
 `compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`,
-`tools/go.mod`, `tools/gopls/go.mod`, and `.lsp-adapter.toml` together -
+`tools/go.mod`, `tools/gopls/go.mod`, `tools/govulncheck/go.mod`, and
+`.lsp-adapter.toml` together -
 the equivalent of a `.devcontainer/` for this specific repo, not a
 general-purpose template (lsp-adapter itself stays agnostic about
 image/tooling choices - see above).
@@ -853,8 +854,9 @@ make dev-up    # podman compose up -d (docker: see "Which engine" below)
 podman exec -it lsp-adapter-dev sh -c '
   go -C tools get -tool golang.org/x/tools/cmd/goimports@latest &&
   go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest &&
-  go -C tools/gopls get -tool golang.org/x/tools/gopls@latest
-'   # once - pins land in tools/go.mod and tools/gopls/go.mod
+  go -C tools/gopls get -tool golang.org/x/tools/gopls@latest &&
+  go -C tools/govulncheck get -tool golang.org/x/vuln/cmd/govulncheck@latest
+'   # once - pins land in tools/go.mod, tools/gopls/go.mod and tools/govulncheck/go.mod
 podman restart lsp-adapter-dev   # bootstrap: installs whatever's now pinned but missing
 lsp-adapter run editor
 ```
@@ -895,6 +897,15 @@ shaped this way, not just trying to use it:
   internal x/tools version gopls's own source didn't actually build
   against - a real compile failure this hit once (`undefined:
   packagepath.IsStdPackage`, inside gopls's own analysis package).
+- **govulncheck lives in its own module too** (`tools/govulncheck/go.mod`),
+  for the same reason: one tool per module, so a bump of one can never move
+  another's dependencies. Its own install page says `go install ...@latest`;
+  here it is pinned like the others (`go get -tool`), so the version and the
+  checksum of everything it is built from are in git. `make vuln` runs it on
+  the source and on the built program. It is not part of `make test`: it
+  needs the network and reads a database that changes every day, so the same
+  commit could pass today and fail tomorrow, and a gate before a commit has
+  to give the same answer twice.
 - **golangci-lint is fetched as a release tarball**, not `go install`ed
   - lighter (no source tree plus every analyzer's own dependencies
   pulled into GOMODCACHE just to compile one binary), and it's
@@ -910,7 +921,8 @@ shaped this way, not just trying to use it:
   `/go/bin`'s actual contents on every start. That's
   `dev-sync-tools.sh`'s job, and it's deliberately not automatic: run
   it by hand after bumping a pin yourself, or after a `git pull` that
-  touched `tools/go.mod`, `tools/gopls/go.mod`, or either script. A
+  touched `tools/go.mod`, `tools/gopls/go.mod`, `tools/govulncheck/go.mod`, or
+  either script. A
   routine restart unrelated to any recipe change (host reboot,
   container recreated for some unrelated reason) shouldn't pay for a
   full reconciliation pass every single time nothing actually changed.
@@ -933,8 +945,8 @@ shaped this way, not just trying to use it:
   hook or setting that would run on your host. Because of the read-only
   `.git`, **git is used on the host only**: that is how this project is
   meant to be worked on, so nothing in the container needs to commit.
-  `tools/go.mod` and `tools/gopls/go.mod` are deliberately *not* locked
-  down - those are meant to be edited from inside, via `go get -tool`.
+  `tools/go.mod`, `tools/gopls/go.mod` and `tools/govulncheck/go.mod` are
+  deliberately *not* locked down - those are meant to be edited from inside, via `go get -tool`.
 
 ## Not done / deliberately left out
 

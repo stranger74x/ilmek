@@ -1,12 +1,13 @@
 #!/bin/sh
 # Full reconciliation: makes /go/bin match exactly what tools/go.mod,
-# tools/gopls/go.mod, and GOLANGCI_LINT_VERSION below currently pin.
+# tools/gopls/go.mod, tools/govulncheck/go.mod, and GOLANGCI_LINT_VERSION
+# below currently pin.
 #
 # Run this EXPLICITLY, whenever you know the recipe actually changed:
 #   - right after your own `go get -tool ...@version` / bumping
 #     GOLANGCI_LINT_VERSION below
 #   - after a `git pull` that touched tools/go.mod, tools/gopls/go.mod,
-#     or this file
+#     tools/govulncheck/go.mod, or this file
 #
 # NOT run automatically on every container start/restart - see
 # dev-entrypoint.sh, which only calls this once, on first boot, if a
@@ -20,6 +21,7 @@ set -e
 
 go -C tools install tool
 go -C tools/gopls install tool
+go -C tools/govulncheck install tool
 
 # golangci-lint: fetched as a plain release tarball and extracted by
 # hand, rather than piping their install.sh into sh - install scripts have

@@ -17,7 +17,7 @@
 set -e
 
 need_sync=0
-for bin in gopls goimports golangci-lint-langserver golangci-lint; do
+for bin in gopls goimports golangci-lint-langserver golangci-lint govulncheck; do
 	[ -e "/go/bin/$bin" ] || need_sync=1
 done
 [ "$need_sync" = 1 ] && /workspaces/lsp-adapter/dev-sync-tools.sh
