@@ -44,17 +44,24 @@ func readHeaderLine(r *bufio.Reader) (string, error) {
 
 // ReadMessage reads one Content-Length delimited message from r and returns
 // its raw body bytes (headers stripped). Returns io.EOF when the stream is
-// cleanly closed before any header bytes are read.
+// cleanly closed before any header bytes are read. A stream that ends in
+// the middle of a message, header or body, is io.ErrUnexpectedEOF: the
+// sender was cut off, which is not the same as having nothing more to say.
 func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	contentLength := -1
+	sawHeader := false // any byte of this message has been read
 	for {
 		line, err := readHeaderLine(r)
 		if err != nil {
-			if errors.Is(err, io.EOF) && line == "" {
-				return nil, io.EOF
+			if errors.Is(err, io.EOF) {
+				if line == "" && !sawHeader {
+					return nil, io.EOF
+				}
+				return nil, io.ErrUnexpectedEOF
 			}
 			return nil, err
 		}
+		sawHeader = true
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break // blank line ends the header block

@@ -3,6 +3,7 @@ package framing
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -151,3 +152,65 @@ func TestPumpTreatsAWrappedEOFAsTheEnd(t *testing.T) {
 type errReader struct{ err error }
 
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+// A stream that ends inside a header is a sender that was cut off, not one
+// that is done: only an end before the first byte of a message is clean.
+func TestReadMessageCutOffHeader(t *testing.T) {
+	for _, in := range []string{
+		"Content-Len",                         // in the middle of a line
+		"Content-Length: 5\r\n",               // after a line, before the blank one
+		"Content-Length: 5\r\nX-Other: 1\r\n", // the same, with a second header
+	} {
+		_, err := ReadMessage(bufio.NewReader(strings.NewReader(in)))
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("%q: got %v, want io.ErrUnexpectedEOF", in, err)
+		}
+	}
+	// Nothing at all is still the clean end.
+	if _, err := ReadMessage(bufio.NewReader(strings.NewReader(""))); err != io.EOF {
+		t.Errorf("an empty stream: got %v, want io.EOF", err)
+	}
+}
+
+// What a cut-off message does to a pump: it is reported, not swallowed.
+func TestPumpReportsACutOffMessage(t *testing.T) {
+	var got error
+	Pump(strings.NewReader("Content-Length: 2\r\n\r\n{}Content-Length: 9\r\n"), io.Discard,
+		func(b []byte) []byte { return b }, func(err error) { got = err })
+	if !errors.Is(got, io.ErrUnexpectedEOF) {
+		t.Errorf("reported %v, want io.ErrUnexpectedEOF", got)
+	}
+}
+
+// Whatever the bytes are, ReadMessage returns (never panics), and what it
+// returns as a message is as long as the header said.
+func FuzzReadMessage(f *testing.F) {
+	for _, seed := range []string{
+		"Content-Length: 2\r\n\r\n{}",
+		"content-length: 0\r\n\r\n",
+		"Content-Length: 3\r\nContent-Type: x\r\n\r\nabc",
+		"Content-Length: 99999999999999999999\r\n\r\n",
+		"Content-Len",
+		"\r\n\r\n",
+		"Content-Length: -1\r\n\r\n",
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		r := bufio.NewReader(bytes.NewReader(in))
+		for i := 0; i < 8; i++ { // a few messages in a row, as a pump reads them
+			body, err := ReadMessage(r)
+			if err != nil {
+				return
+			}
+			var framed bytes.Buffer
+			if err := WriteMessage(&framed, body); err != nil {
+				t.Fatal(err)
+			}
+			back, err := ReadMessage(bufio.NewReader(&framed))
+			if err != nil || !bytes.Equal(back, body) {
+				t.Fatalf("a message did not survive being written and read again: %v", err)
+			}
+		}
+	})
+}
