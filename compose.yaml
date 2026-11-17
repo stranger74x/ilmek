@@ -35,7 +35,7 @@ x-podman:
 
 services:
   dev:
-    image: docker.io/library/golang:trixie
+    image: docker.io/library/golang:1.27.4-trixie
     container_name: lsp-adapter-dev
     init: true
     userns_mode: "keep-id"
