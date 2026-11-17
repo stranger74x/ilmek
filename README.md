@@ -919,16 +919,24 @@ shaped this way, not just trying to use it:
   Go toolchain moves to a new major version - `dev-sync-tools.sh` has
   the exact symptom to search for (`export data version N is greater
   than maximum supported version`) if this bites again.
-- **`dev-entrypoint.sh` only bootstraps** - installs a tool if it's
-  missing outright - it does *not* re-check every pin against
-  `/go/bin`'s actual contents on every start. That's
-  `dev-sync-tools.sh`'s job, and it's deliberately not automatic: run
-  it by hand after bumping a pin yourself, or after a `git pull` that
-  touched `tools/go.mod`, `tools/gopls/go.mod`, `tools/govulncheck/go.mod`, or
-  either script. A
-  routine restart unrelated to any recipe change (host reboot,
-  container recreated for some unrelated reason) shouldn't pay for a
-  full reconciliation pass every single time nothing actually changed.
+- **The tools follow the recipe on their own.** Every time the container
+  starts, `dev-entrypoint.sh` runs `dev-sync-tools.sh --if-changed`. That
+  fingerprints everything the tools are built from (the three `tools` modules
+  with their `go.sum`, the script that holds the golangci-lint pin, the Go that
+  builds them, and the machine type) and compares it with the fingerprint
+  stored next to the tools (`/go/bin/.recipe-stamp`) when they were last
+  synced. Same fingerprint: nothing happens, so a restart costs nothing. A
+  difference, from a pin you bumped, a `git pull` or `git am` that touched one,
+  or a newer Go image (the tools are rebuilt with it): the next start syncs.
+  There is nothing to remember to run. (An earlier version only installed tools
+  that were missing outright and left a bumped pin unapplied until someone ran
+  the sync by hand, which is what bit when golangci-lint was bumped.) A tool
+  that is missing outright is installed whatever the stamp says. To apply a
+  change at once, without a restart, run `dev-sync-tools.sh` yourself. A sync
+  that fails (no network, say) does not stop the container from starting: it
+  says so in words (`podman logs lsp-adapter-dev`), the tools that are there keep
+  working, and the next start tries again, because the stamp is only stored after
+  a sync has succeeded.
 - **`userns_mode: "keep-id"`** is correct here specifically because
   `golang:trixie` runs as root by default; keep-id switches the
   container's own process to run as your host UID instead - not just a

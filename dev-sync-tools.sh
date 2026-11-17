@@ -1,23 +1,53 @@
 #!/bin/sh
-# Full reconciliation: makes /go/bin match exactly what tools/go.mod,
-# tools/gopls/go.mod, tools/govulncheck/go.mod, and GOLANGCI_LINT_VERSION
-# below currently pin.
+# Brings the tools in /go/bin in line with the recipe in git: what
+# tools/go.mod, tools/gopls/go.mod and tools/govulncheck/go.mod (with their
+# go.sum files) and GOLANGCI_LINT_VERSION below pin.
 #
-# Run this EXPLICITLY, whenever you know the recipe actually changed:
-#   - right after your own `go get -tool ...@version` / bumping
-#     GOLANGCI_LINT_VERSION below
-#   - after a `git pull` that touched tools/go.mod, tools/gopls/go.mod,
-#     tools/govulncheck/go.mod, or this file
+# You do not normally run this yourself. dev-entrypoint.sh runs it with
+# --if-changed every time the container starts. It fingerprints the recipe
+# (those files, this script, the Go that builds the tools, and the machine
+# type), compares that with the fingerprint stored next to the tools when they
+# were last synced, and does nothing when the two are the same. So a restart
+# costs nothing when nothing changed, and every change reaches the tools at the
+# next start: a pin you bumped, a `git pull` or `git am` that touched one, or
+# a newer Go image (the tools are rebuilt with it).
 #
-# NOT run automatically on every container start/restart - see
-# dev-entrypoint.sh, which only calls this once, on first boot, if a
-# tool is completely missing. A routine restart unrelated to any
-# recipe change (host reboot, container recreated for some unrelated
-# reason) shouldn't pay for a full go.sum/GOCACHE consistency pass
-# every single time nothing actually changed.
+# Run it by hand, without the flag, to apply a change at once without a restart,
+# or to force a rebuild:
+#   podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh
 #
-# Usage: podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh
+# Usage: dev-sync-tools.sh [--if-changed]
 set -e
+
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$here"
+# Where the tools live. Only the tests set this, to use a directory of their own.
+bin_dir="${LSP_ADAPTER_BIN_DIR:-/go/bin}"
+stamp="$bin_dir/.recipe-stamp"
+
+# recipe prints a fingerprint of everything the tools are built from. A file
+# that is not there (a go.sum before its module is populated) counts as empty.
+recipe() {
+	{
+		for f in tools/go.mod tools/go.sum tools/gopls/go.mod tools/gopls/go.sum \
+			tools/govulncheck/go.mod tools/govulncheck/go.sum dev-sync-tools.sh; do
+			echo "== $f"
+			cat "$f" 2>/dev/null || true
+		done
+		echo "== go"
+		go env GOVERSION
+		echo "== machine"
+		uname -m
+	} | sha256sum | cut -d' ' -f1
+}
+
+# Taken before anything is installed, and stored only once everything has
+# succeeded: if a file changes while this runs, or a step fails, the next start
+# syncs again.
+want="$(recipe)"
+if [ "${1:-}" = "--if-changed" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
+	exit 0
+fi
 
 go -C tools install tool
 go -C tools/gopls install tool
@@ -34,7 +64,7 @@ go -C tools/govulncheck install tool
 GOLANGCI_LINT_VERSION="v2.15.0"
 GOLANGCI_LINT_SHA256_AMD64="9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
 GOLANGCI_LINT_SHA256_ARM64="b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"
-if ! /go/bin/golangci-lint --version 2>/dev/null | grep -q " ${GOLANGCI_LINT_VERSION#v} "; then
+if ! "$bin_dir/golangci-lint" --version 2>/dev/null | grep -q " ${GOLANGCI_LINT_VERSION#v} "; then
 	case "$(uname -m)" in
 	x86_64) arch=amd64 sha="$GOLANGCI_LINT_SHA256_AMD64" ;;
 	aarch64) arch=arm64 sha="$GOLANGCI_LINT_SHA256_ARM64" ;;
@@ -48,8 +78,9 @@ if ! /go/bin/golangci-lint --version 2>/dev/null | grep -q " ${GOLANGCI_LINT_VER
 		{ echo "golangci-lint: checksum mismatch, not installing" >&2; rm -rf "$tmp"; exit 1; }
 	tar xzf "$tmp/golangci-lint.tar.gz" -C "$tmp" \
 		"golangci-lint-${ver}-linux-${arch}/golangci-lint" --strip-components=1
-	install -m 0755 "$tmp/golangci-lint" /go/bin/golangci-lint
+	install -m 0755 "$tmp/golangci-lint" "$bin_dir/golangci-lint"
 	rm -rf "$tmp"
 fi
 
+printf '%s\n' "$want" >"$stamp"
 echo "tools synced to current recipe"
