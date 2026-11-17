@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lsp-adapter/internal/agent"
 	"lsp-adapter/internal/config"
 	"lsp-adapter/internal/framing"
 	"lsp-adapter/internal/linediff"
@@ -471,7 +472,7 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 			}
 		}
 		remaining := time.Until(deadline)
-		if remaining <= 0 {
+		if remaining < agent.MinRunTimeout { // less than the helper can be given
 			return nil, fail("%s was not started: the %s for the whole format was used up", name, rule.Timeout)
 		}
 

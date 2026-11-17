@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"lsp-adapter/internal/agent"
 )
 
 // A container's formatters, next to its routes:
@@ -133,8 +135,13 @@ func formatTimeout(doc Doc, container string) (time.Duration, error) {
 		return DefaultFormatTimeout, nil
 	}
 	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
+	switch {
+	case err != nil || d <= 0:
 		return 0, fmt.Errorf("[%s]: format-timeout %q must be a duration longer than zero, like \"5s\" or \"500ms\"", container, raw)
+	case d < agent.MinRunTimeout || d > agent.MaxRunTimeout:
+		// The helper in the container counts milliseconds and refuses more
+		// than this: saying so here is better than every format failing.
+		return 0, fmt.Errorf("[%s]: format-timeout %q must be between %v and %v", container, raw, agent.MinRunTimeout, agent.MaxRunTimeout)
 	}
 	return d, nil
 }

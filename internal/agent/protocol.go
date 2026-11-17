@@ -77,6 +77,14 @@ const (
 	maxRunResult = MaxFileBytes + stderrKept + 8
 )
 
+// The time a command may be given, for callers that want to check it before
+// they ask: the wire counts milliseconds, so less than one is not a time limit
+// at all, and the agent refuses what is over MaxRunTimeout.
+const (
+	MinRunTimeout = time.Millisecond
+	MaxRunTimeout = maxRunTimeout
+)
+
 var errMalformed = errors.New("malformed request")
 
 // runSpec is a decoded run request.
@@ -152,8 +160,8 @@ func decodeRun(body []byte) (runSpec, error) {
 	}
 	timeout := time.Duration(ms) * time.Millisecond
 	switch {
-	case timeout <= 0 || timeout > maxRunTimeout:
-		return runSpec{}, fmt.Errorf("%w: a time limit of %v (up to %v is allowed)", errMalformed, timeout, maxRunTimeout)
+	case timeout < MinRunTimeout || timeout > MaxRunTimeout:
+		return runSpec{}, fmt.Errorf("%w: a time limit of %v (from %v up to %v is allowed)", errMalformed, timeout, MinRunTimeout, MaxRunTimeout)
 	case dir == "" || dir[0] != '/':
 		return runSpec{}, fmt.Errorf("%w: the directory %q is not an absolute path", errMalformed, dir)
 	case argv[0] == "":

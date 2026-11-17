@@ -351,8 +351,8 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 	switch {
 	case len(r.Argv) == 0 || r.Argv[0] == "":
 		return RunResult{}, &CommandError{Msg: "no command to run"}
-	case r.Timeout <= 0 || r.Timeout > maxRunTimeout:
-		return RunResult{}, &CommandError{Msg: fmt.Sprintf("a time limit of %v (up to %v is allowed)", r.Timeout, maxRunTimeout)}
+	case r.Timeout < MinRunTimeout || r.Timeout > MaxRunTimeout:
+		return RunResult{}, &CommandError{Msg: fmt.Sprintf("a time limit of %v (from %v up to %v is allowed)", r.Timeout, MinRunTimeout, MaxRunTimeout)}
 	case int64(len(r.Stdin)) > MaxFileBytes:
 		return RunResult{}, &CommandError{Msg: fmt.Sprintf("%d bytes of input, over the %d byte limit", len(r.Stdin), MaxFileBytes)}
 	}

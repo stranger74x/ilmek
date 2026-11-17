@@ -97,6 +97,8 @@ func TestFormatRulesErrors(t *testing.T) {
 		{"the same pattern bare and quoted", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\nMakefile = [\"x\"]\n\"Makefile\" = [\"y\"]\n", `written twice`},
 		{"a bad timeout", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"soon\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "format-timeout"},
 		{"a zero timeout", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"0s\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "longer than zero"},
+		{"a timeout under a millisecond", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"500us\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "must be between 1ms and 10m0s"},
+		{"a timeout over what the helper accepts", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"1000h\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "must be between 1ms and 10m0s"},
 		{"a negative timeout", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"-1s\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "longer than zero"},
 		{"a timeout with no format table", "[box]\nmount = \"/ws\"\nlsps = [\"gopls\"]\nformat-timeout = \"5s\"\n", "no [box.format] table"},
 		{"a relative mount", "[box]\nmount = \"ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"x\"]\n", "absolute path"},

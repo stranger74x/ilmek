@@ -68,6 +68,8 @@ func TestClientRunChecksTheRequestItself(t *testing.T) {
 		"an empty command": {Argv: []string{""}, Dir: "/", Timeout: time.Second},
 		"no time":          {Argv: []string{"true"}, Dir: "/"},
 		"too much time":    {Argv: []string{"true"}, Dir: "/", Timeout: time.Hour},
+		// the wire counts milliseconds: this would arrive as no time at all
+		"under a millisecond": {Argv: []string{"true"}, Dir: "/", Timeout: 500 * time.Microsecond},
 	} {
 		if _, err := c.Run(context.Background(), r); !errors.As(err, &ce) {
 			t.Errorf("%s: err %v", name, err)
