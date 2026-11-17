@@ -120,11 +120,27 @@ build: ## build ./lsp-adapter, the way a release is built
 test: ## everything before a commit: gofmt, vet, lint, tests with -race (short output)
 	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted:"; echo "$$out"; exit 1; }
 	go vet ./...
-	golangci-lint run ./...
+	@$(MAKE) --no-print-directory lint
 	go test -count=1 -race ./... 2>&1 | $(FILTER)
 
+# golangci-lint reads the standard library the way the container's Go compiled
+# it, and can only read what it is new enough to know. When the Go in the
+# container outruns it, it stops with a wall of "could not import" errors that
+# ends in "export data version N is greater than maximum supported version M"
+# and says nothing about what to do. That error is what is looked for here, and
+# not a comparison of Go versions: two releases of golangci-lint that both say
+# "built with go1.27.0" behaved differently against the same compiler.
 lint: ## static analysis with golangci-lint; the rules, and every exception, are in .golangci.yml
-	golangci-lint run ./...
+	@out=$$(golangci-lint run ./... 2>&1); code=$$?; \
+	printf '%s\n' "$$out"; \
+	if [ $$code -ne 0 ]; then \
+		case "$$out" in *"export data version"*|*"could not load export data"*) \
+			echo; \
+			echo "lint: $$(golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$(go env GOVERSION)): it cannot read its standard library."; \
+			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev-sync-tools.sh (from the release's checksums.txt), then restart the container: it installs the new one by itself." ;; \
+		esac; \
+	fi; \
+	exit $$code
 
 # Not part of `make test`: it needs the network and reads a database that
 # changes every day, so the same commit could pass today and fail tomorrow,

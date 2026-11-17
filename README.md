@@ -913,12 +913,17 @@ shaped this way, not just trying to use it:
   - lighter (no source tree plus every analyzer's own dependencies
   pulled into GOMODCACHE just to compile one binary), and it's
   golangci-lint's own documented preferred install method. It's also
-  version-sensitive in its own particular way: golangci-lint only
-  understands Go export-data formats up to whatever Go version it was
-  itself built with, so its pin needs bumping whenever the container's
-  Go toolchain moves to a new major version - `dev-sync-tools.sh` has
-  the exact symptom to search for (`export data version N is greater
-  than maximum supported version`) if this bites again.
+  version-sensitive in its own particular way: it reads the standard library
+  the way the container's Go compiled it, and can only read what it is new
+  enough to know. When the Go in the container outruns it, it stops with a
+  wall of `could not import` errors ending in `export data version N is greater
+  than maximum supported version M`. Which Go it was built with does not tell
+  you: v2.13.2 and v2.15.0 both say "built with go1.27.0", and against the same
+  compiler one failed and the other worked. `make lint` recognizes the error
+  and says so in words. The fix
+  is to bump its pin: the version and the two checksums, copied from the
+  release's `golangci-lint-<version>-checksums.txt`, in `dev-sync-tools.sh`.
+  The next start of the container installs it by itself.
 - **The tools follow the recipe on their own.** Every time the container
   starts, `dev-entrypoint.sh` runs `dev-sync-tools.sh --if-changed`. That
   fingerprints everything the tools are built from (the three `tools` modules
