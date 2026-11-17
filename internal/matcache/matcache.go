@@ -324,12 +324,17 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 
 	entry, nextErr := readTarEntry(stdout)
 	if nextErr != nil {
-		// Nothing usable on stdout: report why the engine failed.
-		waitErr := cmd.Wait()
+		// Nothing usable on stdout: report why the engine failed. An engine
+		// that failed is leaving, and its exit status and stderr say why. One
+		// that printed something that is not an archive may stay running,
+		// with nobody reading its pipe: it gets exitGrace to go, then it is
+		// stopped, or this fetch (and the language server's output, which
+		// waits for it) would last until the time limit.
+		killed, waitErr := waitOrKill(cmd, exitGrace)
 		if ctx.Err() != nil {
 			return "", timedOut()
 		}
-		if waitErr != nil {
+		if waitErr != nil && !killed { // when it was killed here, how it ended says nothing
 			return "", fmt.Errorf("%s cp %s:%s: %w: %s", c.engineBin, c.container, src, waitErr, strings.TrimSpace(stderr.String()))
 		}
 		return "", fmt.Errorf("%s cp %s:%s: no archive entry: %w", c.engineBin, c.container, src, nextErr)
@@ -354,6 +359,25 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		return target, nil
 	default:
 		return "", fmt.Errorf("%s:%s is not a regular file", c.container, src)
+	}
+}
+
+// exitGrace is how long an engine whose output could not be read gets to
+// exit on its own. A var so tests can shorten it.
+var exitGrace = time.Second
+
+// waitOrKill waits for cmd to exit, for at most grace, and kills it if it has
+// not. It returns whether it had to kill the process, and what Wait returned.
+// The process is always reaped.
+func waitOrKill(cmd *exec.Cmd, grace time.Duration) (killed bool, err error) {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return false, err
+	case <-time.After(grace):
+		_ = cmd.Process.Kill()
+		return true, <-done
 	}
 }
 

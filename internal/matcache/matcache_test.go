@@ -50,6 +50,8 @@ cp)
 		# cp <ctr>:<path> -  -> tar stream, like the real thing
 		echo "cp $2" >> "$LOGFILE"
 		[ -n "$FAKE_HANG_CP" ] && exec sleep 30 # a stuck engine
+		# an engine that prints what is not an archive, and then keeps running
+		[ -n "$FAKE_GARBAGE_CP" ] && { head -c 1024 /dev/zero | tr '\\0' x; exec sleep 30; }
 		full="$FAKE_ROOT${2#*:}"
 		if [ ! -e "$full" ] && [ ! -L "$full" ]; then
 			echo "Error: no such file or directory" >&2
@@ -682,5 +684,27 @@ func TestEngineThatNeverAnswersDoesNotStallTheFetch(t *testing.T) {
 	}
 	if _, err := os.Stat(Root("ctr")); !os.IsNotExist(err) {
 		t.Errorf("a timed-out fetch must not leave directories behind, stat err = %v", err)
+	}
+}
+
+// An engine that prints something that is not an archive and then keeps
+// running, with nobody reading its output: the fetch fails at once, it does
+// not wait for the engine (or for the time limit) to give up.
+func TestEngineThatPrintsGarbageAndStaysRunningDoesNotStallTheFetch(t *testing.T) {
+	f := newFakeContainer(t)
+	f.write(t, "/usr/include/x.h", "int x;\n")
+	t.Setenv("FAKE_GARBAGE_CP", "1")
+	oldGrace := exitGrace
+	exitGrace = 100 * time.Millisecond
+	defer func() { exitGrace = oldGrace }()
+
+	c := New(f.bin, "ctr")
+	start := time.Now()
+	_, err := c.EnsureLocal("/usr/include/x.h")
+	if err == nil || !strings.Contains(err.Error(), "no archive entry") {
+		t.Fatalf("err = %v, want an error about the archive", err)
+	}
+	if took := time.Since(start); took > 3*time.Second { // the engine sleeps for 30 s, the time limit is 30 s
+		t.Errorf("the fetch took %v: it waited for the engine", took)
 	}
 }
