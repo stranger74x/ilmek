@@ -31,9 +31,9 @@ go -C tools/govulncheck install tool
 # unpacked: the values come from golangci-lint-<version>-checksums.txt in
 # the release. To bump: change the version, copy the two linux lines from
 # that file, run this script.
-GOLANGCI_LINT_VERSION="v2.13.2"
-GOLANGCI_LINT_SHA256_AMD64="2277d43b98ec0054280f2ac26b53268bae97682444678a59a657dd565da021d6"
-GOLANGCI_LINT_SHA256_ARM64="a2a4e0065aa41be71f7c5ac90f271b61751331e5d04314e62afe4027855f0893"
+GOLANGCI_LINT_VERSION="v2.15.0"
+GOLANGCI_LINT_SHA256_AMD64="9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
+GOLANGCI_LINT_SHA256_ARM64="b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"
 if ! /go/bin/golangci-lint --version 2>/dev/null | grep -q " ${GOLANGCI_LINT_VERSION#v} "; then
 	case "$(uname -m)" in
 	x86_64) arch=amd64 sha="$GOLANGCI_LINT_SHA256_AMD64" ;;
