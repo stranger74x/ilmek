@@ -15,22 +15,15 @@
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
-bin_dir="${LSP_ADAPTER_BIN_DIR:-/go/bin}"
-
-# A tool missing outright needs a full sync whatever the stored fingerprint
-# says: someone deleted it, or this is a new environment.
-flag="--if-changed"
-for bin in gopls goimports golangci-lint-langserver golangci-lint govulncheck; do
-	[ -e "$bin_dir/$bin" ] || flag=""
-done
 
 # A sync that fails (no network, say) must not keep the container from
 # starting: the tools that are there still work, the failure is said in words
-# (podman logs lsp-adapter-dev), and the next start tries again, because the
-# fingerprint is only stored after a sync succeeded.
-if ! "$here/dev-sync-tools.sh" $flag; then
+# (the container's log), and the next start tries again, because the
+# fingerprint is only stored after a sync succeeded. What counts as "nothing
+# changed" - the recipe, and every tool being there - is for the script to say.
+if ! "$here/dev-sync-tools.sh" --if-changed; then
 	echo "dev-entrypoint: WARNING: the tools could not be brought in line with the recipe in git, so they may be out of date." >&2
-	echo "dev-entrypoint: fix the cause (see above), then run: podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh" >&2
+	echo "dev-entrypoint: fix the cause (see above), then run on the host: make dev-sync (it runs dev-sync-tools.sh in the container)" >&2
 fi
 
 # The usual entrypoint ending: run what was asked, or by default stay up.

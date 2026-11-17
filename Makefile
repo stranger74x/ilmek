@@ -65,7 +65,7 @@ GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(
 EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # The commands that run in the dev container.
-DEV_COMMANDS := build test test-full lint vuln fuzz live-files
+DEV_COMMANDS := build test test-full lint vuln fuzz live-files dev-sync
 
 # One line per package plus every failure and its messages; the rest is hidden.
 # --line-buffered: grep writes at once what it finds instead of in big blocks.
@@ -167,6 +167,11 @@ fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
 	    go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
 	  done; \
 	done
+
+# Brings the tools in /go/bin in line with the recipe in git. The container does
+# it by itself at every start; this is for applying a change without a restart.
+dev-sync: ## bring the dev container's tools (gopls, golangci-lint, ...) in line with the recipe in git, now
+	./dev-sync-tools.sh
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.

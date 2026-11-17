@@ -285,3 +285,26 @@ func TestTheEntrypointRunsWhatItIsGiven(t *testing.T) {
 		t.Error("with nothing to run, the entrypoint must stay up (sleep infinity)")
 	}
 }
+
+// A download that fails must not leave its temporary directory behind: the
+// script runs at every container start, and a start without network is normal.
+func TestAFailedDownloadLeavesNoTemporaryFiles(t *testing.T) {
+	e := newDevEnv(t)
+	tmp := t.TempDir()
+	// golangci-lint is not there, so the script downloads it; the download fails
+	if err := os.Remove(filepath.Join(e.bin, "golangci-lint")); err != nil {
+		t.Fatal(err)
+	}
+	e.write(filepath.Join(e.fake, "curl"), "#!/bin/sh\necho 'curl: (6) could not resolve host' >&2\nexit 6\n", 0o755)
+	_, errOut, ok := e.start("TMPDIR=" + tmp)
+	if !ok || !strings.Contains(errOut, "WARNING") {
+		t.Fatalf("a failed download must warn and still start: ok=%v stderr=%q", ok, errOut)
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("the failed download left %d file(s) in the temporary directory: %v", len(left), left)
+	}
+}

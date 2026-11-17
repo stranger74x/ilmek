@@ -11,7 +11,7 @@
 #      go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest && \
 #      go -C tools/gopls get -tool golang.org/x/tools/gopls@latest'
 #   podman restart lsp-adapter-dev   # applies a changed recipe too: the entrypoint syncs the tools when a pin changed - see dev-entrypoint.sh
-#   podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh   # the same at once, without a restart
+#   make dev-sync                    # the same at once, without a restart
 #   lsp-adapter run helix .
 #
 # The `go get -tool` calls above only need to be run once, ever - they

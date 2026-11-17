@@ -14,7 +14,7 @@
 #
 # Run it by hand, without the flag, to apply a change at once without a restart,
 # or to force a rebuild:
-#   podman exec lsp-adapter-dev /workspaces/lsp-adapter/dev-sync-tools.sh
+#   make dev-sync
 #
 # Usage: dev-sync-tools.sh [--if-changed]
 set -e
@@ -24,6 +24,17 @@ cd "$here"
 # Where the tools live. Only the tests set this, to use a directory of their own.
 bin_dir="${LSP_ADAPTER_BIN_DIR:-/go/bin}"
 stamp="$bin_dir/.recipe-stamp"
+
+# What the recipe installs. This is the one list of them: a tool that is
+# missing outright (someone deleted it, or this is a new volume) needs a sync
+# whatever the stored fingerprint says. A tool added to the recipe is added here.
+tools="gopls goimports golangci-lint-langserver golangci-lint govulncheck"
+
+all_tools_present() {
+	for tool in $tools; do
+		[ -e "$bin_dir/$tool" ] || return 1
+	done
+}
 
 # recipe prints a fingerprint of everything the tools are built from. A file
 # that is not there (a go.sum before its module is populated) counts as empty.
@@ -45,7 +56,7 @@ recipe() {
 # succeeded: if a file changes while this runs, or a step fails, the next start
 # syncs again.
 want="$(recipe)"
-if [ "${1:-}" = "--if-changed" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
+if [ "${1:-}" = "--if-changed" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ] && all_tools_present; then
 	exit 0
 fi
 
@@ -72,14 +83,16 @@ if ! "$bin_dir/golangci-lint" --version 2>/dev/null | grep -q " ${GOLANGCI_LINT_
 	esac
 	ver="${GOLANGCI_LINT_VERSION#v}"
 	tmp="$(mktemp -d)"
-	curl -sSfL -o "$tmp/golangci-lint.tar.gz" \
+	# Whatever goes wrong from here on (no network, a bad checksum), the
+	# directory goes: this runs at every container start.
+	trap 'rm -rf "$tmp"' EXIT
+	curl -sSfL --retry 3 --connect-timeout 10 --max-time 300 -o "$tmp/golangci-lint.tar.gz" \
 		"https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${arch}.tar.gz"
 	echo "$sha  $tmp/golangci-lint.tar.gz" | sha256sum -c - >/dev/null ||
-		{ echo "golangci-lint: checksum mismatch, not installing" >&2; rm -rf "$tmp"; exit 1; }
+		{ echo "golangci-lint: checksum mismatch, not installing" >&2; exit 1; }
 	tar xzf "$tmp/golangci-lint.tar.gz" -C "$tmp" \
 		"golangci-lint-${ver}-linux-${arch}/golangci-lint" --strip-components=1
 	install -m 0755 "$tmp/golangci-lint" "$bin_dir/golangci-lint"
-	rm -rf "$tmp"
 fi
 
 printf '%s\n' "$want" >"$stamp"
