@@ -68,12 +68,14 @@ EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONT
 DEV_COMMANDS := build test test-full lint vuln fuzz live-files dev-sync
 
 # One line per package plus every failure and its messages; the rest is hidden.
+# A data race report is kept whole (its header, who read and wrote, and the
+# frames): "race detected" alone does not say where.
 # --line-buffered: grep writes at once what it finds instead of in big blocks.
 # Without it, results typed on the host (through `podman exec`, which gives no
 # terminal, so a pipe) all come at the end; with a terminal they came as they
 # were found. Measured: four results that finish at 7s, 12s, 13s and 13s all
 # showed up at 17s.
-FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        '
+FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
 
 IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
 WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
