@@ -105,6 +105,25 @@ func TestSignalStopsAWedgedProcess(t *testing.T) {
 	}
 }
 
+// The terminal the editor runs in closing sends SIGHUP to the shim as well,
+// and the default for SIGHUP is to die on the spot: with no grace period and
+// no SIGTERM and SIGKILL for the process group. It must end the session in
+// the same way as SIGTERM does.
+func TestHangupStopsAWedgedProcess(t *testing.T) {
+	fastGraces(t)
+	const wedged = `trap '' TERM; while true; do :; done`
+	stdin := withRedirectedStdio(t)
+	stdin.WriteString(lspFrame)
+	done := startSession(t, podmanRunning(t, wedged))
+	time.Sleep(250 * time.Millisecond) // let the process start
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if r := waitFor(t, done, "hangup"); r.code == 0 {
+		t.Errorf("a killed process reported exit code 0")
+	}
+}
+
 // A language server that exits on its own (crash, or a library that quits
 // when it thinks its client is gone) must end the shim too, even though
 // the editor keeps its pipe open and has nothing more to say. Otherwise

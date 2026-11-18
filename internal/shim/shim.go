@@ -347,7 +347,8 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 // watching when finish is called.
 //
 // Ending is triggered by arm - called when the editor's side goes away, when
-// the server's output ends, or when a SIGINT/SIGTERM is sent to the shim
+// the server's output ends, or when a SIGINT, SIGTERM or SIGHUP (what the
+// terminal of the editor sends when its window closes) is sent to the shim
 // itself - and happens grace later, unless the process has left by then. (A
 // signal also closes our stdin: it frees a Read where Go can, which is not
 // the case for the plain pipe of an editor.)
@@ -370,7 +371,7 @@ func newSession(name string, pid int, grace time.Duration) *session {
 		done:  make(chan struct{}),
 		sigCh: make(chan os.Signal, 1),
 	}
-	signal.Notify(s.sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(s.sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()

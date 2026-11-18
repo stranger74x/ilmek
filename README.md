@@ -668,7 +668,7 @@ doesn't react to its stdin closing or to SIGTERM, `cmd.Wait()` can block
 forever (this was the deadlock risk in an earlier Rust attempt at this
 same design). The current mechanism escalates in stages:
 
-1. The editor closes stdin (or the shim receives SIGINT/SIGTERM), or the
+1. The editor closes stdin (or the shim receives SIGINT, SIGTERM or SIGHUP, which a terminal sends when its window closes), or the
    server's output ends because it exited or crashed → a 5-second grace
    period starts. In the last case the shim exits at once with the
    server's exit code, without waiting for the editor (whose pipe stays
@@ -684,7 +684,7 @@ SIGTERM and never reacts to stdin closing, and verifies the whole chain
 completes without deadlocking.
 
 **If the editor shuts down cleanly** (follows the LSP shutdown/exit
-protocol, or sends the shim SIGTERM/SIGINT): the chain above runs in full,
+protocol, or sends the shim SIGTERM, SIGINT or SIGHUP): the chain above runs in full,
 the local `podman exec` process is cleaned up within a few seconds, and
 in practice the in-container process along with it - closing its stdin
 pipe is enough for essentially every real LSP server to notice and exit on
