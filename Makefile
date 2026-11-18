@@ -1,24 +1,20 @@
-# Build, test and install lsp-adapter. `make help` lists the commands, and
-# `make where` says where make thinks it is running.
+# Build, test and install lsp-adapter. `make help` lists the commands and
+# `make where` says where make thinks it is running (the README, "Development",
+# has the long version).
 #
-# Go lives only in the dev container, so the Go version of the host never
-# matters. You can type every command in either place:
+# Go lives only in the dev container, so the Go of the host never matters, and
+# you can type every command in either place:
 #
-#   build, test, test-full, lint, vuln, fuzz   run in the dev container. Typed on the host,
-#                                  make runs them there for you, through the
-#                                  container engine.
-#   install, test-live             need the host (the engine, and PREFIX, are
-#                                  there). Their Go part runs in the dev
-#                                  container. Typed inside it, they say so and
-#                                  stop: nothing inside can reach the host.
-#   help, where, version, clean    anywhere.
-#   set-engine, dev-up, dev-down   need the host (they run the engine).
+#   Go commands (build, test, lint, fuzz, ...)  in the container; typed on the
+#                      host, make runs them there for you, through the engine
+#   install, test-live  on the host (they need the engine and PREFIX); their Go
+#                      part runs in the container. Typed inside it, they refuse.
+#   set-engine, dev-up, dev-down  host only (they run the engine)
+#   help, where, version, clean   anywhere
 #
-# compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev container; that is how make
-# knows which place it is in. Anywhere else the variable is not set. To run a
-# dev-container command on the host on purpose (a host with the right Go):
-#
-#   make build LSP_ADAPTER_IN_DEV=1
+# How make knows where it is: compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev
+# container, and nowhere else is it set. To run a container command on the host
+# on purpose (a host with the right Go): make build LSP_ADAPTER_IN_DEV=1
 
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
@@ -65,7 +61,7 @@ GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(
 EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # The commands that run in the dev container.
-DEV_COMMANDS := build test test-full lint vuln fuzz live-files dev-sync
+DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files dev-sync
 
 # One line per package plus every failure and its messages; the rest is hidden.
 # A data race report is kept whole (its header, who read and wrote, and the
@@ -119,8 +115,11 @@ require-host:
 build: ## build ./lsp-adapter, the way a release is built
 	$(GOBUILD) -o lsp-adapter .
 
+fmt: ## format the code with gofmt (make test only checks it)
+	gofmt -l -w .
+
 test: ## everything before a commit: gofmt, vet, lint, tests with -race (short output)
-	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted:"; echo "$$out"; exit 1; }
+	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted (make fmt fixes it):"; echo "$$out"; exit 1; }
 	go vet ./...
 	@$(MAKE) --no-print-directory lint
 	go test -count=1 -race ./... 2>&1 | $(FILTER)
@@ -151,7 +150,7 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 # release (stripped); if govulncheck ever says it cannot read it, build one
 # without -s -w for the scan.
 vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs the network)
-	@command -v govulncheck >/dev/null || { echo "govulncheck is not installed: see tools/govulncheck/go.mod (one go get -tool, then ./dev-sync-tools.sh)"; exit 1; }
+	@command -v govulncheck >/dev/null || { echo "govulncheck is not installed: see tools/govulncheck/go.mod (one go get -tool, then make dev-sync)"; exit 1; }
 	govulncheck ./...
 	govulncheck -mode=binary lsp-adapter
 

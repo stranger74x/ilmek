@@ -139,7 +139,8 @@ arguments is split at spaces. They give the compose file these variables to use:
 
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
-`make lint`, `make vuln`, `make test-full` and `make fuzz` need Go, which lives only in the dev
+`make fmt` (fixes what `make test` reports as not formatted), `make lint`, `make vuln`, `make test-full`,
+`make fuzz` and `make dev-sync` need Go, which lives only in the dev
 container, because the Go on a host can be another version; typed on the
 host, `make` runs them there for you through the container engine, so you
 never type `podman exec`. `make install` and `make test-live` need the host
@@ -937,7 +938,7 @@ shaped this way, not just trying to use it:
   that were missing outright and left a bumped pin unapplied until someone ran
   the sync by hand, which is what bit when golangci-lint was bumped.) A tool
   that is missing outright is installed whatever the stamp says. To apply a
-  change at once, without a restart, run `dev-sync-tools.sh` yourself. A sync
+  change at once, without a restart, run `make dev-sync`. A sync
   that fails (no network, say) does not stop the container from starting: it
   says so in words (`podman logs lsp-adapter-dev`), the tools that are there keep
   working, and the next start tries again, because the stamp is only stored after
