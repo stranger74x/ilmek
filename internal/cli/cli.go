@@ -289,15 +289,26 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
+	// A file of yours where a shim should go is left alone, and does not stop
+	// the others: a sync that quit at the first one would leave every later
+	// program without a shim, and say nothing about them.
+	var blocked []string
 	for _, name := range names {
 		changed, err := ensureShim(shimsDir, self, name)
-		if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrExist):
+			fmt.Fprintf(os.Stderr, "lsp-adapter: %s is not a link to lsp-adapter, so it is left alone: move or delete it, then run `lsp-adapter sync`\n",
+				filepath.Join(shimsDir, name))
+			blocked = append(blocked, name)
+		case err != nil:
 			return "", 0, fmt.Errorf("shimming %q: %w", name, err)
-		}
-		if changed {
+		case changed:
 			fmt.Printf("shimmed %s\n", filepath.Join(shimsDir, name))
 			added++
 		}
+	}
+	if len(blocked) > 0 {
+		return shimsDir, added, fmt.Errorf("no shim for %s (see above)", strings.Join(blocked, ", "))
 	}
 	return shimsDir, added, nil
 }

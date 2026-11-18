@@ -110,6 +110,45 @@ func TestSyncRepairsLinksButNeverFiles(t *testing.T) {
 	}
 }
 
+// A file of yours in the way of one shim must not keep the others from being
+// made: every program after it would be left without one, silently.
+func TestSyncMakesTheOtherShimsAroundAFileInTheWay(t *testing.T) {
+	isolated(t)
+	runCLI(t, "init")
+	names, _ := config.AllKnownBinaryNames("")
+	if len(names) < 3 {
+		t.Fatalf("need at least three default programs for this test, have %v", names)
+	}
+	middle := names[1]
+	if err := os.Remove(shimPath(t, middle)); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{names[0], names[2]} { // ones that must be remade
+		if err := os.Remove(shimPath(t, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(shimPath(t, middle), []byte("mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, errOut := runCLI(t, "sync")
+	if code == 0 {
+		t.Error("sync succeeded with a file in the way")
+	}
+	for _, n := range []string{names[0], names[2]} {
+		if _, err := os.Readlink(shimPath(t, n)); err != nil {
+			t.Errorf("%s was not made, although only %s was in the way: %v", n, middle, err)
+		}
+	}
+	if !strings.Contains(errOut, "left alone") || !strings.Contains(errOut, middle) {
+		t.Errorf("the message does not say what was left alone and what to do: %q", errOut)
+	}
+	if strings.Contains(errOut, "file exists") {
+		t.Errorf("the message is a system error, not an explanation: %q", errOut)
+	}
+}
+
 // A project's .lsp-adapter.toml can come from a repository you did not
 // write. A program name that climbs out of the shims directory must stop
 // `sync` before it creates anything.
