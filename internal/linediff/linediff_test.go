@@ -215,3 +215,19 @@ func TestDiffBigAndUnrelated(t *testing.T) {
 		t.Error("the edits do not give the new text")
 	}
 }
+
+// Whatever the two texts are, the edits turn the old one into the new one and
+// do not overlap: a wrong edit here is a user's file saved wrong.
+func FuzzDiff(f *testing.F) {
+	f.Add("a\nb\nc\n", "a\nx\nc\n")
+	f.Add("", "a\n")
+	f.Add("a\n", "")
+	f.Add("a\nb", "a\nb\n")
+	f.Add("a\r\nb\r\n", "a\nb\n")
+	f.Fuzz(func(t *testing.T, old, new string) {
+		edits := Diff(old, new)
+		if got := apply(t, old, edits); got != new {
+			t.Fatalf("old %q new %q: edits %+v give %q", old, new, edits, got)
+		}
+	})
+}
