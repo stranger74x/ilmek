@@ -7,12 +7,28 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+// ErrEngineMissing is what an error is (errors.Is) when the container engine
+// program itself cannot be run: not installed, or not in the PATH of this
+// process. It is not a container that is stopped, and the way to tell a person
+// what to do about it is a different one.
+var ErrEngineMissing = errors.New("container engine not found")
+
+// missing turns the error of running the engine program into ErrEngineMissing
+// when the program was not there to run, and leaves any other error alone.
+func (e Engine) missing(err error) error {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %q is not installed, or not in the PATH of this program (oci_engine in config.toml says which engine to use)", ErrEngineMissing, e.Bin)
+	}
+	return err
+}
 
 type Engine struct {
 	Bin string // "podman" or "docker"
@@ -31,6 +47,9 @@ func New(bin string) Engine {
 func (e Engine) PID(containerName string) (int, error) {
 	out, err := exec.Command(e.Bin, "inspect", "--format", "{{.State.Pid}}", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
 	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return 0, m
+		}
 		return 0, fmt.Errorf("%s inspect %s: %w", e.Bin, containerName, wrapStderr(err))
 	}
 	s := strings.TrimSpace(string(out))
@@ -105,7 +124,7 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 	)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return e.missing(cmd.Run())
 }
 
 func wrapStderr(err error) error {

@@ -71,3 +71,25 @@ func TestWrapStderrKeepsTheExitCode(t *testing.T) {
 		t.Errorf("the exit code cannot be reached from %v", got)
 	}
 }
+
+// An engine program that is not there is its own kind of failure, for a bare
+// name that is not in the PATH and for a path to nothing.
+func TestAMissingEngineIsReportedAsSuch(t *testing.T) {
+	for _, bin := range []string{"no-such-engine-for-lsp-adapter", filepath.Join(t.TempDir(), "nothing")} {
+		e := New(bin)
+		if _, err := e.PID("ctr"); !errors.Is(err, ErrEngineMissing) || !strings.Contains(err.Error(), bin) {
+			t.Errorf("%q: PID: %v", bin, err)
+		}
+		if e.IsRunning("ctr") {
+			t.Errorf("%q: IsRunning is true", bin)
+		}
+		if err := e.ComposeDown(nil, "ctr", "/proj"); !errors.Is(err, ErrEngineMissing) {
+			t.Errorf("%q: compose: %v", bin, err)
+		}
+	}
+	// an engine that is there and says no is not "missing"
+	e := writeFakeEngine(t, "0")
+	if _, err := e.PID("ctr"); errors.Is(err, ErrEngineMissing) {
+		t.Errorf("a stopped container was reported as a missing engine: %v", err)
+	}
+}

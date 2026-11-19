@@ -2,6 +2,7 @@ package fmtlsp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -62,10 +63,16 @@ func (r AgentRunner) Run(ctx context.Context, req Request) (Result, error) {
 func NewAgentRunner(engine container.Engine, name string) (AgentRunner, func()) {
 	sup := agent.NewSupervisor(func() (*agent.Client, error) {
 		c, err := agent.Launcher{Engine: engine.Bin, Container: name}.Start()
-		if err != nil && !engine.IsRunning(name) {
-			return nil, fmt.Errorf("container %q is not running - is it started? "+
-				"(`lsp-adapter up` for the universal environment, or check your "+
-				"project's own compose.yaml)", name)
+		if err != nil {
+			_, pidErr := engine.PID(name)
+			switch {
+			case errors.Is(pidErr, container.ErrEngineMissing):
+				return nil, pidErr // the engine is the problem, not the container
+			case pidErr != nil:
+				return nil, fmt.Errorf("container %q is not running - is it started? "+
+					"(`lsp-adapter up` for the universal environment, or check your "+
+					"project's own compose.yaml)", name)
+			}
 		}
 		return c, err
 	})

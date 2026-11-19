@@ -164,7 +164,10 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if !t.Engine.IsRunning(t.Container) {
+	if _, err := t.Engine.PID(t.Container); err != nil {
+		if errors.Is(err, container.ErrEngineMissing) {
+			return 1, err // the engine is the problem, not the container
+		}
 		return 1, fmt.Errorf(
 			"container %q for %q is not running - is it started? "+
 				"(`lsp-adapter up` for the universal environment, or check your "+

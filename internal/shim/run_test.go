@@ -313,3 +313,27 @@ func TestRunOnATerminalDoesNotWait(t *testing.T) {
 		t.Errorf("the engine was run: %q", got)
 	}
 }
+
+// An engine that is not installed is said to be that. "The container is not
+// running, is it started?" would send a person to start something that was
+// never the problem.
+func TestRunSaysWhenTheEngineIsNotInstalled(t *testing.T) {
+	w := newRunWorld(t)
+	rootCfg, err := config.RootConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rootCfg, []byte("oci_engine = \"no-such-engine-for-lsp-adapter\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, err := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
+	if code == 0 || err == nil {
+		t.Fatalf("code %d, err %v: want a failure", code, err)
+	}
+	if !strings.Contains(err.Error(), "no-such-engine-for-lsp-adapter") || !strings.Contains(err.Error(), "not installed") {
+		t.Errorf("the error does not say the engine is missing: %v", err)
+	}
+	if strings.Contains(err.Error(), "is not running") {
+		t.Errorf("a missing engine was reported as a stopped container: %v", err)
+	}
+}
