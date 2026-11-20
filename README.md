@@ -872,10 +872,15 @@ differ in when a `build:` section rebuilds. The build puts a fingerprint of
 `tools/` on the image as a label, and `dev-build` builds only when the
 current fingerprint is not the one on the image; otherwise it says so in one
 line, without asking the engine to go through every build step. A build that
-runs shows nothing unless it fails. The image of the earlier build loses its
-tag, so it is removed by that same label: only images made by this build are
-touched, never other untagged images, and one that a running container still
-uses goes at the next `make dev-rebuild`. What the fingerprint does not see is
+runs shows nothing unless it fails. Nothing is pruned: a build of several
+stages leaves an image per stage, and a rebuilt tag leaves the old image
+without a name, so `dev-build` builds each stage of the Containerfile with a
+tag of its own, builds the final image from their cache, and removes the stage
+tags by name and the old image by its id. An old image that a running
+container still uses stays until the next `make dev-rebuild` (which removes the
+container first). Untagged images from builds made before this are not touched:
+`podman images --filter dangling=true`, then `podman rmi <id>` for the ones
+that are yours. What the fingerprint does not see is
 the base image: its tag (`golang:1.27.4-trixie`) is rebuilt upstream now and
 then; to pick that up, `podman build --pull=newer --no-cache` by hand, once in a while.
 

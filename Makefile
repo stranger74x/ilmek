@@ -171,11 +171,17 @@ set-engine: ## remember the engine for this checkout: make set-engine ENGINE=doc
 # tools/ on the image as a label; here the current one is compared with it, which
 # is a few files and one `image inspect`, instead of the engine walking every
 # build step to find out that everything is cached. The build's output is shown
-# only if it fails. The old image of an earlier build loses its tag and is
-# removed, and only images that carry this label are: no prune of other people's
-# untagged images, and one still used by a running container stays until that is
-# recreated.
+# only if it fails.
+#
+# Nothing is left untagged, and nothing is pruned. A multi-stage build leaves an
+# image per stage, and a rebuilt tag leaves the old image without a name. So each
+# stage of the Containerfile (every "FROM ... AS name") is built on its own with
+# a tag of its own, the final image is built from the cache of those, and then
+# the stage tags are removed by name and the old image by the id it had before.
+# An old image that a running container still uses cannot be removed: it stays
+# until `make dev-rebuild`, which removes the container first.
 RECIPE_LABEL := lsp-adapter.recipe
+STAGE_TAG    := localhost/lsp-adapter-dev-stage
 
 dev-build: ## build the dev image when tools/ changed since it was built
 	@want=$$(cd tools && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16); \
@@ -183,8 +189,15 @@ dev-build: ## build the dev image when tools/ changed since it was built
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date (tools/ $$want)"; exit 0; fi; \
 	echo "building $(DEV_IMAGE) from tools/ ($$want): a minute or two if the tools changed"; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! $(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f tools/Containerfile tools >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	$(ENGINE) image prune -f --filter label=$(RECIPE_LABEL) >/dev/null 2>&1 || true; \
+	old=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	stages=$$(sed -n 's/^FROM .* AS \(.*\)$$/\1/p' tools/Containerfile); \
+	for st in $$stages; do \
+		$(ENGINE) build --target "$$st" -t "$(STAGE_TAG)-$$st:build" -f tools/Containerfile tools >>"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+	done; \
+	$(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f tools/Containerfile tools >>"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+	new=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	for st in $$stages; do $(ENGINE) rmi "$(STAGE_TAG)-$$st:build" >/dev/null 2>&1 || true; done; \
+	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
 	echo "built $(DEV_IMAGE)"
 
 # Every compose command of the dev container: compose.docker.yaml wants the

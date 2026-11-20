@@ -151,7 +151,8 @@ func TestNothingPointsAtTheRemovedDevScripts(t *testing.T) {
 }
 
 // dev-build builds only when tools/ is not what the image was built from, shows
-// the build's output only when it fails, and prunes only images with its label.
+// the build's output only when it fails, and removes what it leaves by name
+// and id, never with a prune.
 // The engine is a fake that keeps the label of the "image" in a file.
 func TestDevBuildBuildsOnlyWhenToolsChanged(t *testing.T) {
 	dir := t.TempDir()
@@ -182,14 +183,23 @@ func TestDevBuildBuildsOnlyWhenToolsChanged(t *testing.T) {
 	fake := filepath.Join(dir, "fakebin")
 	state := filepath.Join(dir, "label")
 	calls := filepath.Join(dir, "calls")
+	// The fake keeps the label and the id of the "image" in files; every build of
+	// the final image (no --target) makes a new id.
 	script := `#!/bin/sh
 echo "$*" >> "$FAKE_CALLS"
 case "$1 $2" in
-"image inspect") [ -f "$FAKE_STATE" ] && cat "$FAKE_STATE" || exit 1 ;;
-"image prune") ;;
+"image inspect")
+  case "$*" in
+  *Labels*) [ -f "$FAKE_STATE" ] && cat "$FAKE_STATE" || exit 1 ;;
+  *) [ -f "$FAKE_STATE.id" ] && cat "$FAKE_STATE.id" || exit 1 ;;
+  esac ;;
 *) if [ "$1" = build ]; then
      if [ -n "$FAKE_FAIL" ]; then echo "STEP 3: the network is down" >&2; exit 1; fi
-     for a in "$@"; do case "$a" in lsp-adapter.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
+     case "$*" in
+     *--target*) ;;
+     *) for a in "$@"; do case "$a" in lsp-adapter.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
+        n=$(cat "$FAKE_STATE.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_STATE.n"; echo "sha256:image$n" > "$FAKE_STATE.id" ;;
+     esac
      echo "STEP 1: lots of output"
    fi ;;
 esac
@@ -217,8 +227,15 @@ esac
 		t.Fatalf("first build: err=%v builds=%d (want 1, with the build's output hidden):\n%s", err, builds(), out)
 	}
 	data, _ := os.ReadFile(calls)
-	if !strings.Contains(string(data), "image prune -f --filter label=lsp-adapter.recipe") {
-		t.Errorf("the old image is not removed by label:\n%s", data)
+	for _, want := range []string{"build --target golangci-lint -t localhost/lsp-adapter-dev-stage-golangci-lint:build",
+		"build --target go-tools -t localhost/lsp-adapter-dev-stage-go-tools:build",
+		"rmi localhost/lsp-adapter-dev-stage-golangci-lint:build", "rmi localhost/lsp-adapter-dev-stage-go-tools:build"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the calls lack %q:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "prune") || strings.Contains(string(data), "rmi sha256") {
+		t.Errorf("a first build has no old image to remove, and nothing is pruned:\n%s", data)
 	}
 	if out, err = run(); err != nil || builds() != 1 || !strings.Contains(out, "up to date") {
 		t.Fatalf("second run must not build: err=%v builds=%d:\n%s", err, builds(), out)
@@ -226,6 +243,9 @@ esac
 	appendTo(t, filepath.Join(dir, "tools/go.mod"), "\n// bumped\n")
 	if out, err = run(); err != nil || builds() != 2 {
 		t.Fatalf("a changed pin must build: err=%v builds=%d:\n%s", err, builds(), out)
+	}
+	if data, _ := os.ReadFile(calls); !strings.Contains(string(data), "rmi sha256:image1") || strings.Contains(string(data), "rmi sha256:image2") {
+		t.Errorf("the second build must remove the first image by id, and keep its own:\n%s", data)
 	}
 	appendTo(t, filepath.Join(dir, "tools/Containerfile"), "\n# changed\n")
 	if out, err = run("FAKE_FAIL=1"); err == nil || !strings.Contains(out, "the network is down") {
