@@ -15,7 +15,8 @@
 #   (user:). Those two numbers come from the environment; `make dev-up` sets them.
 # - A new named volume that does not exist in the image belongs to root, and
 #   your user could not write in it. The small "volume-perms" service runs
-#   first, hands the three volumes to your user, and stops; "dev" waits for it.
+#   first, hands the two cache volumes to your user, and stops; "dev" waits for it.
+# - The image is the same one: `make dev-build` builds it (see compose.yaml).
 # - No x-podman block: it only matters for podman-compose.
 # - The :Z labels stay. They are for SELinux systems, and other systems ignore them.
 # - Like compose.yaml, the files that decide how this container is configured
@@ -23,17 +24,16 @@
 
 services:
   volume-perms:
-    image: docker.io/library/golang:trixie
+    image: localhost/lsp-adapter-dev:local
     user: "0:0"
     volumes:
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-      - go-bin:/go/bin
-    command: ["chown", "-R", "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}", "/go/pkg", "/go/cache", "/go/bin"]
+    command: ["chown", "-R", "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}", "/go/pkg", "/go/cache"]
     restart: "no"
 
   dev:
-    image: docker.io/library/golang:trixie
+    image: localhost/lsp-adapter-dev:local
     container_name: lsp-adapter-dev
     init: true
     user: "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}"
@@ -41,15 +41,12 @@ services:
       volume-perms:
         condition: service_completed_successfully
     environment:
-      - HOME=/tmp/developer-home
-      - GOCACHE=/go/cache
       - LSP_ADAPTER_IN_DEV=1
     volumes:
       - .:/workspaces/lsp-adapter:Z
       - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
       - ./compose.docker.yaml:/workspaces/lsp-adapter/compose.docker.yaml:ro,Z
-      - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
-      - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
+      - ./tools/Containerfile:/workspaces/lsp-adapter/tools/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
       # .lsp-adapter.toml decides what runs in which container.
       - ./Makefile:/workspaces/lsp-adapter/Makefile:ro,Z
@@ -61,14 +58,10 @@ services:
       - ./.git:/workspaces/lsp-adapter/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-      - go-bin:/go/bin
     working_dir: /workspaces/lsp-adapter
-    entrypoint: ["/workspaces/lsp-adapter/dev-entrypoint.sh"]
 
 volumes:
   go-pkg-cache:
     name: global-go-pkg-cache
   go-build-cache:
     name: global-go-build-cache
-  go-bin:
-    name: lsp-adapter-go-bin

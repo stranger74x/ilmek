@@ -9,7 +9,7 @@
 #                      host, make runs them there for you, through the engine
 #   install, test-live  on the host (they need the engine and PREFIX); their Go
 #                      part runs in the container. Typed inside it, they refuse.
-#   set-engine, dev-up, dev-down  host only (they run the engine)
+#   set-engine, dev-build, dev-up, dev-down, dev-rebuild  host only (they run the engine)
 #   help, where, version, clean   anywhere
 #
 # How make knows where it is: compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev
@@ -19,8 +19,12 @@
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-# These must match compose.yaml (container_name, and where it mounts the repo).
+# These must match compose.yaml (container_name, the image, and where it mounts
+# the repo); a test checks it. The image is built from tools/Containerfile here,
+# and not by compose: the same command for podman and docker, and for every
+# compose provider (which disagree about when `build:` rebuilds).
 DEV_CONTAINER := lsp-adapter-dev
+DEV_IMAGE     := localhost/lsp-adapter-dev:local
 CONTAINER_DIR := /workspaces/lsp-adapter
 
 # Makefile.local is not in git. `make set-engine ENGINE=docker` writes it, so
@@ -61,7 +65,7 @@ GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(
 EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # The commands that run in the dev container.
-DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files dev-sync
+DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files
 
 # One line per package plus every failure and its messages; the rest is hidden.
 # A data race report is kept whole (its header, who read and wrote, and the
@@ -78,7 +82,8 @@ WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),th
 
 ENGINE_SAYS = engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (set in Makefile.local; make set-engine changes it))
 
-.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container set-engine dev-up dev-down
+.DEFAULT_GOAL := help
+.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container set-engine dev-build dev-up dev-down dev-rebuild
 
 help: ## list the commands
 	@echo "$(WHERE)"
@@ -138,7 +143,7 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 		case "$$out" in *"export data version"*|*"could not load export data"*) \
 			echo; \
 			echo "lint: $$(golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$(go env GOVERSION)): it cannot read its standard library."; \
-			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev-sync-tools.sh (from the release's checksums.txt), then restart the container: it installs the new one by itself." ;; \
+			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in tools/Containerfile (from the release's checksums.txt), then run make dev-rebuild on the host." ;; \
 		esac; \
 	fi; \
 	exit $$code
@@ -150,7 +155,7 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 # release (stripped); if govulncheck ever says it cannot read it, build one
 # without -s -w for the scan.
 vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs the network)
-	@command -v govulncheck >/dev/null || { echo "govulncheck is not installed: see tools/govulncheck/go.mod (one go get -tool, then make dev-sync)"; exit 1; }
+	@command -v govulncheck >/dev/null || { echo "govulncheck is not installed: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild on the host)"; exit 1; }
 	govulncheck ./...
 	govulncheck -mode=binary lsp-adapter
 
@@ -168,11 +173,6 @@ fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
 	    go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
 	  done; \
 	done
-
-# Brings the tools in /go/bin in line with the recipe in git. The container does
-# it by itself at every start; this is for applying a change without a restart.
-dev-sync: ## bring the dev container's tools (gopls, golangci-lint, ...) in line with the recipe in git, now
-	./dev-sync-tools.sh
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.
@@ -203,11 +203,26 @@ set-engine: ## [host only] remember the engine for this checkout: make set-engin
 	@printf '%s\n' "$(ENGINE)" > Makefile.local
 	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
 
-dev-up: require-host ## [host only] start the dev container (compose.yaml for podman, compose.docker.yaml for docker)
-	LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE) up -d
+# Builds the image of the dev container from tools/ (the Containerfile and the
+# pins next to it). Cached, so with nothing changed it takes a moment.
+dev-build: require-host ## [host only] build the dev image from tools/Containerfile
+	$(ENGINE) build -t $(DEV_IMAGE) -f tools/Containerfile tools
+
+# Every compose command of the dev container: compose.docker.yaml wants the
+# user and group id, compose.yaml (keep-id) ignores them.
+COMPOSE = LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
+
+dev-up: require-host dev-build ## [host only] build the image, then start the dev container
+	$(COMPOSE) up -d
 
 dev-down: require-host ## [host only] stop and remove the dev container
-	LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE) down
+	$(COMPOSE) down
+
+# `up` alone keeps a container that is running, and not every compose provider
+# notices a new image; down and up always give a container from the new one.
+dev-rebuild: require-host ## [host only] after a pin changed: rebuild the image, recreate the container
+	@$(MAKE) --no-print-directory dev-down
+	@$(MAKE) --no-print-directory dev-up
 
 install: require-host build ## [host only] build, then put the binary in PREFIX (default ~/.local/bin)
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter

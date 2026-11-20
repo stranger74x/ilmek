@@ -45,7 +45,7 @@ func TestLintSaysWhatToDoWhenGolangciLintCannotReadTheStandardLibrary(t *testing
 	for _, want := range []string{
 		"export data version 5 is greater than maximum supported version 4", // the original text stays
 		"lint: golangci-lint 2.13.2 is too old for the Go in this container (go",
-		"GOLANGCI_LINT_VERSION", "dev-sync-tools.sh", "restart the container",
+		"GOLANGCI_LINT_VERSION", "tools/Containerfile", "make dev-rebuild",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)

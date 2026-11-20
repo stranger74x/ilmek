@@ -3,45 +3,32 @@
 # template (see README: lsp-adapter itself stays agnostic about image
 # and tooling choices) - just how this one repo gets developed.
 #
-# Usage (docker: compose.docker.yaml; `make set-engine ENGINE=docker` once, then
-# `make dev-up` picks the right file for the engine):
-#   make dev-up       # same as: podman compose up -d
-#   podman exec -it lsp-adapter-dev sh -c \
-#     'go -C tools get -tool golang.org/x/tools/cmd/goimports@latest && \
-#      go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest && \
-#      go -C tools/gopls get -tool golang.org/x/tools/gopls@latest'
-#   podman restart lsp-adapter-dev   # applies a changed recipe too: the entrypoint syncs the tools when a pin changed - see dev-entrypoint.sh
-#   make dev-sync                    # the same at once, without a restart
+# The image is not built here. `make dev-build` builds it from
+# tools/Containerfile (the same command for podman and docker, whatever
+# compose provider you use), and `make dev-up` does that first and then
+# starts this file. Run by hand, `compose up` fails until the image exists.
+#
+#   make dev-up        # build the image (cached), start the container
+#   make dev-rebuild   # after a pin changed: recreate the container
 #   lsp-adapter run helix .
 #
-# The `go get -tool` calls above only need to be run once, ever - they
-# record pinned versions in tools/go.mod and tools/gopls/go.mod (see
-# their comments for why gopls is kept in its own separate module), so
-# anyone who clones this repo and starts the same service gets the
-# identical pinned set with no separate step to remember.
-#
 # NOTE ON USER NAMESPACES: userns_mode: "keep-id" is correct here
-# *because* golang:trixie runs as root by default and keep-id switches
+# *because* golang runs as root by default and keep-id switches
 # the running identity to your own host UID instead (see this repo's
 # history/commit log for the fuller explanation of why that's the
 # right call for a root-default image, and the wrong one for an image
-# that already runs as a non-root user). One side effect: the resulting
-# UID has no /etc/passwd entry inside the container, so HOME can't be
-# resolved normally - pointed at /tmp below rather than left to default
-# into whatever the shell falls back to (which turned out to be the
-# project bind mount itself, landing a stray .bash_history inside it).
+# that already runs as a non-root user). HOME and GOCACHE are set in the
+# Containerfile, see why there.
 x-podman:
   in_pod: false
 
 services:
   dev:
-    image: docker.io/library/golang:1.27.4-trixie
+    image: localhost/lsp-adapter-dev:local
     container_name: lsp-adapter-dev
     init: true
     userns_mode: "keep-id"
     environment:
-      - HOME=/tmp/developer-home
-      - GOCACHE=/go/cache
       # How the Makefile knows it is running in this container: where this
       # is set the Go commands (build, test, fuzz) run directly, and install
       # and test-live refuse (they need the host). Where it is not set, the
@@ -61,12 +48,12 @@ services:
       # `restart` from the host, without necessarily being noticed.
       # Actual project source stays read-write via the mount above -
       # this only narrows the specific files that shouldn't need to
-      # change from inside at all. tools/go.mod and tools/gopls/go.mod
-      # are deliberately NOT here: those are meant to be edited from
-      # inside, via `go get -tool`.
+      # change from inside at all. The tools/ go.mod files are deliberately
+      # NOT here: those are meant to be edited from inside, via
+      # `go get -tool`. The Containerfile next to them is: it decides what
+      # the next build puts in the image.
       - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
-      - ./dev-entrypoint.sh:/workspaces/lsp-adapter/dev-entrypoint.sh:ro,Z
-      - ./dev-sync-tools.sh:/workspaces/lsp-adapter/dev-sync-tools.sh:ro,Z
+      - ./tools/Containerfile:/workspaces/lsp-adapter/tools/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
       # .lsp-adapter.toml decides what runs in which container.
       - ./Makefile:/workspaces/lsp-adapter/Makefile:ro,Z
@@ -78,9 +65,7 @@ services:
       - ./.git:/workspaces/lsp-adapter/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-      - go-bin:/go/bin
     working_dir: /workspaces/lsp-adapter
-    entrypoint: ["/workspaces/lsp-adapter/dev-entrypoint.sh"]
 volumes:
   # shared with every other project's dev container - safe to share:
   # both are content-addressed, so different tool versions pinned by
@@ -90,8 +75,3 @@ volumes:
     name: global-go-pkg-cache
   go-build-cache:
     name: global-go-build-cache
-  # NOT shared: holds the actual installed tool binaries for whatever
-  # versions THIS project's tools/go.mod and tools/gopls/go.mod pin,
-  # which another project's pins could easily disagree with.
-  go-bin:
-    name: lsp-adapter-go-bin

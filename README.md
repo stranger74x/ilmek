@@ -140,7 +140,7 @@ arguments is split at spaces. They give the compose file these variables to use:
 (`make help` lists the shortcuts. You can type every one of them on the host
 or in the dev container. `make build`, `make test` (before a commit),
 `make fmt` (fixes what `make test` reports as not formatted), `make lint`, `make vuln`, `make test-full`,
-`make fuzz` and `make dev-sync` need Go, which lives only in the dev
+`make fuzz` need Go, which lives only in the dev
 container, because the Go on a host can be another version; typed on the
 host, `make` runs them there for you through the container engine, so you
 never type `podman exec`. `make install` and `make test-live` need the host
@@ -847,25 +847,23 @@ Set `LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
 
 ## Developing lsp-adapter itself
 
-This repo's own dev environment lives here too, defined by
-`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`,
-`tools/go.mod`, `tools/gopls/go.mod`, `tools/govulncheck/go.mod`, and
-`.lsp-adapter.toml` together -
-the equivalent of a `.devcontainer/` for this specific repo, not a
+This repo's own dev environment lives here too: `tools/Containerfile` (the
+image, with the pins in `tools/*/go.mod` next to it), `compose.yaml` (how it
+runs) and `.lsp-adapter.toml` (which tools the editor reaches in it) - the
+equivalent of a `.devcontainer/` for this specific repo, not a
 general-purpose template (lsp-adapter itself stays agnostic about
 image/tooling choices - see above).
 
 ```sh
-make dev-up    # podman compose up -d (docker: see "Which engine" below)
-podman exec -it lsp-adapter-dev sh -c '
-  go -C tools get -tool golang.org/x/tools/cmd/goimports@latest &&
-  go -C tools get -tool github.com/nametake/golangci-lint-langserver@latest &&
-  go -C tools/gopls get -tool golang.org/x/tools/gopls@latest &&
-  go -C tools/govulncheck get -tool golang.org/x/vuln/cmd/govulncheck@latest
-'   # once - pins land in tools/go.mod, tools/gopls/go.mod and tools/govulncheck/go.mod
-podman restart lsp-adapter-dev   # bootstrap: installs whatever's now pinned but missing
+make dev-up        # build the image (cached), start the container
 lsp-adapter run editor
+make dev-rebuild   # after a pin changed (yours, or a git pull / git am): new image, new container
 ```
+
+The image is built by `make dev-build` (which `dev-up` runs first), not by
+compose: one build command for podman and docker, and compose providers
+differ in when a `build:` section rebuilds. Without a change the build
+is all cache hits and takes a moment.
 
 `compose.yaml` also sets `LSP_ADAPTER_IN_DEV=1`, which is how the Makefile
 knows it is inside this container (see "Install" above). Changing
@@ -925,37 +923,30 @@ shaped this way, not just trying to use it:
   compiler one failed and the other worked. `make lint` recognizes the error
   and says so in words. The fix
   is to bump its pin: the version and the two checksums, copied from the
-  release's `golangci-lint-<version>-checksums.txt`, in `dev-sync-tools.sh`.
-  The next start of the container installs it by itself.
-- **The tools follow the recipe on their own.** Every time the container
-  starts, `dev-entrypoint.sh` runs `dev-sync-tools.sh --if-changed`. That
-  fingerprints everything the tools are built from (the three `tools` modules
-  with their `go.sum`, the script that holds the golangci-lint pin, the Go that
-  builds them, and the machine type) and compares it with the fingerprint
-  stored next to the tools (`/go/bin/.recipe-stamp`) when they were last
-  synced. Same fingerprint: nothing happens, so a restart costs nothing. A
-  difference, from a pin you bumped, a `git pull` or `git am` that touched one,
-  or a newer Go image (the tools are rebuilt with it): the next start syncs.
-  There is nothing to remember to run. (An earlier version only installed tools
-  that were missing outright and left a bumped pin unapplied until someone ran
-  the sync by hand, which is what bit when golangci-lint was bumped.) A tool
-  that is missing outright is installed whatever the stamp says. To apply a
-  change at once, without a restart, run `make dev-sync`. A sync
-  that fails (no network, say) does not stop the container from starting: it
-  says so in words (`podman logs lsp-adapter-dev`), the tools that are there keep
-  working, and the next start tries again, because the stamp is only stored after
-  a sync has succeeded.
+  release's `golangci-lint-<version>-checksums.txt`, in `tools/Containerfile`,
+  then `make dev-rebuild`.
+- **The tools are baked into the image.** `tools/Containerfile` builds each
+  one in a stage of its own (`go install tool` for the three modules, the
+  tarball for golangci-lint) and copies only the programs into the final
+  image, so no source, download or build cache is left in it. They are in
+  `/usr/local/bin`, owned by root: a process in the container cannot
+  replace them. A pin that changes (a bump, a `git pull`, a newer Go) reaches
+  the tools with `make dev-rebuild`; `make dev-up` builds too, but an
+  already running container keeps its old image until it is recreated.
+  (Before, the container synced the tools into a volume at every start,
+  with two scripts and a fingerprint; an image does the same with less to
+  maintain.)
 - **`userns_mode: "keep-id"`** is correct here specifically because
-  `golang:trixie` runs as root by default; keep-id switches the
+  the golang image runs as root by default; keep-id switches the
   container's own process to run as your host UID instead - not just a
   UID *mapping* change, it changes which identity the process itself
   runs as (overriding the image's default unless `--user` overrides it
   back). One side effect: that UID has no `/etc/passwd` entry inside
   the container, so `HOME` can't resolve normally - pinned to `/tmp`
-  rather than left to whatever a shell falls back to (which turned out
+  in the Containerfile rather than left to whatever a shell falls back to (which turned out
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
-- **`compose.yaml`, `dev-entrypoint.sh`, `dev-sync-tools.sh`, the
+- **`compose.yaml`, `tools/Containerfile`, the
   `Makefile`, `.lsp-adapter.toml`, and the whole `.git`** are mounted
   read-only, layered on top of the
   read-write project mount - a compromised or just-buggy process
