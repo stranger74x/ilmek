@@ -117,9 +117,14 @@ plant a link outside the shims directory), and not `lsp-adapter` or
 ## Install
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .
+make dev-up           # once: the dev container, with Go in it (see "Developing lsp-adapter itself")
+make install          # builds there, copies the binary to ~/.local/bin
 lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
 ```
+
+Without the dev container, with a Go of your own (1.24 or newer):
+`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .`
+(`make install` also stamps the version, see "Which version is this?").
 
 `init` writes its files for podman. For docker, run `lsp-adapter init --engine
 docker`: it writes `oci_engine = "docker"` and a docker flavour of
@@ -756,13 +761,18 @@ With the switch off (the default) it costs one check of a boolean.
 ## Testing
 
 ```sh
-go test ./...
 make test       # before a commit: gofmt, go vet, golangci-lint, and the tests with -race
 make lint       # only the static analysis
+make test-full  # the same tests with all of their output
 ```
 
+(All of them run in the dev container, see "Developing lsp-adapter itself".
+With a Go of your own, `go test ./...` runs the same tests.)
+
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
-`internal/naming`, `internal/matcache` (including the agent being injected
+`internal/naming`, `internal/project` (finding the project from the editor's
+root), `internal/fmtlsp` and `internal/linediff` (the formatter server and the
+edits it sends, including a full round trip over real pipes), `internal/matcache` (including the agent being injected
 and used, falling back and shutting down, against a fake engine),
 `internal/agent` (the protocol, and a client facing silent, lying and
 oversized agents), `internal/container`,
@@ -962,6 +972,11 @@ shaped this way, not just trying to use it:
   deliberately *not* locked down - those are meant to be edited from inside, via `go get -tool`.
 
 ## Not done / deliberately left out
+
+- **No Windows or macOS**, for now. The tool leans on Linux (`/tmp`, process
+  groups, a static binary copied into a Linux container).
+- **No diagnostics or linters** (`format-lsp` only formats), and no
+  incremental sync or range formatting: a buffer is sent whole.
 
 - **No daemon, no long-lived broker - decided, not postponed.** Every
   session (every shim, every agent) is its own OS process that starts and
