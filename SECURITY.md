@@ -89,13 +89,13 @@ above. For a project's own container (its `compose.yaml`):
    engine socket (a container that can talk to the engine can do anything the
    engine can).
 3. **Mount the files that decide how the container starts as read-only, on top
-   of the project mount**: the compose file, the scripts that start or sync the
-   container, `.lsp-adapter.toml`, `.envrc`, the editor settings directories
+   of the project mount**: the compose file, the Containerfile and any scripts that
+   start the container, `.lsp-adapter.toml`, `.envrc`, the editor settings directories
    you use, and the whole `.git` (not just `.git/hooks`: a writable
    `.git/config` can point `core.hooksPath` somewhere else). Only list files
    that exist: a mount of a missing path fails to start, or the engine creates
    it empty in your project. This repository's own `compose.yaml` is an
-   example of the pattern: it protects its compose file, its two scripts, the
+   example of the pattern: it protects its compose file, its Containerfile, the
    `Makefile`, `.lsp-adapter.toml` and the whole `.git`.
 4. **Read the `.lsp-adapter.toml` of a repository you did not write** before
    you run `lsp-adapter sync` or open it in the editor. It decides which

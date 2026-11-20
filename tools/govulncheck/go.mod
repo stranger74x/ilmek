@@ -6,7 +6,7 @@ go 1.26.0
 // root, inside the dev container):
 //
 //   go -C tools/govulncheck get -tool golang.org/x/vuln/cmd/govulncheck@latest
-//   ./dev-sync-tools.sh
+//   make dev-rebuild      (on the host)
 //
 // then commit this go.mod and the go.sum next to it. Until that is done,
 // `go install tool` here only warns that it matched no packages, and
