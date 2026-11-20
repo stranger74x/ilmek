@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// `make lint` runs golangci-lint, and when that cannot read the standard library
+// `make lint` runs golangci-lint in the dev container, and when that cannot read the standard library
 // of the container's Go it says in words what to do. It is run here for real,
-// with a golangci-lint that prints what a test tells it to.
+// with an engine and a golangci-lint that do what a test tells them to.
 
 // exportDataFailure is what golangci-lint v2.13.2 printed against a newer Go,
 // as it was seen: a wall of typecheck lines that ends in the real cause.
@@ -31,8 +31,14 @@ func runMakeLint(t *testing.T, fakeOutput string, fakeExit int) (output string, 
 	if err := os.WriteFile(filepath.Join(dir, "golangci-lint"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("make", "--no-print-directory", "lint")
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "LSP_ADAPTER_IN_DEV=1")
+	// A fake engine: `inspect` says the dev container runs, and `exec -w DIR
+	// CONTAINER cmd...` runs cmd here, where the fake golangci-lint is.
+	engine := "#!/bin/sh\ncase \"$1\" in inspect) echo true ;; exec) shift 4; exec \"$@\" ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(engine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("make", "--no-print-directory", "lint", "ENGINE=podman")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil
 }

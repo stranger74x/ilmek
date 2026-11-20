@@ -101,7 +101,6 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 	dry := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("make", append([]string{"-n", "--no-print-directory"}, args...)...)
-		cmd.Env = append(os.Environ(), "LSP_ADAPTER_IN_DEV=")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("make -n %v: %v\n%s", args, err, out)
@@ -123,10 +122,28 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 	}
 }
 
-// The scripts that kept the tools in a volume are gone; nothing may point at
-// them any more.
+// Go commands are run in the dev container, from the host: make never runs Go
+// itself.
+func TestGoCommandsRunInTheDevContainer(t *testing.T) {
+	out, err := exec.Command("make", "-n", "--no-print-directory", "build", "test", "fmt", "ENGINE=podman", "VERSION=v0").CombinedOutput()
+	if err != nil {
+		t.Fatalf("make -n: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev env CGO_ENABLED=0 go build",
+		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev go vet ./...",
+		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev gofmt -l -w .",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// The scripts that kept the tools in a volume, and the mode where make ran
+// inside the container, are gone; nothing may point at them any more.
 func TestNothingPointsAtTheRemovedDevScripts(t *testing.T) {
-	out, err := exec.Command("git", "grep", "-l", "-E", "dev-sync|dev-entrypoint", "--", ".", ":!devenv_test.go").CombinedOutput()
+	out, err := exec.Command("git", "grep", "-l", "-E", "dev-sync|dev-entrypoint|IN_DEV", "--", ".", ":!devenv_test.go").CombinedOutput()
 	if err == nil {
 		t.Errorf("these files still mention the removed dev scripts:\n%s", out)
 	}

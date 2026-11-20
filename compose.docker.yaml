@@ -40,8 +40,6 @@ services:
     depends_on:
       volume-perms:
         condition: service_completed_successfully
-    environment:
-      - LSP_ADAPTER_IN_DEV=1
     volumes:
       - .:/workspaces/lsp-adapter:Z
       - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z

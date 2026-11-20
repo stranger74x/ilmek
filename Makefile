@@ -1,20 +1,11 @@
-# Build, test and install lsp-adapter. `make help` lists the commands and
-# `make where` says where make thinks it is running (the README, "Development",
-# has the long version).
+# Build, test and install lsp-adapter. `make help` lists the commands (the
+# README, "Developing lsp-adapter itself", has the long version).
 #
-# Go lives only in the dev container, so the Go of the host never matters, and
-# you can type every command in either place:
-#
-#   Go commands (build, test, lint, fuzz, ...)  in the container; typed on the
-#                      host, make runs them there for you, through the engine
-#   install, test-live  on the host (they need the engine and PREFIX); their Go
-#                      part runs in the container. Typed inside it, they refuse.
-#   set-engine, dev-build, dev-up, dev-down, dev-rebuild  host only (they run the engine)
-#   help, where, version, clean   anywhere
-#
-# How make knows where it is: compose.yaml sets LSP_ADAPTER_IN_DEV=1 in the dev
-# container, and nowhere else is it set. To run a container command on the host
-# on purpose (a host with the right Go): make build LSP_ADAPTER_IN_DEV=1
+# make runs on the host, always. Go lives only in the dev container, so the Go of
+# the host never matters: every Go command here is a `podman exec` (or docker) into
+# the container, and the files it writes (the binary, formatted code) land in
+# your checkout through the bind mount. Nothing is typed inside the container;
+# `make dev-shell` opens one if you want to look around.
 
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
@@ -47,24 +38,21 @@ FUZZTIME ?= 30s
 # The container test-live runs against: the dev container unless told otherwise.
 TARGET   ?= $(DEV_CONTAINER)
 
-# The host decides the version, because the host owns the git checkout: when a
-# command is run in the dev container for you it is told the version (see the
-# forwarding rule below), so that a build is stamped the same whatever git
-# thinks of the bind-mounted checkout from inside. -buildvcs=false is the other
-# half: Go would stamp the build from git itself, and fail the whole build
-# ("error obtaining VCS status") when git refuses the checkout.
+# -buildvcs=false: Go would stamp the build from git itself, and fail the whole
+# build ("error obtaining VCS status") when git, inside the container, refuses
+# the bind-mounted checkout. The version is worked out here, on the host, which
+# owns the checkout, and handed to the linker.
 # Static, and the same file for the same commit (see "Install" in the README).
 # These use = and not := on purpose: they are only evaluated by the commands
-# that build, so `make help` and the host-side commands never run git or go.
+# that build, so `make help` never runs git.
 MODULE  = $(shell sed -n 's/^module //p' go.mod)
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
-GOBUILD = CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)"
 
-# Runs a command in the dev container, from the host. It passes the variable
-# itself, so this works even in a container made before compose.yaml set it.
-EXEC_DEV = $(ENGINE) exec -e LSP_ADAPTER_IN_DEV=1 -w $(CONTAINER_DIR) $(DEV_CONTAINER)
+# Runs a command in the dev container.
+EXEC    = $(ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
+GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
 
-# The commands that run in the dev container.
+# The commands that need the dev container to be running.
 DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files
 
 # One line per package plus every failure and its messages; the rest is hidden.
@@ -77,24 +65,16 @@ DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files
 # showed up at 17s.
 FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
 
-IN_DEV := $(filter 1,$(LSP_ADAPTER_IN_DEV))
-WHERE   = make sees: $(if $(IN_DEV),the dev container  (LSP_ADAPTER_IN_DEV=1),the host  (LSP_ADAPTER_IN_DEV is $(if $(LSP_ADAPTER_IN_DEV),\"$(LSP_ADAPTER_IN_DEV)\",not set)))
-
 ENGINE_SAYS = engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (set in Makefile.local; make set-engine changes it))
 
 .DEFAULT_GOAL := help
-.PHONY: help where version $(DEV_COMMANDS) install test-live clean require-host require-dev-container set-engine dev-build dev-up dev-down dev-rebuild
+.PHONY: help version $(DEV_COMMANDS) install test-live clean require-dev-container set-engine dev-build dev-up dev-down dev-rebuild dev-shell
 
 help: ## list the commands
-	@echo "$(WHERE)"
 	@echo "$(ENGINE_SAYS)"
-	@echo "Typed on the host, the Go commands run in $(DEV_CONTAINER) for you. [host only] ones refuse to run inside it."
+	@echo "The Go commands run in $(DEV_CONTAINER) for you: start it first (make dev-up)."
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
-
-where: ## say whether make is in the dev container or on the host, and which engine
-	@echo "$(WHERE)"
-	@echo "$(ENGINE_SAYS)"
 
 version: ## show the version of this checkout, and of the lsp-adapter that is installed
 	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
@@ -108,26 +88,21 @@ version: ## show the version of this checkout, and of the lsp-adapter that is in
 		[ "$$found" -ef "$(PREFIX)/lsp-adapter" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a lsp-adapter"; \
 	fi
 
-# --- the places --------------------------------------------------------------
+# --- the Go commands: run in the dev container ------------------------------
 
-ifeq ($(IN_DEV),1)
-
-# In the dev container: the Go commands run here, and the host commands cannot.
-require-host:
-	@echo "make $(MAKECMDGOALS) runs on the host, because it needs the container engine (or the host's files), and this is the dev container."
-	@exit 1
+$(DEV_COMMANDS): require-dev-container
 
 build: ## build ./lsp-adapter, the way a release is built
 	$(GOBUILD) -o lsp-adapter .
 
 fmt: ## format the code with gofmt (make test only checks it)
-	gofmt -l -w .
+	$(EXEC) gofmt -l -w .
 
 test: ## everything before a commit: gofmt, vet, lint, tests with -race (short output)
-	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "not formatted (make fmt fixes it):"; echo "$$out"; exit 1; }
-	go vet ./...
+	@out=$$($(EXEC) gofmt -l .); [ -z "$$out" ] || { echo "not formatted (make fmt fixes it):"; echo "$$out"; exit 1; }
+	$(EXEC) go vet ./...
 	@$(MAKE) --no-print-directory lint
-	go test -count=1 -race ./... 2>&1 | $(FILTER)
+	$(EXEC) go test -count=1 -race ./... 2>&1 | $(FILTER)
 
 # golangci-lint reads the standard library the way the container's Go compiled
 # it, and can only read what it is new enough to know. When the Go in the
@@ -137,13 +112,13 @@ test: ## everything before a commit: gofmt, vet, lint, tests with -race (short o
 # not a comparison of Go versions: two releases of golangci-lint that both say
 # "built with go1.27.0" behaved differently against the same compiler.
 lint: ## static analysis with golangci-lint; the rules, and every exception, are in .golangci.yml
-	@out=$$(golangci-lint run ./... 2>&1); code=$$?; \
+	@out=$$($(EXEC) golangci-lint run ./... 2>&1); code=$$?; \
 	printf '%s\n' "$$out"; \
 	if [ $$code -ne 0 ]; then \
 		case "$$out" in *"export data version"*|*"could not load export data"*) \
 			echo; \
-			echo "lint: $$(golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$(go env GOVERSION)): it cannot read its standard library."; \
-			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in tools/Containerfile (from the release's checksums.txt), then run make dev-rebuild on the host." ;; \
+			echo "lint: $$($(EXEC) golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$($(EXEC) go env GOVERSION)): it cannot read its standard library."; \
+			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in tools/Containerfile (from the release's checksums.txt), then run make dev-rebuild." ;; \
 		esac; \
 	fi; \
 	exit $$code
@@ -155,49 +130,37 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 # release (stripped); if govulncheck ever says it cannot read it, build one
 # without -s -w for the scan.
 vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs the network)
-	@command -v govulncheck >/dev/null || { echo "govulncheck is not installed: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild on the host)"; exit 1; }
-	govulncheck ./...
-	govulncheck -mode=binary lsp-adapter
+	@$(EXEC) sh -c 'command -v govulncheck' >/dev/null || { echo "govulncheck is not in the image: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild)"; exit 1; }
+	$(EXEC) govulncheck ./...
+	$(EXEC) govulncheck -mode=binary lsp-adapter
 
 test-full: ## the same tests with all of their output
-	go test -count=1 -race -v ./...
+	$(EXEC) go test -count=1 -race -v ./...
 
 # Finds every Fuzz* test in the project and runs each for FUZZTIME, so that a new
 # fuzz test is never forgotten. The name is anchored: -fuzz takes a pattern, and
 # one that matches two tests (FuzzParse also matches FuzzParseFormatSteps) makes
 # go test refuse to run at all.
 fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
-	@set -e; for pkg in $$(go list ./...); do \
-	  for t in $$(go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+	@set -e; for pkg in $$($(EXEC) go list ./...); do \
+	  for t in $$($(EXEC) go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
 	    echo "fuzzing $$t in $$pkg"; \
-	    go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
+	    $(EXEC) go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
 	  done; \
 	done
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.
 live-files:
-	CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
+	$(EXEC) env CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
 	$(GOBUILD) -o lsp-adapter .
-
-else
-
-# On the host: the Go commands are run in the dev container, through the engine.
-require-host:
-	@:
-
-$(DEV_COMMANDS): require-dev-container
-	@echo "[host] running in $(DEV_CONTAINER): make $@"
-	@$(EXEC_DEV) make --no-print-directory $@ FUZZTIME=$(FUZZTIME) VERSION='$(VERSION)'
-
-endif
 
 require-dev-container:
 	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
-# --- only on the host --------------------------------------------------------
+# --- the dev container itself, and what needs the host ------------------------
 
-set-engine: ## [host only] remember the engine for this checkout: make set-engine ENGINE=docker (or podman)
+set-engine: ## remember the engine for this checkout: make set-engine ENGINE=docker (or podman)
 	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
 	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
 	@printf '%s\n' "$(ENGINE)" > Makefile.local
@@ -205,30 +168,33 @@ set-engine: ## [host only] remember the engine for this checkout: make set-engin
 
 # Builds the image of the dev container from tools/ (the Containerfile and the
 # pins next to it). Cached, so with nothing changed it takes a moment.
-dev-build: require-host ## [host only] build the dev image from tools/Containerfile
+dev-build: ## build the dev image from tools/Containerfile
 	$(ENGINE) build -t $(DEV_IMAGE) -f tools/Containerfile tools
 
 # Every compose command of the dev container: compose.docker.yaml wants the
 # user and group id, compose.yaml (keep-id) ignores them.
 COMPOSE = LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
 
-dev-up: require-host dev-build ## [host only] build the image, then start the dev container
+dev-up: dev-build ## build the image, then start the dev container
 	$(COMPOSE) up -d
 
-dev-down: require-host ## [host only] stop and remove the dev container
+dev-down: ## stop and remove the dev container
 	$(COMPOSE) down
+
+dev-shell: require-dev-container ## open a shell in the dev container
+	$(ENGINE) exec -it -w $(CONTAINER_DIR) $(DEV_CONTAINER) bash
 
 # `up` alone keeps a container that is running, and not every compose provider
 # notices a new image; down and up always give a container from the new one.
-dev-rebuild: require-host ## [host only] after a pin changed: rebuild the image, recreate the container
+dev-rebuild: ## after a pin changed: rebuild the image, recreate the container
 	@$(MAKE) --no-print-directory dev-down
 	@$(MAKE) --no-print-directory dev-up
 
-install: require-host build ## [host only] build, then put the binary in PREFIX (default ~/.local/bin)
+install: build ## build, then put the binary in PREFIX (default ~/.local/bin)
 	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter
 	@$(MAKE) --no-print-directory version
 
-test-live: require-host live-files ## [host only] tests against a real container: TARGET=<name>, default the dev container
+test-live: live-files ## tests against a real container: TARGET=<name>, default the dev container
 	@LSP_ADAPTER_LIVE_CONTAINER=$(TARGET) LSP_ADAPTER_LIVE_ENGINE=$(ENGINE) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 

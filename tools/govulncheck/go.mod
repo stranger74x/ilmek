@@ -3,7 +3,7 @@ module lsp-adapter-tools-govulncheck
 go 1.26.0
 
 // Populate with (same toolchain requirement as ../go.mod, from the repo
-// root, inside the dev container):
+// root, in `make dev-shell`):
 //
 //   go -C tools/govulncheck get -tool golang.org/x/vuln/cmd/govulncheck@latest
 //   make dev-rebuild      (on the host)

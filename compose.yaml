@@ -28,14 +28,6 @@ services:
     container_name: lsp-adapter-dev
     init: true
     userns_mode: "keep-id"
-    environment:
-      # How the Makefile knows it is running in this container: where this
-      # is set the Go commands (build, test, fuzz) run directly, and install
-      # and test-live refuse (they need the host). Where it is not set, the
-      # Go commands are run here for you, through the engine. A container
-      # made before this line existed needs recreating (down, up) for it to
-      # appear.
-      - LSP_ADAPTER_IN_DEV=1
     volumes:
       - .:/workspaces/lsp-adapter:Z
       # Read-only overlays on top of the read-write mount above: this

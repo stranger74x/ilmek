@@ -137,22 +137,18 @@ arguments is split at spaces. They give the compose file these variables to use:
 `LSP_ADAPTER_PROJECT_NAME` (its last part), and `LSP_ADAPTER_UID` and
 `LSP_ADAPTER_GID` (your user and group id, for engines without `keep-id`).
 
-(`make help` lists the shortcuts. You can type every one of them on the host
-or in the dev container. `make build`, `make test` (before a commit),
-`make fmt` (fixes what `make test` reports as not formatted), `make lint`, `make vuln`, `make test-full`,
-`make fuzz` need Go, which lives only in the dev
-container, because the Go on a host can be another version; typed on the
-host, `make` runs them there for you through the container engine, so you
-never type `podman exec`. `make install` and `make test-live` need the host
-(the engine, and `~/.local/bin`): `make install` builds the binary in the dev
-container and copies it to `~/.local/bin`, all in one command. Typed inside
-the dev container, those two say so and stop, since nothing inside can reach
-the host.)
-
-How `make` knows where it is: `compose.yaml` sets `LSP_ADAPTER_IN_DEV=1` in
-the dev container, and nowhere else is it set. `make where` shows what it
-sees. To run a Go command on the host on purpose (a host with the right Go):
-`make build LSP_ADAPTER_IN_DEV=1`.
+(`make help` lists the shortcuts. `make` always runs on the host. Go lives
+only in the dev container, because the Go on a host can be another version, so
+the Go commands (`make build`, `make test` before a commit, `make fmt` which
+fixes what `make test` reports as not formatted, `make lint`, `make vuln`,
+`make test-full`, `make fuzz`) run there for you through the container engine:
+you never type `podman exec`, and what they write (the binary, formatted code)
+lands in your checkout through the bind mount. The container must be running
+(`make dev-up`); `make` says so when it is not. `make install` builds the
+binary that way and copies it to `~/.local/bin`, all in one command, and
+`make test-live` runs on the host against the container. Nothing is typed
+inside the container; `make dev-shell` opens a shell there if you want to look
+around.)
 
 (`-trimpath` and `-s -w` only make the file smaller and independent of the
 build directory; the same commit built the same way gives the same binary,
@@ -865,10 +861,9 @@ compose: one build command for podman and docker, and compose providers
 differ in when a `build:` section rebuilds. Without a change the build
 is all cache hits and takes a moment.
 
-`compose.yaml` also sets `LSP_ADAPTER_IN_DEV=1`, which is how the Makefile
-knows it is inside this container (see "Install" above). Changing
-`compose.yaml` needs the container recreated (`make dev-down`, then
-`make dev-up`); `podman restart` does not apply a new environment.
+Changing `compose.yaml` needs the container recreated (`make dev-down`, then
+`make dev-up`); `podman restart` does not apply it. `make dev-shell` opens a
+shell in the container, for example to edit a pin with `go get -tool`.
 
 **Which engine.** The Makefile uses podman unless you say otherwise. To use
 docker, say it once for your copy of the repo:
@@ -883,7 +878,7 @@ docker without you typing it. `make` reads that file as plain text, and only
 `podman` or `docker` are accepted: the project is writable from the dev
 container and the file is not in git, so anything else in it would be a way
 to run a command on your host without git showing it. (Reading it this way
-needs GNU make 4.2 or newer.) `make where` shows which engine is set. For docker, `make dev-up`
+needs GNU make 4.2 or newer.) `make help` shows which engine is set. For docker, `make dev-up`
 starts the dev container from `compose.docker.yaml` instead of
 `compose.yaml`: docker has no `keep-id`, so that file runs the container as
 your own user id and first hands the cache volumes to it. It is not tested
