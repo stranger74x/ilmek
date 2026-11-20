@@ -97,6 +97,7 @@ func TestContainerfilePinsAndModules(t *testing.T) {
 
 // What the dev targets run, and in which order: the image first, then compose;
 // rebuild goes down and up. `make -n` prints the commands without running them.
+// (When the image is rebuilt or not is tested below, with a fake engine.)
 func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 	dry := func(args ...string) string {
 		t.Helper()
@@ -109,7 +110,7 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 	}
 	for engine, composeFile := range map[string]string{"podman": "compose.yaml", "docker": "compose.docker.yaml"} {
 		out := dry("dev-up", "ENGINE="+engine)
-		build := strings.Index(out, engine+" build -t localhost/lsp-adapter-dev:local -f tools/Containerfile tools")
+		build := strings.Index(out, engine+" build --label lsp-adapter.recipe=")
 		up := strings.Index(out, engine+" compose -f "+composeFile+" up -d")
 		if build < 0 || up < 0 || build > up {
 			t.Errorf("%s: dev-up must build the image, then start compose with %s:\n%s", engine, composeFile, out)
@@ -146,5 +147,100 @@ func TestNothingPointsAtTheRemovedDevScripts(t *testing.T) {
 	out, err := exec.Command("git", "grep", "-l", "-E", "dev-sync|dev-entrypoint|IN_DEV", "--", ".", ":!devenv_test.go").CombinedOutput()
 	if err == nil {
 		t.Errorf("these files still mention the removed dev scripts:\n%s", out)
+	}
+}
+
+// dev-build builds only when tools/ is not what the image was built from, shows
+// the build's output only when it fails, and prunes only images with its label.
+// The engine is a fake that keeps the label of the "image" in a file.
+func TestDevBuildBuildsOnlyWhenToolsChanged(t *testing.T) {
+	dir := t.TempDir()
+	copyFile := func(from, to string) {
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile("Makefile", filepath.Join(dir, "Makefile"))
+	copyFile("go.mod", filepath.Join(dir, "go.mod"))
+	files, err := filepath.Glob("tools/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _ := filepath.Glob("tools/*/*")
+	for _, f := range append(files, sub...) {
+		if st, err := os.Stat(f); err == nil && !st.IsDir() {
+			copyFile(f, filepath.Join(dir, f))
+		}
+	}
+	fake := filepath.Join(dir, "fakebin")
+	state := filepath.Join(dir, "label")
+	calls := filepath.Join(dir, "calls")
+	script := `#!/bin/sh
+echo "$*" >> "$FAKE_CALLS"
+case "$1 $2" in
+"image inspect") [ -f "$FAKE_STATE" ] && cat "$FAKE_STATE" || exit 1 ;;
+"image prune") ;;
+*) if [ "$1" = build ]; then
+     if [ -n "$FAKE_FAIL" ]; then echo "STEP 3: the network is down" >&2; exit 1; fi
+     for a in "$@"; do case "$a" in lsp-adapter.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
+     echo "STEP 1: lots of output"
+   fi ;;
+esac
+`
+	if err := os.MkdirAll(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fake, "podman"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "PATH="+fake+":"+os.Getenv("PATH"), "FAKE_STATE="+state, "FAKE_CALLS="+calls)
+	run := func(extra ...string) (string, error) {
+		cmd := exec.Command("make", append([]string{"--no-print-directory", "dev-build", "ENGINE=podman"}, extra...)...)
+		cmd.Dir, cmd.Env = dir, append(env, extra...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	builds := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "build --label")
+	}
+
+	out, err := run()
+	if err != nil || builds() != 1 || !strings.Contains(out, "built localhost/lsp-adapter-dev:local") || strings.Contains(out, "STEP 1") {
+		t.Fatalf("first build: err=%v builds=%d (want 1, with the build's output hidden):\n%s", err, builds(), out)
+	}
+	data, _ := os.ReadFile(calls)
+	if !strings.Contains(string(data), "image prune -f --filter label=lsp-adapter.recipe") {
+		t.Errorf("the old image is not removed by label:\n%s", data)
+	}
+	if out, err = run(); err != nil || builds() != 1 || !strings.Contains(out, "up to date") {
+		t.Fatalf("second run must not build: err=%v builds=%d:\n%s", err, builds(), out)
+	}
+	appendTo(t, filepath.Join(dir, "tools/go.mod"), "\n// bumped\n")
+	if out, err = run(); err != nil || builds() != 2 {
+		t.Fatalf("a changed pin must build: err=%v builds=%d:\n%s", err, builds(), out)
+	}
+	appendTo(t, filepath.Join(dir, "tools/Containerfile"), "\n# changed\n")
+	if out, err = run("FAKE_FAIL=1"); err == nil || !strings.Contains(out, "the network is down") {
+		t.Errorf("a failed build must fail and show why: err=%v\n%s", err, out)
+	}
+}
+
+func appendTo(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
 	}
 }

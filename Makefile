@@ -166,10 +166,26 @@ set-engine: ## remember the engine for this checkout: make set-engine ENGINE=doc
 	@printf '%s\n' "$(ENGINE)" > Makefile.local
 	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
 
-# Builds the image of the dev container from tools/ (the Containerfile and the
-# pins next to it). Cached, so with nothing changed it takes a moment.
-dev-build: ## build the dev image from tools/Containerfile
-	$(ENGINE) build -t $(DEV_IMAGE) -f tools/Containerfile tools
+# The image is built only when tools/ (the Containerfile and the pins next to
+# it) is not what the image was built from. The build puts a fingerprint of
+# tools/ on the image as a label; here the current one is compared with it, which
+# is a few files and one `image inspect`, instead of the engine walking every
+# build step to find out that everything is cached. The build's output is shown
+# only if it fails. The old image of an earlier build loses its tag and is
+# removed, and only images that carry this label are: no prune of other people's
+# untagged images, and one still used by a running container stays until that is
+# recreated.
+RECIPE_LABEL := lsp-adapter.recipe
+
+dev-build: ## build the dev image when tools/ changed since it was built
+	@want=$$(cd tools && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16); \
+	have=$$($(ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
+	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date (tools/ $$want)"; exit 0; fi; \
+	echo "building $(DEV_IMAGE) from tools/ ($$want): a minute or two if the tools changed"; \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if ! $(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f tools/Containerfile tools >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	$(ENGINE) image prune -f --filter label=$(RECIPE_LABEL) >/dev/null 2>&1 || true; \
+	echo "built $(DEV_IMAGE)"
 
 # Every compose command of the dev container: compose.docker.yaml wants the
 # user and group id, compose.yaml (keep-id) ignores them.

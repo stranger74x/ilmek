@@ -858,8 +858,16 @@ make dev-rebuild   # after a pin changed (yours, or a git pull / git am): new im
 
 The image is built by `make dev-build` (which `dev-up` runs first), not by
 compose: one build command for podman and docker, and compose providers
-differ in when a `build:` section rebuilds. Without a change the build
-is all cache hits and takes a moment.
+differ in when a `build:` section rebuilds. The build puts a fingerprint of
+`tools/` on the image as a label, and `dev-build` builds only when the
+current fingerprint is not the one on the image; otherwise it says so in one
+line, without asking the engine to go through every build step. A build that
+runs shows nothing unless it fails. The image of the earlier build loses its
+tag, so it is removed by that same label: only images made by this build are
+touched, never other untagged images, and one that a running container still
+uses goes at the next `make dev-rebuild`. What the fingerprint does not see is
+the base image: its tag (`golang:1.27.4-trixie`) is rebuilt upstream now and
+then; to pick that up, `podman build --pull=newer --no-cache` by hand, once in a while.
 
 Changing `compose.yaml` needs the container recreated (`make dev-down`, then
 `make dev-up`); `podman restart` does not apply it. `make dev-shell` opens a
