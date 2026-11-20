@@ -1,0 +1,63 @@
+# The image of lsp-adapter's own dev container: Go, and the tools the Makefile
+# and the editor use (gopls, goimports, golangci-lint, golangci-lint-langserver,
+# govulncheck). The build context is this directory (tools/), so what is pinned
+# in the go.mod files here is exactly what gets built:
+#
+#   make dev-build     # or dev-up, which builds first; cached, so it is quick
+#
+# Each tool is built in a stage of its own and only the finished programs are
+# copied into the last stage. The download, the source and the build caches stay
+# in the stages and are thrown away, so nothing has to be cleaned up by hand.
+#
+# To change a tool: edit its pin (go.mod here, or the ARGs below), then
+# `make dev-rebuild`. The tools are in /usr/local/bin, owned by root, so a
+# process in the container cannot replace them.
+
+ARG GO_VERSION=1.27.4
+
+# --- golangci-lint: a release tarball, checked against the sha256 pinned here
+# before anything is unpacked. To bump: change the version and copy the two
+# linux lines from golangci-lint-<version>-checksums.txt of the release.
+FROM docker.io/library/golang:${GO_VERSION}-trixie AS golangci-lint
+ARG GOLANGCI_LINT_VERSION=v2.15.0
+ARG GOLANGCI_LINT_SHA256_AMD64=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64)  arch=amd64; sha="$GOLANGCI_LINT_SHA256_AMD64" ;; \
+      aarch64) arch=arm64; sha="$GOLANGCI_LINT_SHA256_ARM64" ;; \
+      *) echo "golangci-lint: no pinned download for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    ver="${GOLANGCI_LINT_VERSION#v}"; \
+    curl -sSfL --retry 3 --connect-timeout 10 --max-time 300 -o /tmp/gl.tar.gz \
+      "https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${arch}.tar.gz"; \
+    echo "$sha  /tmp/gl.tar.gz" > /tmp/gl.sha256; \
+    sha256sum -c /tmp/gl.sha256; \
+    tar xzf /tmp/gl.tar.gz -C /tmp --strip-components=1 "golangci-lint-${ver}-linux-${arch}/golangci-lint"; \
+    install -m 0755 /tmp/golangci-lint /usr/local/bin/golangci-lint
+
+# --- the Go tools: one `go install tool` per module, as pinned in git. One tool
+# per module on purpose (see the comments in each go.mod), so a bump of one can
+# never move the dependencies of another. A new module is added to the loop.
+FROM docker.io/library/golang:${GO_VERSION}-trixie AS go-tools
+WORKDIR /src
+COPY . .
+RUN set -eu; \
+    export GOBIN=/usr/local/bin; \
+    for module in . gopls govulncheck; do \
+      go -C "$module" install tool; \
+    done
+
+# --- the dev image
+FROM docker.io/library/golang:${GO_VERSION}-trixie
+COPY --from=golangci-lint /usr/local/bin/golangci-lint /usr/local/bin/
+COPY --from=go-tools /usr/local/bin/ /usr/local/bin/
+
+# keep-id (podman) and user: (docker) run the container as your own user id,
+# and that id has no /etc/passwd entry here, so HOME cannot resolve by itself.
+# Without this a shell falls back to the current directory, which is the
+# project, and leaves a stray .bash_history in it.
+ENV HOME=/tmp/developer-home \
+    GOCACHE=/go/cache
+WORKDIR /workspaces/lsp-adapter
+CMD ["sleep", "infinity"]
