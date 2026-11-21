@@ -85,8 +85,8 @@ const universalComposeHead = `# ilmek universal environment.
 #
 # init: true is worth keeping: with "sleep infinity" as PID 1, nothing
 # reaps orphaned children, so anything an LSP forks and abandons (or a
-# process left behind when its podman exec client was killed - see the
-# README's section on clean shutdown) can pile up as zombies. A real
+# process left behind when its podman exec client was killed - see
+# docs/shutdown.md in the ilmek repository) can pile up as zombies. A real
 # init process as PID 1 reaps them.
 #
 # Ships as a plain, professional off-the-shelf image with no bespoke layer -
@@ -170,7 +170,7 @@ services:
 const plantedProjectFile = plantedProjectFileMarker + `
 # so that this directory is found as the project. "ilmek down" removes
 # this file again if you have not changed it. If you want routes of your own
-# for this project, add them below (see the README); then it stays.
+# for this project, add them below (see docs/configuration.md in the ilmek repository); then it stays.
 `
 
 const plantedProjectFileMarker = `# Created by "ilmek up"`

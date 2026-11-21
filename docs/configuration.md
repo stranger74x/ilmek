@@ -1,0 +1,120 @@
+# Configuration
+
+What ilmek reads, and what it checks. Which project a file belongs to is in
+[Projects](projects.md).
+
+## The files and the three forms
+
+```
+~/.config/ilmek/
+  config.toml              # oci_engine = "podman" (or "docker")
+  definitions.toml         # universal LSP routing table
+  universal-compose.yaml   # compose definition for the universal environment
+  universal-compose.git.yaml  # adds .git read-only, when the project has one
+  shims/
+    clangd -> ../../../local/bin/ilmek   (or wherever you installed it)
+    gopls  -> ...
+    yaml-language-server -> ...
+
+<project-root>/.ilmek.toml   # project-specific override (optional; `up` may plant a comment-only one)
+```
+
+`definitions.toml` and a project's `.ilmek.toml` share the same
+shape, and all three syntaxes below can be freely mixed:
+
+```toml
+# block form - the normal way to list the universal environment's LSPs:
+# state the container+mount rule once, list every binary that follows it
+[universal]
+mount = "/workspaces/{name}"
+lsps = [
+  "yaml-language-server",
+  "bash-language-server",
+  "taplo",
+]
+
+# quick form - for a one-off entry, e.g. pointing at a different literal
+# container managed by a project's own compose.yaml
+clangd = "my-project-dev:/src"
+
+# expanded form - one binary, spelled out - the escape hatch for a single
+# entry that needs something the other two forms can't express
+[gopls]
+container = "universal"
+mount = "/workspaces/{name}"
+```
+
+`{name}` in a `mount` value is replaced with the project directory's own
+basename at resolution time - so the same universal container definition
+gives every project a distinctly-named mount
+(`/workspaces/backend`, `/workspaces/frontend`, ...) instead of every
+project flattening to the same generic path. It's optional (a plain
+`/workspaces` works too) and mainly worth it for `[universal]`'s block -
+a project-specific container's compose.yaml usually already has one
+fixed, known bind target, so there's rarely a reason to templatize it
+there. `ilmek up`/`down` inject a matching `ILMEK_PROJECT_NAME`
+env var (see `universal-compose.yaml`'s comments) so the compose file's
+own bind-mount target can use the exact same value.
+
+## The universal container, and `.git` read-only
+
+The universal container mounts the project read-write, so the tools you add to
+it can write what they need (formatters, generators, caches). Only the
+project's **`.git`** is mounted read-only. Two reasons: if anything in the
+container goes wrong your history is safe and you can roll back, and a
+writable `.git/config` or `.git/hooks` is a way for code in the container to
+get a command run on your host the next time you use git there. The idea of
+the project is that a container is a tool, not the place you live in: you
+work, with git too, on the host.
+
+The read-only `.git` lives in its own small file,
+`universal-compose.git.yaml`, which `up` (and `down`) add on top of
+`universal-compose.yaml` only when the project has a `.git`. So a project
+without one still starts, and `up` says in one line what it decided. To
+check that it works, try `touch .git/x` inside the container: it must fail.
+If you do not want this, delete the file. A project's own container (its
+`compose.yaml`) is yours to decide; protecting it is only a recommendation
+(see [SECURITY.md](../SECURITY.md); this repo's own dev container is one example).
+
+## Which entry wins, and what is checked
+
+If a name is defined in more than one form, the more explicit one wins
+(block/expanded over quick form). The same name in two different sections
+of one file is an error (there is no order between sections to decide it).
+If the same binary name is defined in both `definitions.toml` and a
+project's `.ilmek.toml`, **the project-specific entry overrides the
+universal one** (regardless of which form either uses).
+
+These files are read by a small parser of our own, not a full TOML one:
+`#` comments, double-quoted strings and arrays of them (also spread over
+several lines). A key set twice, a section opened twice, a value that is
+not exactly one double-quoted string (an unterminated quote, single quotes,
+a bare word), numbers or anything else it does not understand is an error
+with the line number, never a guess. The same goes for a key it does not
+know (`moutn`), a `mount` that is not an absolute path (or is just `/`), and
+a container name that is not a valid one.
+
+A program name becomes a file in the shims directory, and a project's
+`.ilmek.toml` may come from a repository you did not write, so names
+are checked: no `/` (a name like `../../.local/bin/git` would make `sync`
+plant a link outside the shims directory), and not `ilmek` or
+`ilmek-agent-...`, which the binary answers to itself.
+
+## Shims are for language servers only
+
+A shim serves one thing: a language server, talking LSP with an editor. A
+start whose input is not an LSP session (a person at a terminal, a tool that
+runs `gopls version`) is refused at once with a message, and nothing is
+started. To run a tool by hand, run it in its container (`podman exec -it
+CONTAINER tool`).
+
+Formatters are not run through shims. An editor that can only run a command
+on the host (and pipe the buffer through it) gets no help from a shim; use
+[`ilmek format-lsp`](formatting.md), which looks like a language server to the
+editor.
+
+One thing shim mode does with the server's own command line: it rewrites
+any argument that's a host path (or a `--flag=<path>` value) to its
+container-side equivalent, using the same H/C/R mapping described in [Paths and messages](paths.md) - so
+a server started with `--compile-commands-dir=/home/you/proj/build` sees
+`/workspace/build` inside the container.

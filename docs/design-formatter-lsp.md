@@ -37,7 +37,7 @@ Goal: every call carries its own project information, so nothing is guessed.
 ## 2. Decisions
 
 **D1. Remove command-line mode.** Shims are only for language servers.
-Debug adapters (DAP) stay out of scope, as the README already says.
+Debug adapters (DAP) stay out of scope, as docs/limits.md already says.
 
 **D2. The project root comes from `initialize`.** The shim reads the editor's
 `initialize` request before it starts the server (it buffers the message and
@@ -317,7 +317,7 @@ parser for every linter's output, a dozen settings, position conversion,
 cancellation and clearing of old results. They already work through ordinary
 routes: `efm-langserver` (Helix's docs configure it with
 `only-features = ["diagnostics", "format"]`), a linter's own LSP mode, or a
-dedicated server such as `golangci-lint-langserver`. A recipe in the README is
+dedicated server such as `golangci-lint-langserver`. A recipe in docs/formatting.md is
 the support. If it is ever built, the smallest honest version is: lint on save
 only, one file, whole-line ranges, a regex with named groups for gcc-like
 output, a severity map, old results cleared on every run, no project-wide

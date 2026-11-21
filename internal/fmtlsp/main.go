@@ -18,7 +18,7 @@ const usage = `usage: ilmek format-lsp
 A language server for an editor to start, that only formats. It takes no
 arguments: where the project is comes from the editor, and which command
 formats which files comes from the project's config, in a [container.format]
-table (see the README).`
+table (see docs/formatting.md).`
 
 // Main is `ilmek format-lsp`: a language server on the process's own
 // standard input and output, for an editor to start. It returns the exit
@@ -53,7 +53,7 @@ func setup(params json.RawMessage) (Options, error) {
 	}
 	if len(rules) == 0 {
 		return Options{}, fmt.Errorf("no formatters are configured for %s: add a table like [%s.format] "+
-			"to %s (see the README)", found.Root, "my-container", config.ProjectConfigFile)
+			"to %s (see docs/formatting.md)", found.Root, "my-container", config.ProjectConfigFile)
 	}
 	root, err := config.LoadRoot()
 	if err != nil {

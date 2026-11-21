@@ -234,7 +234,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     kills the local `podman exec` client; whether the remote process
 //     dies with it depends on the engine, and there is no engine-agnostic,
 //     name-based way to reach in without risking an unrelated process (see
-//     the README), so the documented recourse is `ilmek down`.
+//     docs/shutdown.md), so the documented recourse is `ilmek down`.
 func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {

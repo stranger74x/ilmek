@@ -1,6 +1,6 @@
 # ilmek's own dev environment - the equivalent of a
 # .devcontainer/ for this repo specifically. Not a general-purpose
-# template (see README: ilmek itself stays agnostic about image
+# template (see docs/development.md: ilmek itself stays agnostic about image
 # and tooling choices) - just how this one repo gets developed.
 #
 # The image is not built here. `make dev-build` builds it from

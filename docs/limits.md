@@ -1,0 +1,43 @@
+# Not done / deliberately left out
+
+- **No Windows or macOS**, for now. The tool leans on Linux (`/tmp`, process
+  groups, a static binary copied into a Linux container).
+- **No diagnostics or linters** (`format-lsp` only formats), and no
+  incremental sync or range formatting: a buffer is sent whole.
+- **No daemon, no long-lived broker - decided, not postponed.** Every
+  session (every shim, every agent) is its own OS process that starts and
+  ends with the editor's request. A daemon would be a real source of power
+  (things shared between sessions), but it would also make us responsible
+  for much that the operating system now does for free: cleaning up when a
+  session ends or crashes, keeping sessions apart, having no state that can
+  go stale, and keeping a running daemon and freshly built shims in step.
+  The simple model is the choice, so new features are built inside it.
+- No env-var expansion in `definitions.toml`/`.ilmek.toml` beyond
+  what is documented in [Configuration](configuration.md).
+- Docker support exists in the code path (`oci_engine = "docker"`) and
+  has a template (`init --engine docker`), but has only actually been tested
+  with podman.
+- The `Content-Type` header is dropped when a message is re-framed (only
+  `Content-Length` is written); in practice no implementation sends
+  anything but UTF-8.
+- The agent is only used for LSP sessions on a Linux container with an
+  executable `/tmp`; anywhere else the (slower) `podman cp` path is the
+  whole story. It has only been exercised against a fake engine and real
+  pipes, not against every container runtime.
+- A foreign (outside-project) reference to a *directory* is refused (only
+  regular files are materialized), so an editor asked to open one just
+  gets the cache path back with no file behind it.
+- **DAP (debugging) is out of scope**, deliberately. Unlike LSP,
+  a debugger's `launch`/`attach` configuration is an arbitrary,
+  debugger-specific JSON blob with no structural anchor equivalent to
+  `file://`, so the URI-rewriting approach ([Paths and messages](paths.md)) doesn't carry over
+  cleanly. Every debugger this project would plausibly route to (dlv,
+  gdb, lldb, pdb) already has a complete, independent interactive CLI -
+  `podman exec -it <container> dlv debug ./cmd/x` gets the full
+  debugging experience with zero protocol translation needed. Kept
+  outside ilmek's scope on purpose, not a gap waiting to be
+  filled.
+- Argument rewriting only handles paths that are host-rooted and passed to
+  the shim directly (as a whole argument, or as a `--flag=<path>` value).
+  It can't help a path that never reaches the container at all, such as a
+  host path inside a configuration file the server reads.

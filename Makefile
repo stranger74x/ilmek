@@ -1,5 +1,5 @@
-# Build, test and install ilmek. `make help` lists the commands (the
-# README, "Developing ilmek itself", has the long version).
+# Build, test and install ilmek. `make help` lists the commands;
+# docs/development.md has the long version.
 #
 # make runs on the host, always. Go lives only in the dev container, so the Go of
 # the host never matters: every Go command here is a `podman exec` (or docker) into
@@ -42,7 +42,7 @@ TARGET   ?= $(DEV_CONTAINER)
 # build ("error obtaining VCS status") when git, inside the container, refuses
 # the bind-mounted checkout. The version is worked out here, on the host, which
 # owns the checkout, and handed to the linker.
-# Static, and the same file for the same commit (see "Install" in the README).
+# Static, and the same file for the same commit (see docs/install.md).
 # These use = and not := on purpose: they are only evaluated by the commands
 # that build, so `make help` never runs git.
 MODULE  = $(shell sed -n 's/^module //p' go.mod)

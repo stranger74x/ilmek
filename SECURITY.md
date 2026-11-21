@@ -30,12 +30,11 @@ the file contents, the protocol messages.
 - **Files fetched from the container cannot reach outside the cache.** The
   engine is never given a host path to write to, exactly one regular file is
   accepted, paths are checked so `..` cannot climb out, sizes are limited, and
-  the cache directory is private to you. See "Bidirectional path resolution
-  (the H/C/R model)" in the README (the part about the container being
-  untrusted).
+  the cache directory is private to you. See [Paths and messages](docs/paths.md) (the part about the container
+  being untrusted).
 - **The in-container helper is not trusted either.** The container can replace
-  it, so the shim bounds every wait and checks every answer. See "Fast
-  fetching of out-of-project files" in the README.
+  it, so the shim bounds every wait and checks every answer. See
+  [The agent and the cache](docs/agent.md).
 - **A project's `.ilmek.toml` is checked.** A repository you did not
   write may contain one. Program names in it become files in your shims
   directory, so a name with a `/`, or the name `ilmek` itself, is
