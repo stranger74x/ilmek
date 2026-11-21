@@ -146,7 +146,7 @@ arguments is split at spaces. They give the compose file these variables to use:
 only in the dev container, because the Go on a host can be another version, so
 the Go commands (`make build`, `make test` before a commit, `make fmt` which
 fixes what `make test` reports as not formatted, `make lint`, `make vuln`,
-`make test-full`, `make fuzz`) run there for you through the container engine:
+`make fuzz`) run there for you through the container engine:
 you never type `podman exec`, and what they write (the binary, formatted code)
 lands in your checkout through the bind mount. The container must be running
 (`make dev-up`); `make` says so when it is not. `make install` builds the
@@ -762,8 +762,8 @@ With the switch off (the default) it costs one check of a boolean.
 
 ```sh
 make test       # before a commit: gofmt, go vet, golangci-lint, and the tests with -race
+make test V=1   # the same, with all of the tests' output
 make lint       # only the static analysis
-make test-full  # the same tests with all of their output
 ```
 
 (All of them run in the dev container, see "Developing ilmek itself".

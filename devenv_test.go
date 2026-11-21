@@ -264,3 +264,47 @@ func appendTo(t *testing.T, path, text string) {
 		t.Fatal(err)
 	}
 }
+
+// `make help` is the list of commands, so a command that is missing from it is
+// a command nobody finds. Every rule of the Makefile has a description, except
+// the two helpers, and every description is listed, in columns that line up and
+// that fit a terminal of 80 columns.
+func TestHelpListsEveryTargetInAlignedColumns(t *testing.T) {
+	helpers := map[string]bool{"require-dev-container": true, "live-files": true}
+	mk := readRepoFile(t, "Makefile")
+	var want []string
+	for _, m := range regexp.MustCompile(`(?m)^([a-z][a-z-]*):(.*)$`).FindAllStringSubmatch(mk, -1) {
+		if helpers[m[1]] {
+			continue
+		}
+		if !strings.Contains(m[2], "## ") {
+			t.Errorf("the target %s has no description (## ...): it would be missing from make help", m[1])
+		}
+		want = append(want, m[1])
+	}
+	out, err := exec.Command("make", "help", "ENGINE=podman").CombinedOutput()
+	if err != nil {
+		t.Fatalf("make help: %v\n%s", err, out)
+	}
+	column, listed := -1, map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if len(line) > 80 {
+			t.Errorf("help line is longer than 80 columns (%d): %q", len(line), line)
+		}
+		m := regexp.MustCompile(`^  (\S+)( +)(\S.*)$`).FindStringSubmatch(line)
+		if m == nil || strings.HasPrefix(line, "           ") {
+			continue
+		}
+		listed[m[1]] = true
+		if col := 2 + len(m[1]) + len(m[2]); column >= 0 && col != column {
+			t.Errorf("the description of %s starts at column %d, the others at %d", m[1], col, column)
+		} else {
+			column = col
+		}
+	}
+	for _, name := range want {
+		if !listed[name] {
+			t.Errorf("make help does not list %s:\n%s", name, out)
+		}
+	}
+}

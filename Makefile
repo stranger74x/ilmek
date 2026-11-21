@@ -53,7 +53,7 @@ EXEC    = $(ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
 
 # The commands that need the dev container to be running.
-DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files
+DEV_COMMANDS := build fmt test lint vuln fuzz live-files
 
 # One line per package plus every failure and its messages; the rest is hidden.
 # A data race report is kept whole (its header, who read and wrote, and the
@@ -65,44 +65,29 @@ DEV_COMMANDS := build fmt test test-full lint vuln fuzz live-files
 # showed up at 17s.
 FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
 
-ENGINE_SAYS = engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (set in Makefile.local; make set-engine changes it))
-
 .DEFAULT_GOAL := help
 .PHONY: help version $(DEV_COMMANDS) install test-live clean require-dev-container set-engine dev-build dev-up dev-down dev-rebuild dev-shell
-
-help: ## list the commands
-	@echo "$(ENGINE_SAYS)"
-	@echo "The Go commands run in $(DEV_CONTAINER) for you: start it first (make dev-up)."
-	@echo
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
-
-version: ## show the version of this checkout, and of the ilmek that is installed
-	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
-	@found=$$(command -v ilmek 2>/dev/null); \
-	if [ -z "$$found" ]; then \
-		echo "installed:      none on PATH (is $(PREFIX) in your PATH?)"; \
-	else \
-		inst=$$("$$found" version 2>/dev/null | sed -E 's/^ilmek //; s/ \(go[^)]*\)$$//'); \
-		echo "installed:      $$inst  ($$found)"; \
-		[ -z "$(VERSION)" ] || [ "$$inst" = "$(VERSION)" ] || echo "                ^ not the version of this checkout"; \
-		[ "$$found" -ef "$(PREFIX)/ilmek" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a ilmek"; \
-	fi
 
 # --- the Go commands: run in the dev container ------------------------------
 
 $(DEV_COMMANDS): require-dev-container
 
+##@ Build and check (they run in the dev container, which must be running)
 build: ## build ./ilmek, the way a release is built
 	$(GOBUILD) -o ilmek .
 
-fmt: ## format the code with gofmt (make test only checks it)
+install: build ## build, then put the binary in PREFIX
+	install -D -m 755 ilmek $(PREFIX)/ilmek
+	@$(MAKE) --no-print-directory version
+
+fmt: ## format the code (test only checks it)
 	$(EXEC) gofmt -l -w .
 
-test: ## everything before a commit: gofmt, vet, lint, tests with -race (short output)
+test: ## before a commit: gofmt, vet, lint, race tests (V=1: full output)
 	@out=$$($(EXEC) gofmt -l .); [ -z "$$out" ] || { echo "not formatted (make fmt fixes it):"; echo "$$out"; exit 1; }
 	$(EXEC) go vet ./...
 	@$(MAKE) --no-print-directory lint
-	$(EXEC) go test -count=1 -race ./... 2>&1 | $(FILTER)
+	$(EXEC) go test -count=1 -race $(if $(V),-v) ./... 2>&1 | $(if $(V),cat,$(FILTER))
 
 # golangci-lint reads the standard library the way the container's Go compiled
 # it, and can only read what it is new enough to know. When the Go in the
@@ -111,7 +96,7 @@ test: ## everything before a commit: gofmt, vet, lint, tests with -race (short o
 # and says nothing about what to do. That error is what is looked for here, and
 # not a comparison of Go versions: two releases of golangci-lint that both say
 # "built with go1.27.0" behaved differently against the same compiler.
-lint: ## static analysis with golangci-lint; the rules, and every exception, are in .golangci.yml
+lint: ## static analysis (golangci-lint, rules in .golangci.yml)
 	@out=$$($(EXEC) golangci-lint run ./... 2>&1); code=$$?; \
 	printf '%s\n' "$$out"; \
 	if [ $$code -ne 0 ]; then \
@@ -129,25 +114,26 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 # then, and before a release. The program is scanned as it is built for
 # release (stripped); if govulncheck ever says it cannot read it, build one
 # without -s -w for the scan.
-vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs the network)
+vuln: build ## known vulnerabilities in what the code calls (needs network)
 	@$(EXEC) sh -c 'command -v govulncheck' >/dev/null || { echo "govulncheck is not in the image: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild)"; exit 1; }
 	$(EXEC) govulncheck ./...
 	$(EXEC) govulncheck -mode=binary ilmek
-
-test-full: ## the same tests with all of their output
-	$(EXEC) go test -count=1 -race -v ./...
 
 # Finds every Fuzz* test in the project and runs each for FUZZTIME, so that a new
 # fuzz test is never forgotten. The name is anchored: -fuzz takes a pattern, and
 # one that matches two tests (FuzzParse also matches FuzzParseFormatSteps) makes
 # go test refuse to run at all.
-fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
+fuzz: ## fuzz every Fuzz* test for FUZZTIME each (default 30s)
 	@set -e; for pkg in $$($(EXEC) go list ./...); do \
 	  for t in $$($(EXEC) go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
 	    echo "fuzzing $$t in $$pkg"; \
 	    $(EXEC) go test -run '^$$' -fuzz "^$$t\$$" -fuzztime=$(FUZZTIME) $$pkg; \
 	  done; \
 	done
+
+test-live: live-files ## tests against a real container: TARGET=<name> (default: dev)
+	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
+		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 # The two files test-live runs: the compiled tests and the binary they inject
 # into the container.
@@ -159,12 +145,6 @@ require-dev-container:
 	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
 # --- the dev container itself, and what needs the host ------------------------
-
-set-engine: ## remember the engine for this checkout: make set-engine ENGINE=docker (or podman)
-	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
-	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
-	@printf '%s\n' "$(ENGINE)" > Makefile.local
-	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
 
 # The image is built only when tools/ (the Containerfile and the pins next to
 # it) is not what the image was built from. The build puts a fingerprint of
@@ -183,7 +163,8 @@ set-engine: ## remember the engine for this checkout: make set-engine ENGINE=doc
 RECIPE_LABEL := ilmek.recipe
 STAGE_TAG    := localhost/ilmek-dev-stage
 
-dev-build: ## build the dev image when tools/ changed since it was built
+##@ The dev container (run on the host)
+dev-build: ## build the dev image if tools/ changed
 	@want=$$(cd tools && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16); \
 	have=$$($(ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date (tools/ $$want)"; exit 0; fi; \
@@ -204,7 +185,7 @@ dev-build: ## build the dev image when tools/ changed since it was built
 # user and group id, compose.yaml (keep-id) ignores them.
 COMPOSE = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
 
-dev-up: dev-build ## build the image, then start the dev container
+dev-up: dev-build ## build the image if needed, start the dev container
 	$(COMPOSE) up -d
 
 dev-down: ## stop and remove the dev container
@@ -215,17 +196,35 @@ dev-shell: require-dev-container ## open a shell in the dev container
 
 # `up` alone keeps a container that is running, and not every compose provider
 # notices a new image; down and up always give a container from the new one.
-dev-rebuild: ## after a pin changed: rebuild the image, recreate the container
+dev-rebuild: ## recreate the container from a freshly built image
 	@$(MAKE) --no-print-directory dev-down
 	@$(MAKE) --no-print-directory dev-up
 
-install: build ## build, then put the binary in PREFIX (default ~/.local/bin)
-	install -D -m 755 ilmek $(PREFIX)/ilmek
-	@$(MAKE) --no-print-directory version
-
-test-live: live-files ## tests against a real container: TARGET=<name>, default the dev container
-	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
-		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
+##@ Other
+version: ## version of this checkout and of the installed ilmek
+	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
+	@found=$$(command -v ilmek 2>/dev/null); \
+	if [ -z "$$found" ]; then \
+		echo "installed:      none on PATH (is $(PREFIX) in your PATH?)"; \
+	else \
+		inst=$$("$$found" version 2>/dev/null | sed -E 's/^ilmek //; s/ \(go[^)]*\)$$//'); \
+		echo "installed:      $$inst  ($$found)"; \
+		[ -z "$(VERSION)" ] || [ "$$inst" = "$(VERSION)" ] || echo "                ^ not the version of this checkout"; \
+		[ "$$found" -ef "$(PREFIX)/ilmek" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a ilmek"; \
+	fi
 
 clean: ## remove the built files
 	rm -f ilmek live.test
+
+
+set-engine: ## remember the engine: make set-engine ENGINE=docker|podman
+	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
+	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
+	@printf '%s\n' "$(ENGINE)" > Makefile.local
+	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
+
+help: ## show this list
+	@echo "engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (kept in Makefile.local))"
+	@echo "variables: V=1 full test output, FUZZTIME=$(FUZZTIME), TARGET=<container> for test-live,"
+	@echo "           PREFIX=$(PREFIX), ENGINE=podman|docker"
+	@awk -F':.*## ' 'NR==FNR { if ($$0 ~ /^[a-z-]+:.*## / && length($$1) > w) w = length($$1); next } /^##@ / { printf "\n%s\n", substr($$0, 5); next } /^[a-z-]+:.*## / { printf "  %-" w "s  %s\n", $$1, $$2 }' $(MAKEFILE_LIST) $(MAKEFILE_LIST)
