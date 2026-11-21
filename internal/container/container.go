@@ -124,7 +124,13 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 	)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return e.missing(cmd.Run())
+	err := e.missing(cmd.Run())
+	if err != nil && !errors.Is(err, ErrEngineMissing) {
+		// The tool printed its own reasons above; without this the last line
+		// would be a bare "exit status 125" that says nothing about what failed.
+		return fmt.Errorf("%s failed (%w): its own output is above", strings.Join(e.composeBin(), " "), err)
+	}
+	return err
 }
 
 func wrapStderr(err error) error {

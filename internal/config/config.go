@@ -131,7 +131,7 @@ func checkContainer(name string) error {
 // has no project directory to map.
 func checkMount(mount string) error {
 	if !strings.HasPrefix(mount, "/") || strings.Trim(mount, "/") == "" {
-		return fmt.Errorf("mount %q must be an absolute path inside the container, not \"/\"", mount)
+		return fmt.Errorf("mount %q must be an absolute path inside the container (and not just \"/\")", mount)
 	}
 	return nil
 }
@@ -375,9 +375,13 @@ func loadRoutes(path string) (map[string]Route, error) {
 		return map[string]Route{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return routesFromDoc(doc)
+	routes, err := routesFromDoc(doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return routes, nil
 }
 
 // LoadUniversal loads ~/.config/ilmek/definitions.toml (empty table
@@ -419,12 +423,12 @@ type SourcedRoute struct {
 func ResolveSourced(projectRoot string) ([]SourcedRoute, error) {
 	universal, err := LoadUniversal()
 	if err != nil {
-		return nil, fmt.Errorf("loading universal definitions: %w", err)
+		return nil, err
 	}
 	project := map[string]Route{}
 	if projectRoot != "" {
 		if project, err = LoadProject(projectRoot); err != nil {
-			return nil, fmt.Errorf("loading project definitions: %w", err)
+			return nil, err
 		}
 	}
 	merged := make(map[string]SourcedRoute, len(universal)+len(project))

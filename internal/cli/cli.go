@@ -332,9 +332,26 @@ func writeIfMissing(path, content string) error {
 // starting the editor. Existing shims that already point at this binary
 // are left untouched and not reported; only what actually changed is
 // printed.
+// requireInit says what to do when ilmek has not been set up on this machine
+// yet. Without it `sync` reports "up to date, 0 programs" and `up` hands the
+// compose tool a file that is not there.
+func requireInit() error {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s does not exist yet: run `ilmek init` first", dir)
+	}
+	return nil
+}
+
 func cmdSync(args []string) error {
 	found, err := parseProjectOnly("sync", args)
 	if err != nil {
+		return err
+	}
+	if err := requireInit(); err != nil {
 		return err
 	}
 	names, err := config.AllKnownBinaryNames(found.Root)
@@ -385,6 +402,9 @@ func cmdDown(args []string) error { return cmdCompose("down", args) }
 func cmdCompose(verb string, args []string) error {
 	found, err := parseProjectOnly(verb, args)
 	if err != nil {
+		return err
+	}
+	if err := requireInit(); err != nil {
 		return err
 	}
 	root := found.Root
@@ -484,6 +504,9 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 	if err != nil {
 		return nil, "", err
 	}
+	if _, err := os.Stat(composePath); errors.Is(err, fs.ErrNotExist) {
+		return nil, "", fmt.Errorf("%s does not exist: `ilmek init` writes it", composePath)
+	}
 	files = []string{composePath}
 	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -518,6 +541,9 @@ func cmdStatus(args []string) error {
 	if f.NArg() > 0 {
 		return fmt.Errorf("status: unexpected argument %q (see `ilmek help`)", f.Arg(0))
 	}
+	if err := requireInit(); err != nil {
+		return err
+	}
 	universal, err := naming.UniversalContainer(project)
 	if err != nil {
 		return err
@@ -549,8 +575,12 @@ func cmdStatus(args []string) error {
 			return s
 		}
 		s := "stopped"
-		if pid, err := engine.PID(name); err == nil {
+		pid, err := engine.PID(name)
+		switch {
+		case err == nil:
 			s = fmt.Sprintf("running (pid %d)", pid)
+		case errors.Is(err, container.ErrEngineMissing):
+			s = "unknown: container engine not found" // not "stopped": nobody could be asked
 		}
 		cache[name] = s
 		return s
@@ -749,14 +779,20 @@ func cmdRun(args []string) error {
 		return errors.New("usage: ilmek run [--] <editor> [args...]")
 	}
 
+	if err := requireInit(); err != nil {
+		return err
+	}
 	shimsDir, err := config.ShimsDir()
 	if err != nil {
 		return err
 	}
 
 	editorPath, err := exec.LookPath(args[0])
+	if errors.Is(err, exec.ErrNotFound) {
+		return fmt.Errorf("run: %q is not in your PATH", args[0])
+	}
 	if err != nil {
-		return fmt.Errorf("resolving %q: %w", args[0], err)
+		return fmt.Errorf("run: %q: %w", args[0], err)
 	}
 
 	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir)) //nolint:gosec // G204: starting the editor the user asked for is what `run` does

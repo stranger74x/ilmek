@@ -199,6 +199,9 @@ func TestRunRefusals(t *testing.T) {
 	if code, _, errOut := runCLI(t, "run"); code != 1 || !strings.Contains(errOut, "usage") {
 		t.Errorf("run without a command: code %d, %q", code, errOut)
 	}
+	if code, _, errOut := runCLI(t, "init"); code != 0 {
+		t.Fatalf("init: %s", errOut)
+	}
 	if code, _, errOut := runCLI(t, "run", "no-such-editor-xyz"); code != 1 || !strings.Contains(errOut, "no-such-editor-xyz") {
 		t.Errorf("run with an unknown editor: code %d, %q", code, errOut)
 	}
