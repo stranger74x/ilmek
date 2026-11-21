@@ -60,6 +60,15 @@ Please read this part. It is the honest limit of the design.
   the container cannot hide its changes from `git status` and `git diff` on
   the host. If something looked wrong during a session, **read them before you
   build or run anything.**
+- **A `.ilmek.toml` from a repository you did not write decides where things
+  run.** It names the container each program runs in and, for formatting, the
+  commands to run there. So it can run commands in any container your engine
+  can reach, if it guesses the container's name (it needs no list of names, it
+  can just try). It cannot run anything on the host, and what a language server
+  runs is fixed by the name your editor starts. Open the file before you use
+  ilmek in a project you do not know: it is short, and easy to check. Look for
+  container names that are not the project's own, and for commands that are not
+  formatters.
 - **It can read all of the project**, including secrets that sit in files
   there (a `.env`, a token in a config). Keep secrets out of project
   directories.
