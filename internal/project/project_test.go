@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/config"
+	"ilmek/internal/config"
 )
 
 func TestFromInitialize(t *testing.T) {
@@ -211,7 +211,7 @@ func TestFindSaysWhenThereIsNoMarker(t *testing.T) {
 
 // A .git in the home directory is not a marker (a dotfiles repository, a stray
 // git init): without this the whole home directory would become the project.
-// The search goes on above it. A .lsp-adapter.toml in home still counts.
+// The search goes on above it. A .ilmek.toml in home still counts.
 func TestFindIgnoresAGitInTheHomeDirectory(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")

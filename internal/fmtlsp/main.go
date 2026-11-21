@@ -5,27 +5,27 @@ import (
 	"fmt"
 	"os"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/naming"
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/project"
-	"lsp-adapter/internal/trace"
+	"ilmek/internal/config"
+	"ilmek/internal/container"
+	"ilmek/internal/naming"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/project"
+	"ilmek/internal/trace"
 )
 
-const usage = `usage: lsp-adapter format-lsp
+const usage = `usage: ilmek format-lsp
 
 A language server for an editor to start, that only formats. It takes no
 arguments: where the project is comes from the editor, and which command
 formats which files comes from the project's config, in a [container.format]
 table (see the README).`
 
-// Main is `lsp-adapter format-lsp`: a language server on the process's own
+// Main is `ilmek format-lsp`: a language server on the process's own
 // standard input and output, for an editor to start. It returns the exit
 // code.
 func Main(args []string) int {
 	if len(args) > 0 {
-		fmt.Fprintf(os.Stderr, "lsp-adapter format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
+		fmt.Fprintf(os.Stderr, "ilmek format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
 		return 2
 	}
 	trace.SetName("format-lsp")

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/naming"
+	"ilmek/internal/naming"
 )
 
 // cmdStatus itself, not only the printing of it: it finds the project, reads
@@ -25,7 +25,7 @@ func statusEngine(t *testing.T, cfg, runningContainer string) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rootCfg := filepath.Join(cfg, "lsp-adapter", "config.toml")
+	rootCfg := filepath.Join(cfg, "ilmek", "config.toml")
 	if err := os.WriteFile(rootCfg, []byte("oci_engine = \""+bin+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ lsps = ["gopls"]
 container = "other-box"
 mount = "/src"
 `
-	if err := os.WriteFile(filepath.Join(repo, ".lsp-adapter.toml"), []byte(project), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".ilmek.toml"), []byte(project), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -83,7 +83,7 @@ func TestStatusCommandShowsAFormatterConfigErrorAndStillTheRoutes(t *testing.T) 
 	mustMkdir(t, filepath.Join(repo, ".git"))
 	statusEngine(t, cfg, "nothing-runs")
 	bad := "[universal]\nmount = \"/w\"\nlsps = [\"gopls\"]\n\n[universal.format]\n\"*.ts\" = [[\"a\"], [\"{file}\"]]\n"
-	if err := os.WriteFile(filepath.Join(repo, ".lsp-adapter.toml"), []byte(bad), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".ilmek.toml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut := runCLI(t, "status", "--project", repo)

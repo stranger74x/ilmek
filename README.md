@@ -1,4 +1,4 @@
-# lsp-adapter
+# ilmek
 
 A single static Go binary. Your editor stays on the host; LSP servers run
 in containers. Not devcontainers, not SSH-based remote dev — it bridges
@@ -11,33 +11,33 @@ editor-specific plugin or support.
 One binary behaves as three different things depending on the name it's
 invoked under (BusyBox-style argv[0] dispatch):
 
-- Invoked as **`lsp-adapter`**: the management commands (`init`, `sync`,
+- Invoked as **`ilmek`**: the management commands (`init`, `sync`,
   `up`, `down`, `status`, `run`, `clean`, `version`, `format-lsp`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`): **shim mode** — resolves routing for that name,
   starts the real language server inside the target container via
   `podman exec`, and bridges its LSP messages to the editor, translating
   paths both ways - see below.
-- Invoked as **`lsp-adapter-agent-<hash>`**: the in-container file agent
+- Invoked as **`ilmek-agent-<hash>`**: the in-container file agent
   (see "Fast fetching of out-of-project files" below). You never run this
   yourself; a shim copies the binary into the container under that name
   and starts it.
 
 ```
-~/.config/lsp-adapter/
+~/.config/ilmek/
   config.toml              # oci_engine = "podman" (or "docker")
   definitions.toml         # universal LSP routing table
   universal-compose.yaml   # compose definition for the universal environment
   universal-compose.git.yaml  # adds .git read-only, when the project has one
   shims/
-    clangd -> ../../../local/bin/lsp-adapter   (or wherever you installed it)
+    clangd -> ../../../local/bin/ilmek   (or wherever you installed it)
     gopls  -> ...
     yaml-language-server -> ...
 
-<project-root>/.lsp-adapter.toml   # project-specific override (optional; `up` may plant a comment-only one)
+<project-root>/.ilmek.toml   # project-specific override (optional; `up` may plant a comment-only one)
 ```
 
-`definitions.toml` and a project's `.lsp-adapter.toml` share the same
+`definitions.toml` and a project's `.ilmek.toml` share the same
 shape, and all three syntaxes below can be freely mixed:
 
 ```toml
@@ -70,7 +70,7 @@ project flattening to the same generic path. It's optional (a plain
 `/workspaces` works too) and mainly worth it for `[universal]`'s block -
 a project-specific container's compose.yaml usually already has one
 fixed, known bind target, so there's rarely a reason to templatize it
-there. `lsp-adapter up`/`down` inject a matching `LSP_ADAPTER_PROJECT_NAME`
+there. `ilmek up`/`down` inject a matching `ILMEK_PROJECT_NAME`
 env var (see `universal-compose.yaml`'s comments) so the compose file's
 own bind-mount target can use the exact same value.
 
@@ -96,7 +96,7 @@ If a name is defined in more than one form, the more explicit one wins
 (block/expanded over quick form). The same name in two different sections
 of one file is an error (there is no order between sections to decide it).
 If the same binary name is defined in both `definitions.toml` and a
-project's `.lsp-adapter.toml`, **the project-specific entry overrides the
+project's `.ilmek.toml`, **the project-specific entry overrides the
 universal one** (regardless of which form either uses).
 
 These files are read by a small parser of our own, not a full TOML one:
@@ -109,24 +109,24 @@ know (`moutn`), a `mount` that is not an absolute path (or is just `/`), and
 a container name that is not a valid one.
 
 A program name becomes a file in the shims directory, and a project's
-`.lsp-adapter.toml` may come from a repository you did not write, so names
+`.ilmek.toml` may come from a repository you did not write, so names
 are checked: no `/` (a name like `../../.local/bin/git` would make `sync`
-plant a link outside the shims directory), and not `lsp-adapter` or
-`lsp-adapter-agent-...`, which the binary answers to itself.
+plant a link outside the shims directory), and not `ilmek` or
+`ilmek-agent-...`, which the binary answers to itself.
 
 ## Install
 
 ```sh
-make dev-up           # once: the dev container, with Go in it (see "Developing lsp-adapter itself")
+make dev-up           # once: the dev container, with Go in it (see "Developing ilmek itself")
 make install          # builds there, copies the binary to ~/.local/bin
-lsp-adapter init      # sets up the config dir + shims for everything in definitions.toml
+ilmek init           # sets up the config dir + shims for everything in definitions.toml
 ```
 
 Without the dev container, with a Go of your own (1.24 or newer):
-`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/lsp-adapter .`
+`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .`
 (`make install` also stamps the version, see "Which version is this?").
 
-`init` writes its files for podman. For docker, run `lsp-adapter init --engine
+`init` writes its files for podman. For docker, run `ilmek init --engine
 docker`: it writes `oci_engine = "docker"` and a docker flavour of
 `universal-compose.yaml` (podman has `keep-id`, docker does not, so the docker
 file runs the container as your own user and group id instead). `init` never
@@ -135,12 +135,12 @@ engine written in it.
 
 `up` and `down` run `<engine> compose`. To use another compose tool, for example
 `podman-compose` (whose `x-podman` setting the podman flavour of the compose
-file uses), set `LSP_ADAPTER_COMPOSE_BIN=podman-compose`; a command with
+file uses), set `ILMEK_COMPOSE_BIN=podman-compose`; a command with
 arguments is split at spaces. They give the compose file these variables to use:
-`LSP_ADAPTER_CONTAINER_NAME` (the container's name for this project),
-`LSP_ADAPTER_PROJECT_ROOT` (the project's directory on the host),
-`LSP_ADAPTER_PROJECT_NAME` (its last part), and `LSP_ADAPTER_UID` and
-`LSP_ADAPTER_GID` (your user and group id, for engines without `keep-id`).
+`ILMEK_CONTAINER_NAME` (the container's name for this project),
+`ILMEK_PROJECT_ROOT` (the project's directory on the host),
+`ILMEK_PROJECT_NAME` (its last part), and `ILMEK_UID` and
+`ILMEK_GID` (your user and group id, for engines without `keep-id`).
 
 (`make help` lists the shortcuts. `make` always runs on the host. Go lives
 only in the dev container, because the Go on a host can be another version, so
@@ -171,17 +171,17 @@ binary can come out dynamically linked (the standard library's
 `archive/tar` and `os/user` use cgo when it is on); the agent then cannot
 start in such a container, and files are fetched with `podman cp` instead -
 slower, with one line about it in the editor's log. `ldd
-~/.local/bin/lsp-adapter` should say "not a dynamic executable".
+~/.local/bin/ilmek` should say "not a dynamic executable".
 
 ### Which version is this?
 
-`lsp-adapter version` says which build you run. `make version` puts it next to
+`ilmek version` says which build you run. `make version` puts it next to
 the checkout you are in, and `make install` ends with the same two lines, so a
 forgotten install shows at once:
 
 ```
 this checkout:  v0.2.0-dev-37-g1a2b3c4
-installed:      v0.1.0  (/home/you/.local/bin/lsp-adapter)
+installed:      v0.1.0  (/home/you/.local/bin/ilmek)
                 ^ not the version of this checkout
 ```
 
@@ -210,15 +210,15 @@ a remote after `git push --tags`.
 
 ```sh
 cd ~/projects/backend
-lsp-adapter up                     # start the universal container for this project (manual)
-lsp-adapter run editor             # start the editor with the shims first on its PATH
+ilmek up                     # start the universal container for this project (manual)
+ilmek run editor             # start the editor with the shims first on its PATH
 # ... work ...
-lsp-adapter down                   # stop the universal container for this project (manual)
+ilmek down                   # stop the universal container for this project (manual)
 ```
 
 `run` execs straight into the editor process (not fork/wait) - no
-lsp-adapter process is left behind, nothing to leak. Only the editor's own
-PATH gets `~/.config/lsp-adapter/shims` prepended; your host PATH is never
+ilmek process is left behind, nothing to leak. Only the editor's own
+PATH gets `~/.config/ilmek/shims` prepended; your host PATH is never
 touched. The `--` before the command is optional (`run helix .` and
 `run -- helix .` are the same). `run` is a convenience and nothing more:
 an editor that is started another way works the same, as long as it
@@ -235,24 +235,24 @@ its first message, `initialize`. The shim reads that message before it
 starts the server, and then gives it to the server unchanged.
 
 The project is the nearest directory, at or above the editor's folder, that
-has a `.lsp-adapter.toml` or a `.git`. So an editor opened on a language root
+has a `.ilmek.toml` or a `.git`. So an editor opened on a language root
 (the `go.mod` directory) inside a bigger project still finds the project, and
 a git project needs no file of ours at all. Some details:
 
 - The nearest marker wins and nothing is merged. A monorepo needs one
-  `.lsp-adapter.toml` at its root. A git submodule is a project of its own and
+  `.ilmek.toml` at its root. A git submodule is a project of its own and
   does not see its parent's file; give it its own if it needs one.
 - A `.git` in your home directory or in `/` is **not** a marker (a dotfiles
   repository, a stray `git init`). Otherwise your whole home directory would
   become the project, and `up` would mount it into a container. A
-  `.lsp-adapter.toml` in home still counts, since someone wrote it on purpose.
+  `.ilmek.toml` in home still counts, since someone wrote it on purpose.
 - A folder with no marker above it is its own project, and the universal
-  definitions apply. The exception is `lsp-adapter up`: it refuses to make your
+  definitions apply. The exception is `ilmek up`: it refuses to make your
   home directory or `/` a project that way, because the whole folder would be
   mounted into the container. Go into a project directory, or put a
-  `.lsp-adapter.toml` in that folder yourself if you really mean it.
+  `.ilmek.toml` in that folder yourself if you really mean it.
 
-`lsp-adapter up`, `down`, `sync` and `status` find the project the same way,
+`ilmek up`, `down`, `sync` and `status` find the project the same way,
 starting from `--project` (the current directory by default; it must be an
 existing directory, checked before anything is started, except for `down`,
 which can still stop the container of a project you have deleted). So running `up`
@@ -261,7 +261,7 @@ one the editor's shim will look for. `up` says which project it chose and why,
 for example `project: /home/you/proj (.git in /home/you/proj)`.
 
 For a directory with **no marker at all** (not a git project), `up` creates a
-`.lsp-adapter.toml` that holds only a short comment, so the editor finds the
+`.ilmek.toml` that holds only a short comment, so the editor finds the
 same project. `down` removes it again, but only while it is exactly what `up`
 wrote: if you added routes to it, it stays, and `down` says so. A file you
 wrote yourself is never touched or mentioned. In a git project `up` creates
@@ -294,11 +294,11 @@ environment variable: each server it starts says which folder it is for.
 What the editor setup still has to do:
 
 - make sure the editor launches the shim rather than the real binary:
-  either have `~/.config/lsp-adapter/shims` first on the `PATH` the LSP
+  either have `~/.config/ilmek/shims` first on the `PATH` the LSP
   process is started with, or configure the server's command as the shim's
-  absolute path (`~/.config/lsp-adapter/shims/gopls`) - shims dispatch on
+  absolute path (`~/.config/ilmek/shims/gopls`) - shims dispatch on
   the file name, so either works;
-- run `lsp-adapter up --project DIR` for each project that routes to the
+- run `ilmek up --project DIR` for each project that routes to the
   universal container (the container name is derived from the root, so
   each project has its own).
 
@@ -308,7 +308,7 @@ What the editor setup still has to do:
 - **C** = where the project root is bound to inside the container (the
   `mount` field)
 - **R** = a **predictable host cache directory** for anything outside the
-  project: `/tmp/lsp-adapter-cache/<container-name>/<in-container-path>`
+  project: `/tmp/ilmek-cache/<container-name>/<in-container-path>`
 
 When a definition points outside the project (a stdlib header, a
 dependency's source), rather than exposing the container's *entire*
@@ -316,7 +316,7 @@ filesystem to the host, **only that one file** gets fetched out of the
 container into the cache, and the editor is handed that host path. This
 sidesteps every headache that comes with trying to expose a whole
 container root: no ptrace/`/proc` permission concerns, no host/container
-ownership or permission-bit mismatches (the file is written by lsp-adapter
+ownership or permission-bit mismatches (the file is written by ilmek
 itself, so it is owned by the host user, and chmod'd to a predictable
 `0644`), no symlink-canonicalization risk (the cached copy is a real,
 ordinary file). Revisiting the same file resolves to the same host path
@@ -328,7 +328,7 @@ server and the bytes from a filesystem it can write to, so a compromised
 one must not be able to use the cache to touch the host:
 
 - The engine is never given a host path to write to. `podman cp
-  <container>:<path> -` streams a tar archive to lsp-adapter, which accepts
+  <container>:<path> -` streams a tar archive to ilmek, which accepts
   exactly one regular file from it (not a directory, not a device, not a
   second entry, at most 64 MiB), writes it to a temporary file inside the
   cache root and renames it into place. A symlink as the source is followed
@@ -343,14 +343,14 @@ one must not be able to use the cache to touch the host:
   is remembered for 30 seconds instead of spawning the engine again.
 - `/tmp` is often RAM-backed, so the cache is bounded: 64 MiB per file and
   256 MiB written per session (a server can point at as many files as it
-  likes). The cache directory is created private (`0700`), and lsp-adapter
+  likes). The cache directory is created private (`0700`), and ilmek
   refuses to use one that is a symlink or belongs to another user - the
-  name is predictable and `/tmp` is shared. `lsp-adapter clean` clears it.
+  name is predictable and `/tmp` is shared. `ilmek clean` clears it.
 - The wait is bounded too: a `podman cp` that has not delivered the file
   within 30 seconds is stopped, because the language server's output waits
   for the fetch and a stuck engine must not stall it for good.
 
-A copy that has disappeared since (`lsp-adapter clean` run while an
+A copy that has disappeared since (`ilmek clean` run while an
 editor is open, or something else emptying `/tmp`) is fetched again the
 next time it is asked for, so a long-lived session never hands the editor
 a path with no file behind it.
@@ -359,7 +359,7 @@ a path with no file behind it.
 check) - if a file inside the container changes mid-session (e.g. a
 dependency upgrade), the cached copy can go stale. Kept intentionally
 simple given the files involved are small (headers/source text) and this
-is a rare edge case within a single dev session - `lsp-adapter clean`
+is a rare edge case within a single dev session - `ilmek clean`
 handles it manually (see below).
 
 Outgoing (editor→LSP): a path rooted at R (something the editor was
@@ -439,7 +439,7 @@ the project, a linter for example, never starts one), and fetches files
 through it: a round trip over a pipe instead of a
 process per file (45 files: a few milliseconds of work, plus one pipe
 hop each). The agent is this same static binary, started as
-`podman exec -i <container> /tmp/lsp-adapter-agent-<hash>`, and it keeps
+`podman exec -i <container> /tmp/ilmek-agent-<hash>`, and it keeps
 to the project's principles:
 
 - **Started by the first fetch.** That fetch waits up to 300 ms for the
@@ -447,8 +447,8 @@ to the project's principles:
   so the first jump is never held up by a slow start; later fetches never
   wait and use the agent as soon as it is there.
 - **Stateless.** No sockets, no daemon, no pid files, nothing to discover.
-  The complete list of what lsp-adapter leaves behind is the cache
-  directory on the host (`lsp-adapter clean`) and, in the container, that
+  The complete list of what ilmek leaves behind is the cache
+  directory on the host (`ilmek clean`) and, in the container, that
   one injected file. The agent process itself lives exactly as long as its
   stdin: when the shim exits - cleanly, or killed - the pipe closes,
   the agent reads EOF and exits. One agent per session; nothing is shared
@@ -457,7 +457,7 @@ to the project's principles:
 - **Nothing to install in the container.** It is a static binary: no
   shell, `cat` or `tar` needed, so it works in a distroless image too.
   The first session in a container copies the binary in (`podman cp`, which
-  needs nothing there) to `/tmp/lsp-adapter-agent-<first 12 hex digits of
+  needs nothing there) to `/tmp/ilmek-agent-<first 12 hex digits of
   the binary's SHA-256>`; every later session just runs it. The name is
   content-addressed, so versions never collide and "is it already
   there?" is simply "does exec work?". That file (3-5 MB, depending on build flags) sits in the
@@ -475,7 +475,7 @@ to the project's principles:
   can never disagree about what is readable. When it can't start at all,
   one line saying why goes to stderr (your editor's log for that language
   server), so the loss of the speed-up is never silent.
-  `LSP_ADAPTER_NO_AGENT=1` turns it off (quietly, on purpose).
+  `ILMEK_NO_AGENT=1` turns it off (quietly, on purpose).
 - **Untrusted by the host.** The container can replace the agent binary,
   so the shim trusts nothing the agent says: every wait is bounded (a
   wedged agent can't stall the language server's output), response ids
@@ -496,7 +496,7 @@ formatter server starts one per container for the commands it runs.
 ## Cache cleanup
 
 ```sh
-lsp-adapter clean   # removes all of /tmp/lsp-adapter-cache, across every project/container
+ilmek clean   # removes all of /tmp/ilmek-cache, across every project/container
 ```
 
 No automatic eviction (a reboot clears `/tmp` anyway, but you don't have
@@ -519,7 +519,7 @@ CONTAINER tool`).
 
 Formatters are not run through shims. An editor that can only run a command
 on the host (and pipe the buffer through it) gets no help from a shim; use
-`lsp-adapter format-lsp` below, which looks like a language server to the
+`ilmek format-lsp` below, which looks like a language server to the
 editor.
 
 One thing shim mode does with the server's own command line: it rewrites
@@ -530,13 +530,13 @@ a server started with `--compile-commands-dir=/home/you/proj/build` sees
 
 ## Formatting through a language server
 
-`lsp-adapter format-lsp` is a small language server that only formats. You
+`ilmek format-lsp` is a small language server that only formats. You
 tell the editor to use it for formatting; when you format a file, it sends the
 text to the formatter inside the container and gives the editor back only the
 lines that changed, so the cursor stays where it was. The design is in
 `docs/design-formatter-lsp.md`.
 
-Which formatter runs is in the project's config (`.lsp-adapter.toml`, or the
+Which formatter runs is in the project's config (`.ilmek.toml`, or the
 universal `definitions.toml`), next to the container it runs in. You do not
 make a second block: you add a table named after the container's block, with
 `.format` at the end, right under it.
@@ -595,10 +595,10 @@ format-timeout = "10s"            # optional; the default is 5s
 
   - The copy is in the same directory as the file, so the tool finds its config
     exactly as it would for the real file (it walks up from there). Its name is
-    `.lsp-adapter-tmp-<random>-<name of the file>`: a fixed prefix, a random part
+    `.ilmek-tmp-<random>-<name of the file>`: a fixed prefix, a random part
     so that two formats never meet, and the file's own name at the end so the
-    extension is kept. Put `.lsp-adapter-tmp-*` in your project's `.gitignore`
-    (it never matches `.lsp-adapter.toml`), so that a `git status` at the very
+    extension is kept. Put `.ilmek-tmp-*` in your project's `.gitignore`
+    (it never matches `.ilmek.toml`), so that a `git status` at the very
     moment of a format does not show it.
   - The tool is given the copy's path where `{file}` is, reads nothing on its
     standard input, and what it prints on its standard output is ignored. Its
@@ -618,7 +618,7 @@ format-timeout = "10s"            # optional; the default is 5s
     that also writes backup files next to its target (`file.orig`) will leave
     them: turn that off in its options.
 
-`lsp-adapter status` shows which formatters are in use for the project
+`ilmek status` shows which formatters are in use for the project
 (`--all` adds the universal ones): the pattern, the container and whether it is
 running, and the command (a chain is shown with `|` between its commands).
 If the formatters cannot be read, it shows the
@@ -630,7 +630,7 @@ The editor needs one entry, with no arguments (Helix):
 
 ```toml
 [language-server.lsp-format]
-command = "lsp-adapter"
+command = "ilmek"
 args = ["format-lsp"]
 
 [[language]]
@@ -655,7 +655,7 @@ editor goes away.
 When something goes wrong, the file is left alone and the editor gets a
 message: the formatter failed (the start of what it printed on stderr), it took
 too long, no pattern (or two) matched the file, the file is outside the
-project, or the container is not running. With `LSP_ADAPTER_DEBUG=1` the Helix
+project, or the container is not running. With `ILMEK_DEBUG=1` the Helix
 log (`:log-open`, then search for `format-lsp`) shows how long each format
 took.
 
@@ -714,7 +714,7 @@ project's container sharing the same LSP name - a worse failure mode
 than the orphan it would be fixing. The durable fix for a lingering
 in-container process (this or any other cause, including a direct
 `SIGKILL` to the shim itself - see below) is simply running
-`lsp-adapter down`: stopping the whole container kills every process
+`ilmek down`: stopping the whole container kills every process
 inside it together, so the next `down` always guarantees cleanup
 regardless of how something got left running.
 
@@ -725,7 +725,7 @@ fundamental kernel constraint no single-process design gets around. In
 that case the local `podman exec` process gets reparented to init; since
 its stdin pipe's write end closed along with the shim, the LSP usually
 still sees EOF and exits on its own the same way it would for a clean
-shutdown. `lsp-adapter down` remains the recourse in the rare case it
+shutdown. `ilmek down` remains the recourse in the rare case it
 doesn't. An external watchdog process could close this gap entirely for
 long-running environments, but wasn't judged necessary for this
 project's scope.
@@ -733,18 +733,18 @@ project's scope.
 `run` already uses `exec()`, so it never lingers in the background
 itself.
 
-## Looking inside: `LSP_ADAPTER_DEBUG`
+## Looking inside: `ILMEK_DEBUG`
 
 When something behaves oddly - a jump lands on the wrong file, a server
 exits, a path looks wrong - start the editor with the switch on:
 
 ```sh
-LSP_ADAPTER_DEBUG=1 lsp-adapter run hx
+ILMEK_DEBUG=1 ilmek run hx
 ```
 
 Every shim then writes one line for each thing it does to its stderr, which
 Helix keeps in its log (`:log-open` opens it). The lines start with
-`lsp-adapter[<program>] debug:`, so `grep 'debug:'` finds them:
+`ilmek[<program>] debug:`, so `grep 'debug:'` finds them:
 
 - what the shim was set up with (container, project, mount) and the exact
   command it ran;
@@ -766,7 +766,7 @@ make lint       # only the static analysis
 make test-full  # the same tests with all of their output
 ```
 
-(All of them run in the dev container, see "Developing lsp-adapter itself".
+(All of them run in the dev container, see "Developing ilmek itself".
 With a Go of your own, `go test ./...` runs the same tests.)
 
 Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
@@ -838,7 +838,7 @@ started in that container, that it returns exactly what `cat` returns, how
 much faster it is than `cp`, that it is gone after the session, and that the
 cache stays clean. If the agent cannot run there, the test says why.
 
-One more test runs the built `lsp-adapter` the way an editor does, under a
+One more test runs the built `ilmek` the way an editor does, under a
 program's name and over pipes to a real `podman exec`, with `cat` as the
 "language server" (it hands every message back). It checks the two ends of
 a session that the other tests can only imitate: the server is killed while
@@ -848,21 +848,21 @@ way no server or agent may be left in the container. The server runs in a
 directory of its own, made for the test and removed afterwards, which is how
 the test finds its own process and never touches anything else.
 
-Set `LSP_ADAPTER_LIVE_DIR` to fetch another directory of the container, and
-`LSP_ADAPTER_LIVE_ENGINE` to use another engine.
+Set `ILMEK_LIVE_DIR` to fetch another directory of the container, and
+`ILMEK_LIVE_ENGINE` to use another engine.
 
-## Developing lsp-adapter itself
+## Developing ilmek itself
 
 This repo's own dev environment lives here too: `tools/Containerfile` (the
 image, with the pins in `tools/*/go.mod` next to it), `compose.yaml` (how it
-runs) and `.lsp-adapter.toml` (which tools the editor reaches in it) - the
+runs) and `.ilmek.toml` (which tools the editor reaches in it) - the
 equivalent of a `.devcontainer/` for this specific repo, not a
-general-purpose template (lsp-adapter itself stays agnostic about
+general-purpose template (ilmek itself stays agnostic about
 image/tooling choices - see above).
 
 ```sh
 make dev-up        # build the image (cached), start the container
-lsp-adapter run editor
+ilmek run editor
 make dev-rebuild   # after a pin changed (yours, or a git pull / git am): new image, new container
 ```
 
@@ -965,7 +965,7 @@ shaped this way, not just trying to use it:
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
 - **`compose.yaml`, `tools/Containerfile`, the
-  `Makefile`, `.lsp-adapter.toml`, and the whole `.git`** are mounted
+  `Makefile`, `.ilmek.toml`, and the whole `.git`** are mounted
   read-only, layered on top of the
   read-write project mount - a compromised or just-buggy process
   inside the container shouldn't be able to modify the very files that
@@ -991,7 +991,7 @@ shaped this way, not just trying to use it:
   session ends or crashes, keeping sessions apart, having no state that can
   go stale, and keeping a running daemon and freshly built shims in step.
   The simple model is the choice, so new features are built inside it.
-- No env-var expansion in `definitions.toml`/`.lsp-adapter.toml` beyond
+- No env-var expansion in `definitions.toml`/`.ilmek.toml` beyond
   what's documented above.
 - Docker support exists in the code path (`oci_engine = "docker"`) and
   has a template (`init --engine docker`), but has only actually been tested
@@ -1014,7 +1014,7 @@ shaped this way, not just trying to use it:
   gdb, lldb, pdb) already has a complete, independent interactive CLI -
   `podman exec -it <container> dlv debug ./cmd/x` gets the full
   debugging experience with zero protocol translation needed. Kept
-  outside lsp-adapter's scope on purpose, not a gap waiting to be
+  outside ilmek's scope on purpose, not a gap waiting to be
   filled.
 - Argument rewriting only handles paths that are host-rooted and passed to
   the shim directly (as a whole argument, or as a `--flag=<path>` value).

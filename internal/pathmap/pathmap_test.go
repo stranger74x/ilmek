@@ -6,12 +6,12 @@ import (
 )
 
 func TestToContainer(t *testing.T) {
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 
 	cases := []struct{ in, want string }{
 		{"/home/user/proj/main.go", "/workspace/main.go"},
 		{"/home/user/proj", "/workspace"},
-		{"/tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h", "/usr/include/stdio.h"},
+		{"/tmp/ilmek-cache/mycontainer/usr/include/stdio.h", "/usr/include/stdio.h"},
 		// segment-boundary safety: must NOT match a sibling dir with the
 		// same prefix
 		{"/home/user/proj2/main.go", "/home/user/proj2/main.go"},
@@ -24,15 +24,15 @@ func TestToContainer(t *testing.T) {
 }
 
 func TestToHost(t *testing.T) {
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 
 	cases := []struct{ in, want string }{
 		{"/workspace/main.go", "/home/user/proj/main.go"},
 		{"/workspace", "/home/user/proj"},
 		// no Materialize set -> falls back to plain R+path
-		{"/usr/include/stdio.h", "/tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h"},
+		{"/usr/include/stdio.h", "/tmp/ilmek-cache/mycontainer/usr/include/stdio.h"},
 		// segment-boundary safety
-		{"/workspace2/main.go", "/tmp/lsp-adapter-cache/mycontainer/workspace2/main.go"},
+		{"/workspace2/main.go", "/tmp/ilmek-cache/mycontainer/workspace2/main.go"},
 	}
 	for _, c := range cases {
 		if got := m.ToHost(c.in); got != c.want {
@@ -42,7 +42,7 @@ func TestToHost(t *testing.T) {
 }
 
 func TestRoundTrip(t *testing.T) {
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 	host := "/home/user/proj/internal/foo.go"
 	if got := m.ToHost(m.ToContainer(host)); got != host {
 		t.Errorf("round trip host->container->host = %q, want %q", got, host)
@@ -51,27 +51,27 @@ func TestRoundTrip(t *testing.T) {
 
 func TestToHostUsesMaterializeWhenSet(t *testing.T) {
 	var gotPath string
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 	m.Materialize = func(containerPath string) (string, error) {
 		gotPath = containerPath
-		return "/tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h", nil
+		return "/tmp/ilmek-cache/mycontainer/usr/include/stdio.h", nil
 	}
 	got := m.ToHost("/usr/include/stdio.h")
 	if gotPath != "/usr/include/stdio.h" {
 		t.Errorf("Materialize called with %q, want /usr/include/stdio.h", gotPath)
 	}
-	if got != "/tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h" {
+	if got != "/tmp/ilmek-cache/mycontainer/usr/include/stdio.h" {
 		t.Errorf("ToHost returned %q", got)
 	}
 }
 
 func TestToHostFallsBackWhenMaterializeFails(t *testing.T) {
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 	m.Materialize = func(containerPath string) (string, error) {
 		return "", errors.New("podman cp failed")
 	}
 	got := m.ToHost("/usr/include/stdio.h")
-	want := "/tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h"
+	want := "/tmp/ilmek-cache/mycontainer/usr/include/stdio.h"
 	if got != want {
 		t.Errorf("expected fallback to plain R+path on Materialize error, got %q, want %q", got, want)
 	}
@@ -81,9 +81,9 @@ func TestRoundTripThroughMaterializedCache(t *testing.T) {
 	// A file the editor received via a materialized (cached) path must,
 	// if referenced again in a later request, map straight back to the
 	// same container-native path - no re-materialization needed for that.
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 	m.Materialize = func(containerPath string) (string, error) {
-		return "/tmp/lsp-adapter-cache/mycontainer" + containerPath, nil
+		return "/tmp/ilmek-cache/mycontainer" + containerPath, nil
 	}
 	cached := m.ToHost("/usr/include/stdio.h")
 	back := m.ToContainer(cached)
@@ -98,7 +98,7 @@ func TestToHostResolvesDotDotBeforeAnythingElse(t *testing.T) {
 	// the project and then escape it on the host, nor let the R+path
 	// fallback climb out of the cache root.
 	var materialized []string
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/c")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/c")
 	m.Materialize = func(p string) (string, error) {
 		materialized = append(materialized, p)
 		return "", errors.New("fail, to exercise the R+path fallback")
@@ -106,13 +106,13 @@ func TestToHostResolvesDotDotBeforeAnythingElse(t *testing.T) {
 
 	cases := []struct{ in, want, materialized string }{
 		// looks like it is inside the project, resolves to outside it
-		{"/workspace/../../etc/passwd", "/tmp/lsp-adapter-cache/c/etc/passwd", "/etc/passwd"},
+		{"/workspace/../../etc/passwd", "/tmp/ilmek-cache/c/etc/passwd", "/etc/passwd"},
 		// resolves to a place inside the project: stays a project path
 		{"/workspace/a/../b.go", "/home/user/proj/b.go", ""},
 		// climbing past the root stays at the root
-		{"/../../../etc/shadow", "/tmp/lsp-adapter-cache/c/etc/shadow", "/etc/shadow"},
+		{"/../../../etc/shadow", "/tmp/ilmek-cache/c/etc/shadow", "/etc/shadow"},
 		// repeated slashes and dots
-		{"/usr//include/./stdio.h", "/tmp/lsp-adapter-cache/c/usr/include/stdio.h", "/usr/include/stdio.h"},
+		{"/usr//include/./stdio.h", "/tmp/ilmek-cache/c/usr/include/stdio.h", "/usr/include/stdio.h"},
 		// trailing slash is preserved
 		{"/workspace/dir/", "/home/user/proj/dir/", ""},
 	}
@@ -133,7 +133,7 @@ func TestToHostResolvesDotDotBeforeAnythingElse(t *testing.T) {
 
 func TestToHostDoesNotFetchOrMapNonAbsolutePaths(t *testing.T) {
 	var materialized []string
-	m := New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/c")
+	m := New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/c")
 	m.Materialize = func(p string) (string, error) {
 		materialized = append(materialized, p)
 		return "/never", nil

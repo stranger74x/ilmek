@@ -45,7 +45,7 @@
 // file changes inside the container between visits (e.g. a dependency
 // upgrade) - there's no mtime check, by design, since the visited files
 // are small, this is a rare edge case for a single dev session, and a
-// stale copy costs nothing beyond running `lsp-adapter clean` to force a
+// stale copy costs nothing beyond running `ilmek clean` to force a
 // fresh copy next time.
 package matcache
 
@@ -54,9 +54,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"ilmek/internal/trace"
 	"io"
 	"io/fs"
-	"lsp-adapter/internal/trace"
 	"os"
 	"os/exec"
 	"path"
@@ -67,8 +67,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"lsp-adapter/internal/agent"
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/agent"
+	"ilmek/internal/pathmap"
 )
 
 // maxFileBytes caps one materialized file. Source files and headers are
@@ -106,14 +106,14 @@ const (
 // under the OS temp dir, no state file, no registry - the same
 // containerName always maps to the same root.
 func Root(containerName string) string {
-	return filepath.Join(os.TempDir(), "lsp-adapter-cache", containerName)
+	return filepath.Join(os.TempDir(), "ilmek-cache", containerName)
 }
 
 // CleanAll removes every cached file for every container - the entire
-// /tmp/lsp-adapter-cache tree. There is no automatic eviction; this is the
+// /tmp/ilmek-cache tree. There is no automatic eviction; this is the
 // explicit, manual "I'm done for now" sweep.
 func CleanAll() (path string, err error) {
-	root := filepath.Join(os.TempDir(), "lsp-adapter-cache")
+	root := filepath.Join(os.TempDir(), "ilmek-cache")
 	if err := os.RemoveAll(root); err != nil {
 		return root, err
 	}
@@ -202,7 +202,7 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 		if _, err := os.Stat(local); err == nil {
 			return local, nil
 		}
-		delete(c.seen, clean) // gone since (`lsp-adapter clean`, a tmp cleaner): fetch it again
+		delete(c.seen, clean) // gone since (`ilmek clean`, a tmp cleaner): fetch it again
 	}
 	if f, ok := c.failed[clean]; ok && time.Since(f.at) < c.failTTL {
 		return "", f.err
@@ -390,7 +390,7 @@ func writeAtomic(local string, r io.Reader, size int64) (err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating cache dir %s: %w", dir, err)
 	}
-	tmp, err := os.CreateTemp(dir, ".lsp-adapter-part-*")
+	tmp, err := os.CreateTemp(dir, ".ilmek-part-*")
 	if err != nil {
 		return err
 	}
@@ -424,7 +424,7 @@ func (c *Cache) store(local string, r io.Reader, size int64) error {
 		return err
 	}
 	if c.written+size > maxTotalBytes {
-		return fmt.Errorf("the %d MiB cache budget of this session is used up; `lsp-adapter clean` clears %s",
+		return fmt.Errorf("the %d MiB cache budget of this session is used up; `ilmek clean` clears %s",
 			maxTotalBytes>>20, filepath.Dir(c.root))
 	}
 	if err := writeAtomic(local, r, size); err != nil {
@@ -474,10 +474,10 @@ func preparePrivateDir(dir string) error {
 // fetch files fast. It never blocks and never fails loudly: until the agent
 // is up (a few hundred milliseconds into the session), and whenever it
 // can't be started, fetches simply go through the engine. Set
-// LSP_ADAPTER_NO_AGENT to any value to turn it off.
+// ILMEK_NO_AGENT to any value to turn it off.
 //
 // Starting it means running this very binary inside the container, under
-// the name lsp-adapter-agent-<hash of the binary>, via `exec -i`. The name
+// the name ilmek-agent-<hash of the binary>, via `exec -i`. The name
 // is content-addressed, so "is it already there" is just "does exec work":
 // try it; if not, copy the binary in once (`cp`, which needs nothing in the
 // container) and try again. Different versions never collide, and nothing
@@ -494,9 +494,9 @@ func (c *Cache) StartAgent() {
 // fetch waits a short while for it (defaultAgentWait) and then uses the
 // engine; later fetches never wait. A session that only works inside the
 // project - a linter, say - never starts an agent at all.
-// LSP_ADAPTER_NO_AGENT turns it off here too.
+// ILMEK_NO_AGENT turns it off here too.
 func (c *Cache) AgentOnDemand() {
-	if os.Getenv("LSP_ADAPTER_NO_AGENT") != "" {
+	if os.Getenv("ILMEK_NO_AGENT") != "" {
 		return
 	}
 	c.onDemand.Store(true)
@@ -524,7 +524,7 @@ func (c *Cache) agentForFetch() *agent.Client {
 
 // launchAgent starts the agent in the background, once.
 func (c *Cache) launchAgent() {
-	if os.Getenv("LSP_ADAPTER_NO_AGENT") != "" {
+	if os.Getenv("ILMEK_NO_AGENT") != "" {
 		return
 	}
 	c.startOnce.Do(func() {
@@ -536,7 +536,7 @@ func (c *Cache) launchAgent() {
 				// Fetching still works through the engine, just slower - but a
 				// feature whose point is speed must not turn itself off silently.
 				// stderr is the editor's log for this language server.
-				fmt.Fprintf(os.Stderr, "lsp-adapter: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
+				fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
 				return
 			}
 			trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))

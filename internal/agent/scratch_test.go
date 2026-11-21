@@ -106,12 +106,12 @@ func TestTheCopyIsNextToTheFileWithAPredictableName(t *testing.T) {
 }
 
 // The prefix is what a project lists in its .gitignore: it must match the
-// copies and never the project's own .lsp-adapter.toml.
+// copies and never the project's own .ilmek.toml.
 func TestThePrefixCanBeIgnoredWithoutIgnoringTheProjectFile(t *testing.T) {
 	pattern := ScratchPrefix + "*"
 	for name, want := range map[string]bool{
 		ScratchPrefix + strings.Repeat("a", 32) + "-main.go": true,
-		".lsp-adapter.toml": false, ".lsp-adapter": false, "main.go": false,
+		".ilmek.toml": false, ".ilmek": false, "main.go": false,
 	} {
 		if got, _ := path.Match(pattern, name); got != want {
 			t.Errorf("%q matches %q: %v, want %v", pattern, name, got, want)

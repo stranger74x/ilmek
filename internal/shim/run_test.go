@@ -11,7 +11,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"lsp-adapter/internal/config"
+	"ilmek/internal/config"
 )
 
 // What Run does with the project: these tests start Run as an editor would
@@ -53,7 +53,7 @@ func newRunWorld(t *testing.T) *runWorld {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	// The agent has tests of its own. Left on, it starts in the background and
 	// may still be at work in the temporary directory when the test ends.
-	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	t.Setenv("ILMEK_NO_AGENT", "1")
 	bin := filepath.Join(root, "podman")
 	if err := os.WriteFile(bin, []byte(tapPodmanScript), 0o755); err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestRunFolderWithoutAProjectFile(t *testing.T) {
 // editor's own folder decides.
 func TestRunIgnoresAnOldVariable(t *testing.T) {
 	w := newRunWorld(t)
-	t.Setenv("LSP_ADAPTER_PROJECT_ROOT", filepath.Join(w.root, "proj2"))
+	t.Setenv("ILMEK_PROJECT_ROOT", filepath.Join(w.root, "proj2"))
 	code, _, err := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
 	if err != nil || code != 0 || !strings.Contains(w.file(w.log), "-w /ws/proj box gopls") {
 		t.Fatalf("code %d, err %v, log %q", code, err, w.file(w.log))
@@ -323,14 +323,14 @@ func TestRunSaysWhenTheEngineIsNotInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rootCfg, []byte("oci_engine = \"no-such-engine-for-lsp-adapter\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(rootCfg, []byte("oci_engine = \"no-such-engine-for-ilmek\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, _, err := w.run(initialize(`{"rootUri":"` + w.uri("proj") + `"}`))
 	if code == 0 || err == nil {
 		t.Fatalf("code %d, err %v: want a failure", code, err)
 	}
-	if !strings.Contains(err.Error(), "no-such-engine-for-lsp-adapter") || !strings.Contains(err.Error(), "not installed") {
+	if !strings.Contains(err.Error(), "no-such-engine-for-ilmek") || !strings.Contains(err.Error(), "not installed") {
 		t.Errorf("the error does not say the engine is missing: %v", err)
 	}
 	if strings.Contains(err.Error(), "is not running") {

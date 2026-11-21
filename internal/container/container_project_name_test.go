@@ -30,7 +30,7 @@ func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
 		t.Run(tc.verb, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "podman")
-			script := "#!/bin/sh\necho \"argv: $*\" >> \"$OUTFILE\"\nenv | grep LSP_ADAPTER_ >> \"$OUTFILE\"\nexit 0\n"
+			script := "#!/bin/sh\necho \"argv: $*\" >> \"$OUTFILE\"\nenv | grep ILMEK_ >> \"$OUTFILE\"\nexit 0\n"
 			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -46,11 +46,11 @@ func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
 			}
 			for _, want := range []string{
 				"-f compose.yaml -f compose.git.yaml " + tc.wantSubcmd,
-				"LSP_ADAPTER_PROJECT_NAME=" + tc.wantProject,
-				"LSP_ADAPTER_CONTAINER_NAME=" + name,
-				"LSP_ADAPTER_PROJECT_ROOT=" + tc.root,
-				"LSP_ADAPTER_UID=" + strconv.Itoa(os.Getuid()),
-				"LSP_ADAPTER_GID=" + strconv.Itoa(os.Getgid()),
+				"ILMEK_PROJECT_NAME=" + tc.wantProject,
+				"ILMEK_CONTAINER_NAME=" + name,
+				"ILMEK_PROJECT_ROOT=" + tc.root,
+				"ILMEK_UID=" + strconv.Itoa(os.Getuid()),
+				"ILMEK_GID=" + strconv.Itoa(os.Getgid()),
 			} {
 				if !strings.Contains(string(got), want) {
 					t.Errorf("missing %q in:\n%s", want, got)

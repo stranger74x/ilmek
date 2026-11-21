@@ -43,11 +43,11 @@ func TestResolveSourcedLayersProjectOverUniversal(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "xdg")
 	t.Setenv("XDG_CONFIG_HOME", cfg)
-	if err := os.MkdirAll(filepath.Join(cfg, "lsp-adapter"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cfg, "ilmek"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	universal := "[universal]\nmount = \"/workspace/{name}\"\nlsps = [\"bash-language-server\", \"gopls\"]\n"
-	if err := os.WriteFile(filepath.Join(cfg, "lsp-adapter", "definitions.toml"), []byte(universal), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "ilmek", "definitions.toml"), []byte(universal), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	projectRoot := filepath.Join(dir, "proj")

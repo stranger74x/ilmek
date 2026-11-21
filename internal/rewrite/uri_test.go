@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/trace"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/trace"
 )
 
 func TestBodyToContainer(t *testing.T) {
@@ -90,16 +90,16 @@ func TestBodyRoundTripThroughMaterializedCache(t *testing.T) {
 	// into the cache and rewritten to that cache path for the editor; a
 	// later outgoing message referencing that exact cache path must
 	// resolve back to the original container-native /usr/... path.
-	m := pathmap.New("/home/user/proj", "/workspace", "/tmp/lsp-adapter-cache/mycontainer")
+	m := pathmap.New("/home/user/proj", "/workspace", "/tmp/ilmek-cache/mycontainer")
 	var materializedFor string
 	m.Materialize = func(containerPath string) (string, error) {
 		materializedFor = containerPath
-		return "/tmp/lsp-adapter-cache/mycontainer" + containerPath, nil
+		return "/tmp/ilmek-cache/mycontainer" + containerPath, nil
 	}
 
 	incoming := []byte(`{"uri":"file:///usr/include/stdio.h"}`)
 	toEditor := Body(incoming, m, ToHost)
-	wantToEditor := `{"uri":"file:///tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h"}`
+	wantToEditor := `{"uri":"file:///tmp/ilmek-cache/mycontainer/usr/include/stdio.h"}`
 	if string(toEditor) != wantToEditor {
 		t.Fatalf("incoming rewrite got %s, want %s", toEditor, wantToEditor)
 	}
@@ -110,7 +110,7 @@ func TestBodyRoundTripThroughMaterializedCache(t *testing.T) {
 	// Editor later references that exact cached file back to the LSP
 	// (e.g. hovering inside it) - must resolve to the real container path,
 	// NOT stay as a /tmp path the container knows nothing about.
-	outgoing := []byte(`{"uri":"file:///tmp/lsp-adapter-cache/mycontainer/usr/include/stdio.h"}`)
+	outgoing := []byte(`{"uri":"file:///tmp/ilmek-cache/mycontainer/usr/include/stdio.h"}`)
 	toContainer := Body(outgoing, m, ToContainer)
 	wantToContainer := `{"uri":"file:///usr/include/stdio.h"}`
 	if string(toContainer) != wantToContainer {

@@ -40,11 +40,11 @@ import (
 const (
 	// Hello is the first thing the agent writes. It identifies the
 	// protocol, and its version: bump it with any wire change.
-	Hello = "lsp-adapter-agent v3\n"
+	Hello = "ilmek-agent v3\n"
 
 	// NamePrefix is what the injected binary's file name starts with; main
 	// uses it to tell "run as the agent" from "run as a shim".
-	NamePrefix = "lsp-adapter-agent-"
+	NamePrefix = "ilmek-agent-"
 
 	// MaxFileBytes is the largest file the agent will send (and the shim
 	// will accept), and the most a command may be given or may print.

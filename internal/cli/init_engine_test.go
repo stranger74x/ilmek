@@ -10,7 +10,7 @@ import (
 // What init wrote, read back from the isolated config directory.
 func initFiles(t *testing.T, cfg string) (rootCfg, compose string) {
 	t.Helper()
-	dir := filepath.Join(cfg, "lsp-adapter")
+	dir := filepath.Join(cfg, "ilmek")
 	r, err := os.ReadFile(filepath.Join(dir, "config.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestInitWritesThePodmanFilesByDefault(t *testing.T) {
 	if !strings.Contains(rootCfg, `oci_engine = "podman"`) {
 		t.Errorf("config.toml: %q", rootCfg)
 	}
-	for _, want := range []string{`userns_mode: "keep-id"`, "in_pod: false", "/workspaces/${LSP_ADAPTER_PROJECT_NAME}"} {
+	for _, want := range []string{`userns_mode: "keep-id"`, "in_pod: false", "/workspaces/${ILMEK_PROJECT_NAME}"} {
 		if !strings.Contains(compose, want) {
 			t.Errorf("the podman compose file lacks %q", want)
 		}
@@ -50,7 +50,7 @@ func TestInitEngineDockerWritesTheDockerFiles(t *testing.T) {
 	if !strings.Contains(rootCfg, `oci_engine = "docker"`) {
 		t.Errorf("config.toml: %q", rootCfg)
 	}
-	for _, want := range []string{`user: "${LSP_ADAPTER_UID}:${LSP_ADAPTER_GID}"`, "/workspaces/${LSP_ADAPTER_PROJECT_NAME}"} {
+	for _, want := range []string{`user: "${ILMEK_UID}:${ILMEK_GID}"`, "/workspaces/${ILMEK_PROJECT_NAME}"} {
 		if !strings.Contains(compose, want) {
 			t.Errorf("the docker compose file lacks %q", want)
 		}
@@ -65,7 +65,7 @@ func TestInitEngineDockerWritesTheDockerFiles(t *testing.T) {
 // compose file is written for that engine.
 func TestInitFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	cfg := isolated(t)
-	dir := filepath.Join(cfg, "lsp-adapter")
+	dir := filepath.Join(cfg, "ilmek")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestInitFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	if code, _, errOut := runCLI(t, "init"); code != 0 {
 		t.Fatalf("init: code %d: %s", code, errOut)
 	}
-	if _, compose := initFiles(t, cfg); !strings.Contains(compose, "LSP_ADAPTER_UID") {
+	if _, compose := initFiles(t, cfg); !strings.Contains(compose, "ILMEK_UID") {
 		t.Error("the compose file is not the docker one")
 	}
 }

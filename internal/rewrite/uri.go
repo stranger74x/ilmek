@@ -27,10 +27,10 @@ package rewrite
 import (
 	"bytes"
 	"encoding/json"
-	"lsp-adapter/internal/trace"
+	"ilmek/internal/trace"
 	"strings"
 
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/pathmap"
 )
 
 // marker is what we scan for: an opening quote directly followed by the

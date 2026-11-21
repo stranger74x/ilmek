@@ -17,12 +17,12 @@ import (
 // A command that works on a file in place ("{file}") is given a temporary copy
 // of the text to format, next to the real file:
 //
-//	<dir of the file>/.lsp-adapter-tmp-<32 hex digits>-<name of the file>
+//	<dir of the file>/.ilmek-tmp-<32 hex digits>-<name of the file>
 //
 // Next to it, so that the command finds its configuration exactly as it would
 // for the real file (it walks up from the directory it is given); with the
 // name of the file at the end, so that the extension is kept; with a fixed
-// prefix, so that a project that uses lsp-adapter can list it in its
+// prefix, so that a project that uses ilmek can list it in its
 // .gitignore; with a random part, so that two formats of one file never meet.
 //
 // There is no fallback to another directory: where the copy cannot be made,
@@ -34,9 +34,9 @@ import (
 // next helper in that container removes it.
 
 // ScratchPrefix starts the name of every temporary copy. The dash after
-// "lsp-adapter" matters: a .gitignore line ".lsp-adapter-tmp-*" can never
-// match a project's .lsp-adapter.toml.
-const ScratchPrefix = ".lsp-adapter-tmp-"
+// "ilmek" matters: a .gitignore line ".ilmek-tmp-*" can never
+// match a project's .ilmek.toml.
+const ScratchPrefix = ".ilmek-tmp-"
 
 // maxFileName is what most file systems allow for one name.
 const maxFileName = 255
@@ -44,7 +44,7 @@ const maxFileName = 255
 // scratchRoot is where the helper lists the copies it has made, one marker
 // file per copy under a directory named for the helper's process id, holding
 // the copy's path. A var so that tests can use a directory of their own.
-var scratchRoot = filepath.Join(os.TempDir(), "lsp-adapter-scratch")
+var scratchRoot = filepath.Join(os.TempDir(), "ilmek-scratch")
 
 // createScratch writes data to a new temporary copy next to copyOf, the
 // absolute path of the file that is being formatted. release removes the copy;

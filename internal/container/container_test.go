@@ -75,7 +75,7 @@ func TestWrapStderrKeepsTheExitCode(t *testing.T) {
 // An engine program that is not there is its own kind of failure, for a bare
 // name that is not in the PATH and for a path to nothing.
 func TestAMissingEngineIsReportedAsSuch(t *testing.T) {
-	for _, bin := range []string{"no-such-engine-for-lsp-adapter", filepath.Join(t.TempDir(), "nothing")} {
+	for _, bin := range []string{"no-such-engine-for-ilmek", filepath.Join(t.TempDir(), "nothing")} {
 		e := New(bin)
 		if _, err := e.PID("ctr"); !errors.Is(err, ErrEngineMissing) || !strings.Contains(err.Error(), bin) {
 			t.Errorf("%q: PID: %v", bin, err)

@@ -110,7 +110,7 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 	}
 	for engine, composeFile := range map[string]string{"podman": "compose.yaml", "docker": "compose.docker.yaml"} {
 		out := dry("dev-up", "ENGINE="+engine)
-		build := strings.Index(out, engine+" build --label lsp-adapter.recipe=")
+		build := strings.Index(out, engine+" build --label ilmek.recipe=")
 		up := strings.Index(out, engine+" compose -f "+composeFile+" up -d")
 		if build < 0 || up < 0 || build > up {
 			t.Errorf("%s: dev-up must build the image, then start compose with %s:\n%s", engine, composeFile, out)
@@ -131,9 +131,9 @@ func TestGoCommandsRunInTheDevContainer(t *testing.T) {
 		t.Fatalf("make -n: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev env CGO_ENABLED=0 go build",
-		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev go vet ./...",
-		"podman exec -w /workspaces/lsp-adapter lsp-adapter-dev gofmt -l -w .",
+		"podman exec -w /workspaces/ilmek ilmek-dev env CGO_ENABLED=0 go build",
+		"podman exec -w /workspaces/ilmek ilmek-dev go vet ./...",
+		"podman exec -w /workspaces/ilmek ilmek-dev gofmt -l -w .",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
@@ -197,7 +197,7 @@ case "$1 $2" in
      if [ -n "$FAKE_FAIL" ]; then echo "STEP 3: the network is down" >&2; exit 1; fi
      case "$*" in
      *--target*) ;;
-     *) for a in "$@"; do case "$a" in lsp-adapter.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
+     *) for a in "$@"; do case "$a" in ilmek.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
         n=$(cat "$FAKE_STATE.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_STATE.n"; echo "sha256:image$n" > "$FAKE_STATE.id" ;;
      esac
      echo "STEP 1: lots of output"
@@ -223,13 +223,13 @@ esac
 	}
 
 	out, err := run()
-	if err != nil || builds() != 1 || !strings.Contains(out, "built localhost/lsp-adapter-dev:local") || strings.Contains(out, "STEP 1") {
+	if err != nil || builds() != 1 || !strings.Contains(out, "built localhost/ilmek-dev:local") || strings.Contains(out, "STEP 1") {
 		t.Fatalf("first build: err=%v builds=%d (want 1, with the build's output hidden):\n%s", err, builds(), out)
 	}
 	data, _ := os.ReadFile(calls)
-	for _, want := range []string{"build --target golangci-lint -t localhost/lsp-adapter-dev-stage-golangci-lint:build",
-		"build --target go-tools -t localhost/lsp-adapter-dev-stage-go-tools:build",
-		"rmi localhost/lsp-adapter-dev-stage-golangci-lint:build", "rmi localhost/lsp-adapter-dev-stage-go-tools:build"} {
+	for _, want := range []string{"build --target golangci-lint -t localhost/ilmek-dev-stage-golangci-lint:build",
+		"build --target go-tools -t localhost/ilmek-dev-stage-go-tools:build",
+		"rmi localhost/ilmek-dev-stage-golangci-lint:build", "rmi localhost/ilmek-dev-stage-go-tools:build"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("the calls lack %q:\n%s", want, data)
 		}

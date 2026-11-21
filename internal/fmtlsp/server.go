@@ -28,12 +28,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"lsp-adapter/internal/agent"
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/framing"
-	"lsp-adapter/internal/linediff"
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/trace"
+	"ilmek/internal/agent"
+	"ilmek/internal/config"
+	"ilmek/internal/framing"
+	"ilmek/internal/linediff"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/trace"
 )
 
 // Target is a container the formatters run in, and how to reach it.
@@ -175,7 +175,7 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 				trace.Logf("the editor closed its side")
 				return 0
 			}
-			fmt.Fprintf(stderr, "lsp-adapter format-lsp: reading from the editor: %v\n", err)
+			fmt.Fprintf(stderr, "ilmek format-lsp: reading from the editor: %v\n", err)
 			return 1
 		}
 		var m message
@@ -195,7 +195,7 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 			s.reply(m.ID, nil, &rpcError{codeInvalidRequest, "the server is shutting down"})
 		case m.Method == "initialize":
 			if err := s.initialize(m.Params); err != nil {
-				fmt.Fprintf(stderr, "lsp-adapter format-lsp: %v\n", err)
+				fmt.Fprintf(stderr, "ilmek format-lsp: %v\n", err)
 				s.reply(m.ID, nil, fail("%v", err))
 				continue
 			}
@@ -224,7 +224,7 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 
 // What the server can do: whole-file text sync, and formatting.
 const initializeResult = `{"capabilities":{"textDocumentSync":{"openClose":true,"change":1},` +
-	`"documentFormattingProvider":true},"serverInfo":{"name":"lsp-adapter format-lsp"}}`
+	`"documentFormattingProvider":true},"serverInfo":{"name":"ilmek format-lsp"}}`
 
 // initialize does what the editor's initialize request is for: learn what to
 // run, when that was left to it.
@@ -259,13 +259,13 @@ func (s *server) options() (Options, *rpcError) {
 func (s *server) reply(id json.RawMessage, result json.RawMessage, e *rpcError) {
 	body, err := json.Marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: e})
 	if err != nil {
-		fmt.Fprintf(stderr, "lsp-adapter format-lsp: %v\n", err)
+		fmt.Fprintf(stderr, "ilmek format-lsp: %v\n", err)
 		return
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	if err := framing.WriteMessage(s.out, body); err != nil {
-		fmt.Fprintf(stderr, "lsp-adapter format-lsp: writing to the editor: %v\n", err)
+		fmt.Fprintf(stderr, "ilmek format-lsp: writing to the editor: %v\n", err)
 	}
 }
 
@@ -400,7 +400,7 @@ func (s *server) startFormat(id, params json.RawMessage) {
 		}
 		if rerr != nil {
 			if rerr.Code != codeContentChanged && rerr.Code != codeCancelled {
-				fmt.Fprintf(stderr, "lsp-adapter format-lsp: %s\n", rerr.Message)
+				fmt.Fprintf(stderr, "ilmek format-lsp: %s\n", rerr.Message)
 			}
 			s.reply(id, nil, rerr)
 			return

@@ -84,13 +84,13 @@ func TestOnDemandFetchStillAnswersWhenItDoesNotWaitForTheAgent(t *testing.T) {
 
 func TestOnDemandAgentCanBeTurnedOff(t *testing.T) {
 	f, files, c := newAgentSetup(t)
-	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	t.Setenv("ILMEK_NO_AGENT", "1")
 	c.AgentOnDemand()
 	if _, err := c.EnsureLocal(writeHostFile(t, files, "x.h", "x")); err != nil {
 		t.Fatal(err)
 	}
 	if c.agent.Load() != nil || f.logCount(t, "exec") != 0 || f.logCount(t, "inject") != 0 {
-		t.Error("the agent was started although LSP_ADAPTER_NO_AGENT is set")
+		t.Error("the agent was started although ILMEK_NO_AGENT is set")
 	}
 }
 

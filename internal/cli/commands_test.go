@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/config"
+	"ilmek/internal/config"
 )
 
 // runCLI runs a command the way main does and returns its exit code and what
@@ -35,7 +35,7 @@ func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 // isolated points the config directory and the temp directory at fresh ones
-// and returns the config directory (the parent of lsp-adapter/).
+// and returns the config directory (the parent of ilmek/).
 func isolated(t *testing.T) string {
 	t.Helper()
 	cfg := t.TempDir()
@@ -87,7 +87,7 @@ func TestSyncRepairsLinksButNeverFiles(t *testing.T) {
 	self, _ := os.Executable()
 
 	os.Remove(stale)
-	if err := os.Symlink("/somewhere/old/lsp-adapter", stale); err != nil {
+	if err := os.Symlink("/somewhere/old/ilmek", stale); err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(file)
@@ -149,7 +149,7 @@ func TestSyncMakesTheOtherShimsAroundAFileInTheWay(t *testing.T) {
 	}
 }
 
-// A project's .lsp-adapter.toml can come from a repository you did not
+// A project's .ilmek.toml can come from a repository you did not
 // write. A program name that climbs out of the shims directory must stop
 // `sync` before it creates anything.
 func TestSyncRefusesNamesThatEscapeTheShimsDir(t *testing.T) {
@@ -175,7 +175,7 @@ func TestSyncRefusesNamesThatEscapeTheShimsDir(t *testing.T) {
 
 func TestCleanRemovesTheCacheAndIsRepeatable(t *testing.T) {
 	isolated(t)
-	cache := filepath.Join(os.TempDir(), "lsp-adapter-cache", "c1")
+	cache := filepath.Join(os.TempDir(), "ilmek-cache", "c1")
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		t.Fatal(err)
 	}

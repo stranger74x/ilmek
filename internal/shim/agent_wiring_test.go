@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/matcache"
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/container"
+	"ilmek/internal/matcache"
+	"ilmek/internal/pathmap"
 )
 
 // Where the in-container agent is started is wiring, and wiring is exactly
@@ -51,7 +51,7 @@ func wiringSetup(t *testing.T) (engine container.Engine, cache *matcache.Cache, 
 
 func agentAttempts(logFile string) int {
 	b, _ := os.ReadFile(logFile)
-	return strings.Count(string(b), "lsp-adapter-agent-")
+	return strings.Count(string(b), "ilmek-agent-")
 }
 
 func waitForAgentAttempt(logFile string, within time.Duration) bool {
@@ -110,11 +110,11 @@ func TestAnLSPSessionThatLeavesTheProjectStartsTheAgent(t *testing.T) {
 }
 
 func TestTheAgentCanBeSwitchedOff(t *testing.T) {
-	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	t.Setenv("ILMEK_NO_AGENT", "1")
 	engine, cache, logFile := wiringSetup(t)
 	runSession(t, "Content-Length: 2\r\n\r\n{}", cache, engine)
 	time.Sleep(500 * time.Millisecond)
 	if n := agentAttempts(logFile); n != 0 {
-		t.Fatalf("LSP_ADAPTER_NO_AGENT was ignored (%d attempts)", n)
+		t.Fatalf("ILMEK_NO_AGENT was ignored (%d attempts)", n)
 	}
 }

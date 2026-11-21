@@ -1,4 +1,4 @@
-module lsp-adapter-tools
+module ilmek-tools
 
 go 1.25.0
 

@@ -17,7 +17,7 @@ func projectWith(t *testing.T) string {
 		t.Fatal(err)
 	}
 	cfg := "[box]\nmount = \"/ws/{name}\"\nlsps = [\"gopls\"]\n"
-	if err := os.WriteFile(filepath.Join(proj, ".lsp-adapter.toml"), []byte(cfg), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, ".ilmek.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return proj

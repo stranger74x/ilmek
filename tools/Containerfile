@@ -1,4 +1,4 @@
-# The image of lsp-adapter's own dev container: Go, and the tools the Makefile
+# The image of ilmek's own dev container: Go, and the tools the Makefile
 # and the editor use (gopls, goimports, golangci-lint, golangci-lint-langserver,
 # govulncheck). The build context is this directory (tools/), so what is pinned
 # in the go.mod files here is exactly what gets built:
@@ -59,5 +59,5 @@ COPY --from=go-tools /usr/local/bin/ /usr/local/bin/
 # project, and leaves a stray .bash_history in it.
 ENV HOME=/tmp/developer-home \
     GOCACHE=/go/cache
-WORKDIR /workspaces/lsp-adapter
+WORKDIR /workspaces/ilmek
 CMD ["sleep", "infinity"]

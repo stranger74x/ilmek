@@ -1,4 +1,4 @@
-module lsp-adapter-tools-govulncheck
+module ilmek-tools-govulncheck
 
 go 1.26.0
 

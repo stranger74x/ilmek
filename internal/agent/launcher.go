@@ -19,7 +19,7 @@ import (
 const DefaultCopyTimeout = 10 * time.Second
 
 // Launcher starts the agent in a container: it runs this very binary
-// inside it, under the name lsp-adapter-agent-<hash of the binary>, with
+// inside it, under the name ilmek-agent-<hash of the binary>, with
 // `<engine> exec -i`. The name is content-addressed, so "is it already
 // there" is just "does exec work": try it; if not, copy the binary in once
 // (`cp`, which needs nothing in the container) and try again. Different

@@ -1,6 +1,6 @@
 package fmtlsp
 
-import "lsp-adapter/internal/linediff"
+import "ilmek/internal/linediff"
 
 // The LSP's text edit, as it goes over the wire.
 type position struct {

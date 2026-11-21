@@ -1,7 +1,7 @@
 # Design note: formatters as a language server, project root from `initialize`
 
 Status: implemented. Every step of the order of work in section 6 exists: the
-formatter LSP (`lsp-adapter format-lsp`, with `internal/fmtlsp` and
+formatter LSP (`ilmek format-lsp`, with `internal/fmtlsp` and
 `internal/linediff`), the project root from `initialize` (`internal/project`),
 the formatters in the config (`[container.format]`, with chains and `{file}`,
 in `internal/config`), the helper in the container that runs the commands
@@ -12,9 +12,11 @@ removal of command-line mode together with the project root variable (D2), and
 use with Helix. Where something is only a proposed default, or still has to be
 checked, it says so (see "Open questions").
 
-Working name: **lsp-shim**. The code still says `lsp-adapter`; the rename
-comes later as one mechanical patch (binary, shims directory, config and
-cache directories, `LSP_ADAPTER_*` variables, the agent prefix).
+Name: **ilmek** (Turkish for a stitch or a loop: it stitches the editor on
+the host to the tools in the container). It was `ilmek` while the design
+was worked out; the rename was one mechanical patch (binary, shims directory,
+config and cache directories, `ILMEK_*` variables, the project file, the agent
+prefix, the dev container).
 
 ## 1. Why
 
@@ -25,7 +27,7 @@ text on stdin and writes the result on stdout).
 The command-line way has a hole that cannot be fixed from inside the tool: a
 call carries no project information. Helix, for example, gives a formatter
 only the text on stdin. So the shim guesses the project from an environment
-variable set by `lsp-adapter run`. That guess is wrong as soon as one editor
+variable set by `ilmek run`. That guess is wrong as soon as one editor
 session touches two projects, and it is wrong silently, which breaks the
 "fail loudly" rule. Everything in the tool depends on knowing the project
 root, so this is its weakest point.
@@ -42,22 +44,22 @@ Debug adapters (DAP) stay out of scope, as the README already says.
 replays it), and finds the project like this:
 
 - start from the root the editor reports (`rootUri` or `workspaceFolders`);
-- search upward for the nearest directory that has a `.lsp-adapter.toml` or a
+- search upward for the nearest directory that has a `.ilmek.toml` or a
   `.git` (a file counts too: worktrees, submodules); that directory is the
   project root. The editor's root is a *language* root (for example the
   `go.mod` directory) and may be a subdirectory, so it is only the starting
   point. The nearest marker wins and nothing is merged: a monorepo has one
   file at its root, a submodule is a project of its own. A `.git` in the home
   directory or in `/` is not a marker (it would make the whole home directory
-  the root and `up` would mount it); a `.lsp-adapter.toml` anywhere is;
+  the root and `up` would mount it); a `.ilmek.toml` anywhere is;
 - no marker found: use the universal definitions, with the editor's root as the
   project root. `up` creates a project file there (D9);
 - several workspace folders that resolve to different routes, a null root, or
   a folder added later that resolves differently: a loud error, because one
   server process lives in one container;
-- the `LSP_ADAPTER_PROJECT_ROOT` variable was first kept as an optional
+- the `ILMEK_PROJECT_ROOT` variable was first kept as an optional
   override, and was then removed (see "Removing the variable" below);
-- `lsp-adapter run` stays as it is for now. Whether it goes away later is
+- `ilmek run` stays as it is for now. Whether it goes away later is
   open: the answer may just be "make your own shortcut", documented. Editors
   started in other ways (a Flatpak, a distrobox) are a reason not to hurry.
 
@@ -73,7 +75,7 @@ Choices made while building it (step 2), where the text above left room:
   at start, so the editor can show the message.
 
 Removing the variable (done together with step 5). The override looked
-harmless and was not. `lsp-adapter run` set it, and a set variable forced
+harmless and was not. `ilmek run` set it, and a set variable forced
 the project, so an editor started with `run` that opened a file of another
 repository hit the one-project-per-session limit again: the very thing D2
 was meant to remove. Its other users were command-line mode (no
@@ -236,7 +238,7 @@ setup is built against) can write any file in it. Overlay these read-only:
   run from any directory (`core.hooksPath`), which bypasses a read-only
   `.git/hooks`. Tested with git 2.43;
 - compose files and the scripts that start or sync the container;
-- the project's `.lsp-adapter.toml`: it decides what runs in which container;
+- the project's `.ilmek.toml`: it decides what runs in which container;
 - editor project settings (`.helix/`, `.vscode/`, `.zed/`) and `.envrc`,
   where used. They can define commands the editor or shell runs on the host
   (to verify per editor).
@@ -245,7 +247,7 @@ Overlays apply only inside the container; the host edits these files freely.
 
 A read-only project as a whole is not workable: source-changing tools
 (`go mod tidy`, generators, formatters run by hand), build outputs the host
-needs (`make build` writes `./lsp-adapter`), and tools that write into the
+needs (`make build` writes `./ilmek`), and tools that write into the
 project (Rust `target/`, Node `node_modules`, Python caches, clangd's index).
 The template that `init` writes takes only the first, cheapest part of this:
 `.git` read-only, project read-write. It lives in a second compose file that
@@ -260,7 +262,7 @@ So the layers are:
 3. commands that change source or produce host-visible output run on purpose
    in a second, on-demand service with the same image and a writable mount.
 
-lsp-shim works with any of this. It recommends the layout in `SECURITY.md`
+ilmek works with any of this. It recommends the layout in `SECURITY.md`
 (written: threat model, limits, recommendations), and `up` may later print or
 generate the overlay lines. No trust database is planned.
 
@@ -296,8 +298,8 @@ config is an idea for later.
 find the project with the same rule as the shim (D2), starting from `--project`
 or the current directory, so a command run in a subdirectory and the editor
 agree on the project and so on the container's name. A project with a `.git`
-or a `.lsp-adapter.toml` needs nothing more, and `up` writes nothing. Only for
-a directory with no marker at all, `up` writes a `.lsp-adapter.toml` after the
+or a `.ilmek.toml` needs nothing more, and `up` writes nothing. Only for
+a directory with no marker at all, `up` writes a `.ilmek.toml` after the
 container started (a failed `up` leaves nothing behind), never over an existing
 file. It holds only a comment, whose first line is a marker: an empty project
 file means "the universal definitions apply here". `down` deletes the file only
@@ -338,9 +340,9 @@ the real file, without a word. The copy is therefore a hidden file **next to the
 real one**, which is also what conform.nvim does for formatters without a stdin
 mode (its default name is `.conform.$RANDOM.$FILENAME`).
 
-- Name: `.lsp-adapter-tmp-<32 hex digits>-<name of the file>`. A fixed prefix
-  so that a project that uses the tool can list `.lsp-adapter-tmp-*` in its
-  `.gitignore` (the dash keeps it from matching `.lsp-adapter.toml`); a random
+- Name: `.ilmek-tmp-<32 hex digits>-<name of the file>`. A fixed prefix
+  so that a project that uses the tool can list `.ilmek-tmp-*` in its
+  `.gitignore` (the dash keeps it from matching `.ilmek.toml`); a random
   part so that concurrent formats of one file never meet; the file's own name
   last so the extension is kept. Not kept: an exact name, so rules keyed on
   `Dockerfile` or `Makefile` do not match, which is documented.
@@ -403,8 +405,8 @@ Still open:
   not);
 - whether anyone still runs a non-formatter command-line tool through shims
   (likely not);
-- the final name (working name `lsp-shim`, and the rename happens before
-  publishing) and whether `run` goes away later.
+- whether `run` goes away later: decided, it stays (it is the only way to
+  need no editor configuration at all).
 
 ## 6. Order of work
 

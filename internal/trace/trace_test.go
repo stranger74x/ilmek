@@ -8,7 +8,7 @@ import (
 func TestLogfIsSilentUnlessOn(t *testing.T) {
 	var buf bytes.Buffer
 	oldOn, oldOut := On, Out
-	t.Cleanup(func() { On, Out = oldOn, oldOut; SetName("lsp-adapter") })
+	t.Cleanup(func() { On, Out = oldOn, oldOut; SetName("ilmek") })
 	Out = &buf
 
 	On = false
@@ -20,7 +20,7 @@ func TestLogfIsSilentUnlessOn(t *testing.T) {
 	On = true
 	SetName("gopls")
 	Logf("fetched %d files", 3)
-	if got, want := buf.String(), "lsp-adapter[gopls] debug: fetched 3 files\n"; got != want {
+	if got, want := buf.String(), "ilmek[gopls] debug: fetched 3 files\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

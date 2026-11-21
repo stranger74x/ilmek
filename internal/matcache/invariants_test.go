@@ -51,7 +51,7 @@ func cacheTreeProblems(top string) []string {
 				break
 			}
 		}
-		if strings.HasPrefix(name, ".lsp-adapter-part-") {
+		if strings.HasPrefix(name, ".ilmek-part-") {
 			problems = append(problems, fmt.Sprintf("%q is a leftover temporary file", rel))
 		}
 
@@ -90,7 +90,7 @@ func writesOutsideCache(scratch string) []string {
 	}
 	tmp, _ := os.ReadDir(filepath.Join(scratch, "tmp"))
 	for _, e := range tmp {
-		if e.Name() != "lsp-adapter-cache" {
+		if e.Name() != "ilmek-cache" {
 			extra = append(extra, "tmp/"+e.Name())
 		}
 	}
@@ -114,7 +114,7 @@ func checkInvariantsAtEnd(t *testing.T, scratch string) {
 		if _, skip := exemptions.Load(t.Name()); skip {
 			return
 		}
-		top := filepath.Join(scratch, "tmp", "lsp-adapter-cache")
+		top := filepath.Join(scratch, "tmp", "ilmek-cache")
 		for _, p := range cacheTreeProblems(top) {
 			t.Errorf("cache invariant violated: %s", p)
 		}
@@ -142,7 +142,7 @@ func TestInvariantCheckerCatchesWhatItIsFor(t *testing.T) {
 		"empty directory": func(top string) { must(os.MkdirAll(filepath.Join(top, "c", "empty"), 0o700)) },
 		"leftover temp file": func(top string) {
 			must(os.MkdirAll(filepath.Join(top, "c"), 0o700))
-			must(os.WriteFile(filepath.Join(top, "c", ".lsp-adapter-part-123"), []byte("x"), 0o644))
+			must(os.WriteFile(filepath.Join(top, "c", ".ilmek-part-123"), []byte("x"), 0o644))
 		},
 		"world-readable directory": func(top string) {
 			must(os.MkdirAll(filepath.Join(top, "c"), 0o755))
@@ -160,14 +160,14 @@ func TestInvariantCheckerCatchesWhatItIsFor(t *testing.T) {
 		},
 	}
 	for name, setup := range cases {
-		top := filepath.Join(t.TempDir(), "lsp-adapter-cache")
+		top := filepath.Join(t.TempDir(), "ilmek-cache")
 		must(os.MkdirAll(top, 0o700))
 		setup(top)
 		if len(cacheTreeProblems(top)) == 0 {
 			t.Errorf("%s: not noticed", name)
 		}
 	}
-	good := filepath.Join(t.TempDir(), "lsp-adapter-cache")
+	good := filepath.Join(t.TempDir(), "ilmek-cache")
 	must(os.MkdirAll(filepath.Join(good, "c", "usr"), 0o700))
 	must(os.WriteFile(filepath.Join(good, "c", "usr", "f.h"), []byte("x"), 0o644))
 	if p := cacheTreeProblems(good); len(p) != 0 {

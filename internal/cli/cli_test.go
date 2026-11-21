@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/config"
+	"ilmek/internal/config"
 )
 
 func TestParseProjectFlag(t *testing.T) {
@@ -97,10 +97,10 @@ func TestNoArgs(t *testing.T) {
 }
 
 func statusFixture() statusInput {
-	const self = "/bin/lsp-adapter"
+	const self = "/bin/ilmek"
 	links := map[string]string{
 		"/shims/gopls": self,
-		"/shims/bash":  "/old/place/lsp-adapter",
+		"/shims/bash":  "/old/place/ilmek",
 		// no link for taplo
 	}
 	return statusInput{
@@ -172,7 +172,7 @@ func TestPrintStatusDefaultListsOnlyProjectRoutes(t *testing.T) {
 	if _, listed := rows["bash"]; listed {
 		t.Errorf("universal route listed without --all:\n%s", out)
 	}
-	if !strings.Contains(out, "+ 2 universal route(s) (--all to list); 2 shim(s) missing or stale - run `lsp-adapter sync`") {
+	if !strings.Contains(out, "+ 2 universal route(s) (--all to list); 2 shim(s) missing or stale - run `ilmek sync`") {
 		t.Errorf("missing or wrong universal summary line:\n%s", out)
 	}
 }
@@ -251,13 +251,13 @@ func TestPrintStatusNoRoutesAtAll(t *testing.T) {
 }
 
 func TestVersionStringShape(t *testing.T) {
-	if v := versionString(); !strings.HasPrefix(v, "lsp-adapter ") {
+	if v := versionString(); !strings.HasPrefix(v, "ilmek ") {
 		t.Errorf("versionString() = %q", v)
 	}
 }
 
 func TestEditorEnv(t *testing.T) {
-	const shims = "/home/u/.config/lsp-adapter/shims"
+	const shims = "/home/u/.config/ilmek/shims"
 	tests := []struct {
 		name string
 		env  []string
@@ -290,8 +290,8 @@ func TestEditorEnv(t *testing.T) {
 		},
 		{
 			"leaves other variables alone, including an old project variable",
-			[]string{"LSP_ADAPTER_PROJECT_ROOT=/old", "PATH=/bin"},
-			[]string{"LSP_ADAPTER_PROJECT_ROOT=/old", "PATH=" + shims + ":/bin"},
+			[]string{"ILMEK_PROJECT_ROOT=/old", "PATH=/bin"},
+			[]string{"ILMEK_PROJECT_ROOT=/old", "PATH=" + shims + ":/bin"},
 		},
 	}
 	for _, tt := range tests {
@@ -312,13 +312,13 @@ func TestRunNoLongerTakesProject(t *testing.T) {
 			t.Errorf("run %q: err %v", args, err)
 		}
 	}
-	if err := cmdRun(nil); err == nil || !strings.Contains(err.Error(), "usage: lsp-adapter run") {
+	if err := cmdRun(nil); err == nil || !strings.Contains(err.Error(), "usage: ilmek run") {
 		t.Errorf("no editor: err %v", err)
 	}
 }
 
 func TestHelpGoesToStdout(t *testing.T) {
-	// `lsp-adapter help | grep run` must work, so asked-for help is on
+	// `ilmek help | grep run` must work, so asked-for help is on
 	// stdout; a mistake (no command, unknown command) stays on stderr.
 	capture := func(f **os.File, run func() int) (string, int) {
 		t.Helper()
@@ -337,7 +337,7 @@ func TestHelpGoesToStdout(t *testing.T) {
 	}
 
 	out, code := capture(&os.Stdout, func() int { return Run([]string{"help"}) })
-	if code != 0 || !strings.Contains(out, "lsp-adapter run") {
+	if code != 0 || !strings.Contains(out, "ilmek run") {
 		t.Errorf("help: code %d, stdout %q", code, out)
 	}
 	for _, args := range [][]string{nil, {"nonsense"}} {
@@ -374,7 +374,7 @@ func TestStampedVersionWins(t *testing.T) {
 	old := stampedVersion
 	t.Cleanup(func() { stampedVersion = old })
 	stampedVersion = "v1.2.3"
-	if v := versionString(); !strings.HasPrefix(v, "lsp-adapter v1.2.3 (") {
+	if v := versionString(); !strings.HasPrefix(v, "ilmek v1.2.3 (") {
 		t.Errorf("versionString() = %q", v)
 	}
 }
@@ -437,7 +437,7 @@ func TestPrintStatusSaysWhenThereAreNoFormatters(t *testing.T) {
 // are still shown: status is where you look for what is wrong.
 func TestPrintStatusShowsAFormatterConfigError(t *testing.T) {
 	in := statusFixture()
-	in.FormatErr = errors.New("/home/u/proj/.lsp-adapter.toml: [proj-dev.format]: pattern \"*.go\" is written twice")
+	in.FormatErr = errors.New("/home/u/proj/.ilmek.toml: [proj-dev.format]: pattern \"*.go\" is written twice")
 	var buf bytes.Buffer
 	if err := printStatus(&buf, in); err != nil {
 		t.Fatal(err)

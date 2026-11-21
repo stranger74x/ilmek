@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/rewrite"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/rewrite"
 )
 
 // Realistic language-server output, pushed through the real pipeline

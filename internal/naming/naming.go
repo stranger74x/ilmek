@@ -2,7 +2,7 @@
 // for the per-project "universal" LSP container from a project's host root
 // path. This exists because cwd cannot be trusted at LSP-launch time (an
 // editor's file picker can change its process cwd after startup), so both
-// `lsp-adapter up`/`down` and the shim's routing lookup must arrive at the
+// `ilmek up`/`down` and the shim's routing lookup must arrive at the
 // exact same name from nothing but the project root path - no shared state,
 // no registry file, no cwd.
 package naming

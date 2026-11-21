@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"lsp-adapter/internal/agent"
+	"ilmek/internal/agent"
 )
 
 // A container's formatters, next to its routes:

@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strings"
 
-	"lsp-adapter/internal/agent"
+	"ilmek/internal/agent"
 )
 
 // ProjectConfigFile is the filename looked for at a project root.
-const ProjectConfigFile = ".lsp-adapter.toml"
+const ProjectConfigFile = ".ilmek.toml"
 
 // UniversalKeyword is the special "container" value meaning: use the
 // per-project universal container (name derived deterministically from the
@@ -21,7 +21,7 @@ const ProjectConfigFile = ".lsp-adapter.toml"
 const UniversalKeyword = "universal"
 
 // SelfName is the name the binary answers to as the CLI (see main).
-const SelfName = "lsp-adapter"
+const SelfName = "ilmek"
 
 // checkKeys fails on any key in section that is not one of allowed. A
 // misspelled key ("moutn") would otherwise be ignored without a word, and
@@ -96,7 +96,7 @@ func editDistance(a, b string) int {
 }
 
 // checkBinaryName rejects names that cannot be a shim. The name becomes a
-// file in the shims directory, and a project's .lsp-adapter.toml may come
+// file in the shims directory, and a project's .ilmek.toml may come
 // from a repository that is not yours: "../../.local/bin/git" must not
 // make `sync` plant a link outside that directory. A shim also can only be
 // reached by its plain file name, and two names are taken by the binary
@@ -106,7 +106,7 @@ func checkBinaryName(name string) error {
 	case name == "" || name == "." || name == "..", strings.ContainsAny(name, "/\x00"):
 		return fmt.Errorf("%q is not a usable program name (no empty names, no \"/\")", name)
 	case name == SelfName, strings.HasPrefix(name, agent.NamePrefix):
-		return fmt.Errorf("%q is reserved for lsp-adapter itself", name)
+		return fmt.Errorf("%q is reserved for ilmek itself", name)
 	}
 	return nil
 }
@@ -163,24 +163,24 @@ func (r Route) ResolveMount(projectRoot string) string {
 	return strings.ReplaceAll(r.Mount, "{name}", filepath.Base(filepath.Clean(projectRoot)))
 }
 
-// Root holds the top-level ~/.config/lsp-adapter/config.toml settings.
+// Root holds the top-level ~/.config/ilmek/config.toml settings.
 type Root struct {
 	OCIEngine string // "podman" (default) or "docker"
 }
 
-// Dir returns ~/.config/lsp-adapter (respecting XDG_CONFIG_HOME).
+// Dir returns ~/.config/ilmek (respecting XDG_CONFIG_HOME).
 func Dir() (string, error) {
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "lsp-adapter"), nil
+		return filepath.Join(xdg, "ilmek"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "lsp-adapter"), nil
+	return filepath.Join(home, ".config", "ilmek"), nil
 }
 
-// inDir is the path of name inside ~/.config/lsp-adapter.
+// inDir is the path of name inside ~/.config/ilmek.
 func inDir(name string) (string, error) {
 	d, err := Dir()
 	if err != nil {
@@ -189,20 +189,20 @@ func inDir(name string) (string, error) {
 	return filepath.Join(d, name), nil
 }
 
-// ShimsDir returns ~/.config/lsp-adapter/shims.
+// ShimsDir returns ~/.config/ilmek/shims.
 func ShimsDir() (string, error) { return inDir("shims") }
 
-// RootConfigPath returns ~/.config/lsp-adapter/config.toml.
+// RootConfigPath returns ~/.config/ilmek/config.toml.
 func RootConfigPath() (string, error) { return inDir("config.toml") }
 
-// DefinitionsPath returns ~/.config/lsp-adapter/definitions.toml (the
+// DefinitionsPath returns ~/.config/ilmek/definitions.toml (the
 // universal, machine-wide LSP routing table).
 func DefinitionsPath() (string, error) { return inDir("definitions.toml") }
 
-// UniversalComposePath returns ~/.config/lsp-adapter/universal-compose.yaml.
+// UniversalComposePath returns ~/.config/ilmek/universal-compose.yaml.
 func UniversalComposePath() (string, error) { return inDir("universal-compose.yaml") }
 
-// UniversalGitComposePath returns ~/.config/lsp-adapter/universal-compose.git.yaml:
+// UniversalGitComposePath returns ~/.config/ilmek/universal-compose.git.yaml:
 // the small second compose file that up/down add only for a project that has
 // a .git.
 func UniversalGitComposePath() (string, error) { return inDir("universal-compose.git.yaml") }
@@ -380,7 +380,7 @@ func loadRoutes(path string) (map[string]Route, error) {
 	return routesFromDoc(doc)
 }
 
-// LoadUniversal loads ~/.config/lsp-adapter/definitions.toml (empty table
+// LoadUniversal loads ~/.config/ilmek/definitions.toml (empty table
 // if there is none).
 func LoadUniversal() (map[string]Route, error) {
 	path, err := DefinitionsPath()
@@ -390,7 +390,7 @@ func LoadUniversal() (map[string]Route, error) {
 	return loadRoutes(path)
 }
 
-// LoadProject loads <projectRoot>/.lsp-adapter.toml (empty table if there
+// LoadProject loads <projectRoot>/.ilmek.toml (empty table if there
 // is none: the project then relies purely on the universal definitions).
 func LoadProject(projectRoot string) (map[string]Route, error) {
 	return loadRoutes(filepath.Join(projectRoot, ProjectConfigFile))
@@ -398,12 +398,12 @@ func LoadProject(projectRoot string) (map[string]Route, error) {
 
 // Where a resolved route was defined.
 const (
-	SourceProject   = "project"   // <projectRoot>/.lsp-adapter.toml
-	SourceUniversal = "universal" // ~/.config/lsp-adapter/definitions.toml
+	SourceProject   = "project"   // <projectRoot>/.ilmek.toml
+	SourceUniversal = "universal" // ~/.config/ilmek/definitions.toml
 )
 
 // SourcedRoute is a Route together with its binary name and which table
-// it came from - what `lsp-adapter status` needs to show, and what
+// it came from - what `ilmek status` needs to show, and what
 // Resolve flattens into a plain lookup map.
 type SourcedRoute struct {
 	Name   string

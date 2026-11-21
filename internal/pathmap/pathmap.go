@@ -5,7 +5,7 @@
 //	C = in-container project root, i.e. what the project dir is bind-mounted
 //	    to inside the container (e.g. /workspace)
 //	R = the local cache root for files outside the project (e.g.
-//	    /tmp/lsp-adapter-cache/<container-name>) - see Mapper.Materialize
+//	    /tmp/ilmek-cache/<container-name>) - see Mapper.Materialize
 //
 // Outgoing (editor -> LSP, i.e. paths the host editor sends into the
 // container):

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/framing"
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/config"
+	"ilmek/internal/framing"
+	"ilmek/internal/pathmap"
 )
 
 // reply is a message the server sent.

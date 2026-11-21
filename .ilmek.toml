@@ -1,6 +1,6 @@
-# lsp-adapter's own routing config - routes to the container defined in
+# ilmek's own routing config - routes to the container defined in
 # this repo's compose.yaml. See that file's comments for how it's
 # started/pinned.
-[lsp-adapter-dev]
-mount = "/workspaces/lsp-adapter"
+[ilmek-dev]
+mount = "/workspaces/ilmek"
 lsps = ["gopls", "golangci-lint-langserver"]

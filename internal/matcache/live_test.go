@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/rewrite"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/rewrite"
 )
 
 // Live tests: the real code against a real engine and a real running
 // container, instead of the stand-ins the other tests use. They are skipped
-// unless LSP_ADAPTER_LIVE_CONTAINER is set, so a normal `go test` never
+// unless ILMEK_LIVE_CONTAINER is set, so a normal `go test` never
 // touches your containers. Run them with one command (the grep keeps the
 // output short; "live:" lines carry the measurements):
 //
@@ -24,11 +24,11 @@ import (
 //	make test-live TARGET=<container>   (against another one)
 //
 // The engine is on the host and Go only in the dev container, so the command
-// builds a static ./live.test and the ./lsp-adapter it injects there, through
+// builds a static ./live.test and the ./ilmek it injects there, through
 // the engine, and then runs them on the host. One way to run them, whatever
 // Go the host has (none is needed).
 //
-// Optional: LSP_ADAPTER_LIVE_ENGINE (default podman) and LSP_ADAPTER_LIVE_DIR
+// Optional: ILMEK_LIVE_ENGINE (default podman) and ILMEK_LIVE_DIR
 // (a directory inside the container whose files are fetched; default
 // /usr/local/go/src/os, the standard-library package that used to take
 // seconds).
@@ -61,12 +61,12 @@ func engineOut(t *testing.T, engine string, args ...string) string {
 // liveTarget is the engine and container the live tests run against.
 func liveTarget(t *testing.T) (engine, ctr string) {
 	t.Helper()
-	ctr = os.Getenv("LSP_ADAPTER_LIVE_CONTAINER")
+	ctr = os.Getenv("ILMEK_LIVE_CONTAINER")
 	if ctr == "" {
-		t.Skip("set LSP_ADAPTER_LIVE_CONTAINER=<a running container> to test against a real engine")
+		t.Skip("set ILMEK_LIVE_CONTAINER=<a running container> to test against a real engine")
 	}
 	engine = "podman"
-	if e := os.Getenv("LSP_ADAPTER_LIVE_ENGINE"); e != "" {
+	if e := os.Getenv("ILMEK_LIVE_ENGINE"); e != "" {
 		engine = e
 	}
 	return engine, ctr
@@ -76,7 +76,7 @@ func newLive(t *testing.T) *live {
 	t.Helper()
 	engine, ctr := liveTarget(t)
 	l := &live{engine: engine, ctr: ctr, dir: "/usr/local/go/src/os", want: map[string]string{}}
-	if d := os.Getenv("LSP_ADAPTER_LIVE_DIR"); d != "" {
+	if d := os.Getenv("ILMEK_LIVE_DIR"); d != "" {
 		l.dir = d
 	}
 
@@ -100,7 +100,7 @@ func newLive(t *testing.T) *live {
 		l.files = l.files[:60]
 	}
 	if len(l.files) == 0 {
-		t.Fatalf("no files found in %s:%s (set LSP_ADAPTER_LIVE_DIR to a directory that exists there)", ctr, l.dir)
+		t.Fatalf("no files found in %s:%s (set ILMEK_LIVE_DIR to a directory that exists there)", ctr, l.dir)
 	}
 	for _, p := range l.files {
 		l.want[p] = engineOut(t, l.engine, "exec", ctr, "cat", p)
@@ -164,19 +164,19 @@ func TestLiveEnginePath(t *testing.T) {
 // one `make test-live` built, so the test runs on the actual artifact.
 func shippedBinary(t *testing.T) string {
 	t.Helper()
-	bin := os.Getenv("LSP_ADAPTER_LIVE_BIN")
+	bin := os.Getenv("ILMEK_LIVE_BIN")
 	if bin == "" {
-		t.Fatal("set LSP_ADAPTER_LIVE_BIN to the built lsp-adapter (`make test-live` builds it and passes it on)")
+		t.Fatal("set ILMEK_LIVE_BIN to the built ilmek (`make test-live` builds it and passes it on)")
 	}
 	if _, err := os.Stat(bin); err != nil {
-		t.Fatalf("LSP_ADAPTER_LIVE_BIN: %v", err)
+		t.Fatalf("ILMEK_LIVE_BIN: %v", err)
 	}
 	return bin
 }
 
 func agentVisibleInTop(engine, ctr string) bool {
 	out, err := exec.Command(engine, "top", ctr).Output()
-	return err == nil && strings.Contains(string(out), "lsp-adapter-agent-")
+	return err == nil && strings.Contains(string(out), "ilmek-agent-")
 }
 
 func TestLiveAgent(t *testing.T) {
@@ -240,7 +240,7 @@ func TestLiveAgent(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		if agentVisibleInTop(l.engine, l.ctr) {
-			t.Errorf("live: the agent is still running in %s after Close (`%s top %s | grep lsp-adapter-agent`)", l.ctr, l.engine, l.ctr)
+			t.Errorf("live: the agent is still running in %s after Close (`%s top %s | grep ilmek-agent`)", l.ctr, l.engine, l.ctr)
 		} else {
 			t.Logf("live: the agent is gone after Close")
 		}

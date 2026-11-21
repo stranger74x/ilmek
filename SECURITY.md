@@ -1,6 +1,6 @@
 # Security
 
-lsp-adapter runs your language servers and formatters in containers, so that
+ilmek runs your language servers and formatters in containers, so that
 the packages they pull in never run on your host. This file says what it
 protects, what it does not, and what we recommend you do yourself.
 
@@ -12,10 +12,10 @@ steal. A determined attacker with a container escape is out of scope.
 
 A tool or dependency **inside a container turns hostile**: a compromised
 package, a language server that was updated with something nasty. From
-lsp-adapter's side, **everything the container says is untrusted**: the paths,
+ilmek's side, **everything the container says is untrusted**: the paths,
 the file contents, the protocol messages.
 
-## What lsp-adapter does about it
+## What ilmek does about it
 
 - **The container only sees your project.** The template `init` writes mounts
   the project and nothing else: no home directory, no SSH keys or agent, no
@@ -36,15 +36,15 @@ the file contents, the protocol messages.
 - **The in-container helper is not trusted either.** The container can replace
   it, so the shim bounds every wait and checks every answer. See "Fast
   fetching of out-of-project files" in the README.
-- **A project's `.lsp-adapter.toml` is checked.** A repository you did not
+- **A project's `.ilmek.toml` is checked.** A repository you did not
   write may contain one. Program names in it become files in your shims
-  directory, so a name with a `/`, or the name `lsp-adapter` itself, is
+  directory, so a name with a `/`, or the name `ilmek` itself, is
   refused.
 - **Your home directory is never made a project by accident.** A `.git` in
   it is not a project marker (a stray `git init` or a dotfiles repository would
-  otherwise make your whole home the project), and `lsp-adapter up` refuses to
+  otherwise make your whole home the project), and `ilmek up` refuses to
   use your home directory or `/` when nothing marks it, because `up` would mount
-  it into a container. A `.lsp-adapter.toml` you write there yourself is
+  it into a container. A `.ilmek.toml` you write there yourself is
   respected.
 
 ## What it does not protect against
@@ -57,7 +57,7 @@ Please read this part. It is the honest limit of the design.
   and some of those files are run later, by you or your editor, **on the
   host**, or can make your editor or shell run something: build scripts, a
   `Makefile`, `.envrc`, editor settings (`.helix/`, `.vscode/`, `.zed/`),
-  compose files, and `.lsp-adapter.toml` itself. Because `.git` is read-only,
+  compose files, and `.ilmek.toml` itself. Because `.git` is read-only,
   the container cannot hide its changes from `git status` and `git diff` on
   the host. If something looked wrong during a session, **read them before you
   build or run anything.**
@@ -78,7 +78,7 @@ Please read this part. It is the honest limit of the design.
 
 ## What we recommend for your own project container
 
-This is a recommendation, not a rule. lsp-adapter does not care how your
+This is a recommendation, not a rule. ilmek does not care how your
 containers are made, and the universal container only takes the `.git` line
 above. For a project's own container (its `compose.yaml`):
 
@@ -90,13 +90,13 @@ above. For a project's own container (its `compose.yaml`):
    engine can).
 3. **Mount the files that decide how the container starts as read-only, on top
    of the project mount**: the compose file, the Containerfile and any scripts that
-   start the container, `.lsp-adapter.toml`, `.envrc`, the editor settings directories
+   start the container, `.ilmek.toml`, `.envrc`, the editor settings directories
    you use, and the whole `.git` (not just `.git/hooks`: a writable
    `.git/config` can point `core.hooksPath` somewhere else). Only list files
    that exist: a mount of a missing path fails to start, or the engine creates
    it empty in your project. This repository's own `compose.yaml` is an
    example of the pattern: it protects its compose file, its Containerfile, the
-   `Makefile`, `.lsp-adapter.toml` and the whole `.git`.
-4. **Read the `.lsp-adapter.toml` of a repository you did not write** before
-   you run `lsp-adapter sync` or open it in the editor. It decides which
+   `Makefile`, `.ilmek.toml` and the whole `.git`.
+4. **Read the `.ilmek.toml` of a repository you did not write** before
+   you run `ilmek sync` or open it in the editor. It decides which
    program runs in which container.

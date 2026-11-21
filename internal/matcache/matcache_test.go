@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/agent"
+	"ilmek/internal/agent"
 )
 
 // The agent is this very binary run under another name; here that binary is
@@ -185,7 +185,7 @@ func TestEnsureLocalIsCachedAcrossCalls(t *testing.T) {
 	}
 }
 
-// `lsp-adapter clean` (or anything else that empties /tmp) can run while an
+// `ilmek clean` (or anything else that empties /tmp) can run while an
 // editor session lives on. The session must not keep handing out the path
 // of a copy that is gone: the editor would be sent to a file that does not
 // exist, for as long as the session lasts.
@@ -522,11 +522,11 @@ func TestEngineIsUsedWhenTheAgentCannotBeInjected(t *testing.T) {
 
 func TestAgentCanBeTurnedOff(t *testing.T) {
 	f, _, c := newAgentSetup(t)
-	t.Setenv("LSP_ADAPTER_NO_AGENT", "1")
+	t.Setenv("ILMEK_NO_AGENT", "1")
 	c.StartAgent()
 	time.Sleep(100 * time.Millisecond)
 	if c.agent.Load() != nil || f.logCount(t, "exec") != 0 || f.logCount(t, "inject") != 0 {
-		t.Error("the agent was started although LSP_ADAPTER_NO_AGENT is set")
+		t.Error("the agent was started although ILMEK_NO_AGENT is set")
 	}
 }
 

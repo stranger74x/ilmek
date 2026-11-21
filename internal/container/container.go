@@ -43,7 +43,7 @@ func New(bin string) Engine {
 
 // PID returns the top-level PID of the given running container, as seen
 // from the host PID namespace. Used only to check whether a container is
-// running (see IsRunning) and for `lsp-adapter status`.
+// running (see IsRunning) and for `ilmek status`.
 func (e Engine) PID(containerName string) (int, error) {
 	out, err := exec.Command(e.Bin, "inspect", "--format", "{{.State.Pid}}", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
 	if err != nil {
@@ -72,9 +72,9 @@ func (e Engine) IsRunning(containerName string) bool {
 // composeBin returns the argv prefix for a compose invocation, preferring the
 // engine's own built-in compose subcommand ("podman compose") which is
 // what modern podman ships; callers needing podman-compose specifically can
-// set LSP_ADAPTER_COMPOSE_BIN.
+// set ILMEK_COMPOSE_BIN.
 func (e Engine) composeBin() []string {
-	if v := os.Getenv("LSP_ADAPTER_COMPOSE_BIN"); v != "" {
+	if v := os.Getenv("ILMEK_COMPOSE_BIN"); v != "" {
 		return strings.Fields(v)
 	}
 	return []string{e.Bin, "compose"}
@@ -83,12 +83,12 @@ func (e Engine) composeBin() []string {
 // ComposeUp starts (or ensures running) the service defined in
 // composeFiles (the first is the base, later ones are merged over it by the
 // compose engine), using containerName as both the compose project name and
-// the injected LSP_ADAPTER_CONTAINER_NAME so the compose file can pin
+// the injected ILMEK_CONTAINER_NAME so the compose file can pin
 // container_name to it, and projectRoot injected as
-// LSP_ADAPTER_PROJECT_ROOT for the bind-mount source.
-// LSP_ADAPTER_PROJECT_NAME (projectRoot's own basename) is injected too,
+// ILMEK_PROJECT_ROOT for the bind-mount source.
+// ILMEK_PROJECT_NAME (projectRoot's own basename) is injected too,
 // for compose files that mount the project under a project-named
-// subdirectory (e.g. /workspaces/${LSP_ADAPTER_PROJECT_NAME}) instead of a
+// subdirectory (e.g. /workspaces/${ILMEK_PROJECT_NAME}) instead of a
 // flat path shared by every project - this must resolve to exactly the
 // same value as Route.ResolveMount's "{name}" substitution, since both
 // sides need to agree on where the project actually ends up inside the
@@ -103,7 +103,7 @@ func (e Engine) ComposeDown(composeFiles []string, containerName, projectRoot st
 }
 
 // compose runs one compose subcommand for composeFiles as project
-// containerName, with the LSP_ADAPTER_* variables the compose file
+// containerName, with the ILMEK_* variables the compose file
 // can refer to. Up and down share it so they can never disagree about them.
 func (e Engine) compose(composeFiles []string, containerName, projectRoot string, sub ...string) error {
 	argv := e.composeBin()
@@ -114,13 +114,13 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 	argv = append(argv, sub...)
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // G204: running the user's own compose tool is what this tool does
 	cmd.Env = append(os.Environ(),
-		"LSP_ADAPTER_CONTAINER_NAME="+containerName,
-		"LSP_ADAPTER_PROJECT_ROOT="+projectRoot,
-		"LSP_ADAPTER_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
+		"ILMEK_CONTAINER_NAME="+containerName,
+		"ILMEK_PROJECT_ROOT="+projectRoot,
+		"ILMEK_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
 		// For compose files that run the container as the caller (docker has
-		// no keep-id): user: "${LSP_ADAPTER_UID}:${LSP_ADAPTER_GID}".
-		"LSP_ADAPTER_UID="+strconv.Itoa(os.Getuid()),
-		"LSP_ADAPTER_GID="+strconv.Itoa(os.Getgid()),
+		// no keep-id): user: "${ILMEK_UID}:${ILMEK_GID}".
+		"ILMEK_UID="+strconv.Itoa(os.Getuid()),
+		"ILMEK_GID="+strconv.Itoa(os.Getgid()),
 	)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

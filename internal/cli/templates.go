@@ -2,17 +2,17 @@ package cli
 
 // rootConfig is the config.toml that init writes for engine ("podman" or "docker").
 func rootConfig(engine string) string {
-	return "# lsp-adapter root config - ~/.config/lsp-adapter/config.toml\n\noci_engine = \"" + engine + "\"\n"
+	return "# ilmek root config - ~/.config/ilmek/config.toml\n\noci_engine = \"" + engine + "\"\n"
 }
 
-const defaultDefinitions = `# lsp-adapter universal LSP routing table.
-# ~/.config/lsp-adapter/definitions.toml
+const defaultDefinitions = `# ilmek universal LSP routing table.
+# ~/.config/ilmek/definitions.toml
 #
 # BLOCK FORM - the normal way to list the universal environment's LSPs:
 # state the container+mount rule once, then flatly list every binary name
 # that follows it. The section name IS the container (so [universal]
 # means "this project's auto-named universal container" - see
-# 'lsp-adapter up' - exactly like the "universal" keyword everywhere
+# 'ilmek up' - exactly like the "universal" keyword everywhere
 # else; any other section name is a literal container, e.g. one managed
 # by a project's own compose.yaml).
 #
@@ -49,7 +49,7 @@ lsps = [
 #   mount = "/workspaces/{name}"
 #
 # All three forms can be freely mixed in one file. A project's own
-# .lsp-adapter.toml (at its root) can define the same binary name, in
+# .ilmek.toml (at its root) can define the same binary name, in
 # any form, to override an entry for that project only.
 `
 
@@ -62,24 +62,24 @@ func universalCompose(engine string) string {
 	return universalComposeHead + universalComposePodman
 }
 
-const universalComposeHead = `# lsp-adapter universal environment.
-# ~/.config/lsp-adapter/universal-compose.yaml
+const universalComposeHead = `# ilmek universal environment.
+# ~/.config/ilmek/universal-compose.yaml
 #
-# lsp-adapter runs this with -p <computed-name>, and injects these env
+# ilmek runs this with -p <computed-name>, and injects these env
 # vars you can reference here:
-#   LSP_ADAPTER_CONTAINER_NAME  - the deterministic per-project container name
-#   LSP_ADAPTER_PROJECT_ROOT    - the host project root to bind-mount
-#   LSP_ADAPTER_PROJECT_NAME    - the project root's own basename
-#   LSP_ADAPTER_UID, _GID       - your user and group id
+#   ILMEK_CONTAINER_NAME  - the deterministic per-project container name
+#   ILMEK_PROJECT_ROOT    - the host project root to bind-mount
+#   ILMEK_PROJECT_NAME    - the project root's own basename
+#   ILMEK_UID, _GID       - your user and group id
 #
-# LSP_ADAPTER_PROJECT_NAME must land at the same place definitions.toml's
+# ILMEK_PROJECT_NAME must land at the same place definitions.toml's
 # "{name}" placeholder resolves to (see that file's comments) - both sides
-# are plain basename(project root), so they always agree without lsp-adapter
+# are plain basename(project root), so they always agree without ilmek
 # having to reconcile them itself.
 #
 # The project is mounted read-write, so the tools you add here can write what
 # they need (formatters, code generators, caches). Its .git is the exception:
-# lsp-adapter adds universal-compose.git.yaml (next to this file) on top of
+# ilmek adds universal-compose.git.yaml (next to this file) on top of
 # this one when the project has a .git, and that file mounts it read-only. A
 # project without a .git starts without it.
 #
@@ -91,7 +91,7 @@ const universalComposeHead = `# lsp-adapter universal environment.
 #
 # Ships as a plain, professional off-the-shelf image with no bespoke layer -
 # swap the image for whatever bundles the LSPs listed in definitions.toml;
-# lsp-adapter itself has no opinion on it beyond what's needed to make the
+# ilmek itself has no opinion on it beyond what's needed to make the
 # mounts above line up.
 `
 
@@ -108,43 +108,43 @@ x-podman:
 services:
   universal:
     image: node:22-slim
-    container_name: ${LSP_ADAPTER_CONTAINER_NAME}
+    container_name: ${ILMEK_CONTAINER_NAME}
     init: true
     userns_mode: "keep-id"
     environment:
       HOME: /tmp
-    working_dir: /workspaces/${LSP_ADAPTER_PROJECT_NAME}
+    working_dir: /workspaces/${ILMEK_PROJECT_NAME}
     volumes:
-      - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}
+      - ${ILMEK_PROJECT_ROOT}:/workspaces/${ILMEK_PROJECT_NAME}
     command: ["sleep", "infinity"]
 `
 
 const universalComposeDocker = `#
 # This is the docker flavour. docker has no keep-id, so the container is run
-# as your own user and group id instead (lsp-adapter injects them as
-# LSP_ADAPTER_UID and LSP_ADAPTER_GID). Your user id has no entry in the
+# as your own user and group id instead (ilmek injects them as
+# ILMEK_UID and ILMEK_GID). Your user id has no entry in the
 # image's /etc/passwd, so HOME is pinned to /tmp instead of being left
 # unresolved.
 
 services:
   universal:
     image: node:22-slim
-    container_name: ${LSP_ADAPTER_CONTAINER_NAME}
+    container_name: ${ILMEK_CONTAINER_NAME}
     init: true
-    user: "${LSP_ADAPTER_UID}:${LSP_ADAPTER_GID}"
+    user: "${ILMEK_UID}:${ILMEK_GID}"
     environment:
       HOME: /tmp
-    working_dir: /workspaces/${LSP_ADAPTER_PROJECT_NAME}
+    working_dir: /workspaces/${ILMEK_PROJECT_NAME}
     volumes:
-      - ${LSP_ADAPTER_PROJECT_ROOT}:/workspaces/${LSP_ADAPTER_PROJECT_NAME}
+      - ${ILMEK_PROJECT_ROOT}:/workspaces/${ILMEK_PROJECT_NAME}
     command: ["sleep", "infinity"]
 `
 
 // universalComposeGit is universal-compose.git.yaml, the same for every engine.
-const universalComposeGit = `# lsp-adapter: the read-only .git of the universal container.
-# ~/.config/lsp-adapter/universal-compose.git.yaml
+const universalComposeGit = `# ilmek: the read-only .git of the universal container.
+# ~/.config/ilmek/universal-compose.git.yaml
 #
-# lsp-adapter adds this file on top of universal-compose.yaml (a second -f),
+# ilmek adds this file on top of universal-compose.yaml (a second -f),
 # only when the project has a .git. A project without one starts without it:
 # a mount of a path that does not exist would make the container fail to
 # start, or have the engine create an empty .git inside your project.
@@ -160,17 +160,17 @@ const universalComposeGit = `# lsp-adapter: the read-only .git of the universal 
 services:
   universal:
     volumes:
-      - ${LSP_ADAPTER_PROJECT_ROOT}/.git:/workspaces/${LSP_ADAPTER_PROJECT_NAME}/.git:ro
+      - ${ILMEK_PROJECT_ROOT}/.git:/workspaces/${ILMEK_PROJECT_NAME}/.git:ro
 `
 
-// plantedProjectFile is what `lsp-adapter up` writes as .lsp-adapter.toml in a
+// plantedProjectFile is what `ilmek up` writes as .ilmek.toml in a
 // directory with neither that file nor a .git above it. Its first line is the
 // marker `down` looks for, and `down` removes the file only while it is
 // exactly this text.
 const plantedProjectFile = plantedProjectFileMarker + `
-# so that this directory is found as the project. "lsp-adapter down" removes
+# so that this directory is found as the project. "ilmek down" removes
 # this file again if you have not changed it. If you want routes of your own
 # for this project, add them below (see the README); then it stays.
 `
 
-const plantedProjectFileMarker = `# Created by "lsp-adapter up"`
+const plantedProjectFileMarker = `# Created by "ilmek up"`

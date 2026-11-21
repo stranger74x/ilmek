@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/container"
+	"ilmek/internal/pathmap"
 )
 
 // Tests for how a session ends: exit codes come through, and a process that

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/container"
+	"ilmek/internal/pathmap"
 )
 
 // fakePodmanScript emulates just enough of `podman exec` to exercise the

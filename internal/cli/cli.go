@@ -1,6 +1,6 @@
-// Package cli implements lsp-adapter's own command surface (init, sync,
+// Package cli implements ilmek's own command surface (init, sync,
 // up, down, status, run, clean, version) - everything that happens when
-// the binary is invoked as "lsp-adapter" rather than under one of its
+// the binary is invoked as "ilmek" rather than under one of its
 // symlinked LSP names. On purpose this package never automatically starts
 // or stops project-specific containers: only the universal environment
 // gets a managed lifecycle (up/down); a project's own compose.yaml is
@@ -22,12 +22,12 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/fmtlsp"
-	"lsp-adapter/internal/matcache"
-	"lsp-adapter/internal/naming"
-	"lsp-adapter/internal/project"
+	"ilmek/internal/config"
+	"ilmek/internal/container"
+	"ilmek/internal/fmtlsp"
+	"ilmek/internal/matcache"
+	"ilmek/internal/naming"
+	"ilmek/internal/project"
 )
 
 func Run(args []string) int {
@@ -57,40 +57,40 @@ func Run(args []string) int {
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
 	case "help", "-h", "--help":
-		printUsage(os.Stdout) // asked for, so on stdout: `lsp-adapter help | grep run` works
+		printUsage(os.Stdout) // asked for, so on stdout: `ilmek help | grep run` works
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "lsp-adapter: unknown command %q\n\n", cmd)
+		fmt.Fprintf(os.Stderr, "ilmek: unknown command %q\n\n", cmd)
 		printUsage(os.Stderr)
 		return 1
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "lsp-adapter: %v\n", err)
+		fmt.Fprintf(os.Stderr, "ilmek: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `lsp-adapter - transparent podman-exec LSP bridge
+	fmt.Fprint(w, `ilmek - transparent podman-exec LSP bridge
 
 Usage:
-  lsp-adapter init    [--engine podman|docker]
-                                            create ~/.config/lsp-adapter, default config and shims
-  lsp-adapter sync    [--project DIR]       create any shim missing for the declared LSPs
-                                            (run after editing definitions.toml or .lsp-adapter.toml)
-  lsp-adapter up      [--project DIR]       start the universal container for a project
-  lsp-adapter down    [--project DIR]       stop the universal container for a project
-  lsp-adapter status  [--project DIR] [--all]
-                                            show the universal container, the project's own
-                                            routes and formatters (or why they cannot be read);
-                                            --all adds the universal ones
-  lsp-adapter run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
-  lsp-adapter clean                         remove the cache of out-of-project files
-                                            (/tmp/lsp-adapter-cache) - the only state lsp-adapter keeps
-  lsp-adapter version                       print the build this binary was made from
-  lsp-adapter format-lsp                    a language server for the editor to start, that formats
-                                            files with the commands in the project's config
+  ilmek init    [--engine podman|docker]
+                                      create ~/.config/ilmek, default config and shims
+  ilmek sync    [--project DIR]       create any shim missing for the declared LSPs
+                                      (run after editing definitions.toml or .ilmek.toml)
+  ilmek up      [--project DIR]       start the universal container for a project
+  ilmek down    [--project DIR]       stop the universal container for a project
+  ilmek status  [--project DIR] [--all]
+                                      show the universal container, the project's own
+                                      routes and formatters (or why they cannot be read);
+                                      --all adds the universal ones
+  ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
+  ilmek clean                         remove the cache of out-of-project files
+                                      (/tmp/ilmek-cache) - the only state ilmek keeps
+  ilmek version                       print the build this binary was made from
+  ilmek format-lsp                    a language server for the editor to start, that formats
+                                      files with the commands in the project's config
 `)
 }
 
@@ -128,7 +128,7 @@ func (f *commandFlags) parse(args []string) (string, error) {
 }
 
 // parseProject is parse, then the project that directory belongs to: the
-// nearest directory above it with a .lsp-adapter.toml or a .git (see package
+// nearest directory above it with a .ilmek.toml or a .git (see package
 // project). The shim finds its project the same way, so a command run in a
 // subdirectory and an editor opened there agree on the project, and so on the
 // container's name.
@@ -173,14 +173,14 @@ func parseProjectOnly(cmd string, args []string) (project.Result, error) {
 		return project.Result{}, err
 	}
 	if f.NArg() > 0 {
-		return project.Result{}, fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, f.Arg(0))
+		return project.Result{}, fmt.Errorf("%s: unexpected argument %q (see `ilmek help`)", cmd, f.Arg(0))
 	}
 	return found, nil
 }
 
 func noArgs(cmd string, args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("%s: unexpected argument %q (see `lsp-adapter help`)", cmd, args[0])
+		return fmt.Errorf("%s: unexpected argument %q (see `ilmek help`)", cmd, args[0])
 	}
 	return nil
 }
@@ -190,7 +190,7 @@ func cmdInit(args []string) error {
 	fs.SetOutput(io.Discard) // errors are reported once, by Run
 	engineFlag := fs.String("engine", "", "")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("init: %w (see `lsp-adapter help`)", err)
+		return fmt.Errorf("init: %w (see `ilmek help`)", err)
 	}
 	if err := noArgs("init", fs.Args()); err != nil {
 		return err
@@ -297,7 +297,7 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 		changed, err := ensureShim(shimsDir, self, name)
 		switch {
 		case errors.Is(err, fs.ErrExist):
-			fmt.Fprintf(os.Stderr, "lsp-adapter: %s is not a link to lsp-adapter, so it is left alone: move or delete it, then run `lsp-adapter sync`\n",
+			fmt.Fprintf(os.Stderr, "ilmek: %s is not a link to ilmek, so it is left alone: move or delete it, then run `ilmek sync`\n",
 				filepath.Join(shimsDir, name))
 			blocked = append(blocked, name)
 		case err != nil:
@@ -328,7 +328,7 @@ func writeIfMissing(path, content string) error {
 
 // cmdSync fills in any shim missing for what this project's config
 // actually declares - the universal table plus (if present) the current
-// project's own .lsp-adapter.toml. Run it after writing a new route, before
+// project's own .ilmek.toml. Run it after writing a new route, before
 // starting the editor. Existing shims that already point at this binary
 // are left untouched and not reported; only what actually changed is
 // printed.
@@ -428,7 +428,7 @@ func cmdCompose(verb string, args []string) error {
 }
 
 // plantProjectFile writes the project file `up` plants in a directory that has
-// neither a .lsp-adapter.toml nor a .git above it, so that the editor's shim
+// neither a .ilmek.toml nor a .git above it, so that the editor's shim
 // finds the same project. It is written after the container started, so a
 // failed up leaves nothing behind, and never over an existing file.
 func plantProjectFile(project string) error {
@@ -444,7 +444,7 @@ func plantProjectFile(project string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	fmt.Printf("created %s: it marks this directory as the project (`lsp-adapter down` removes it)\n", path)
+	fmt.Printf("created %s: it marks this directory as the project (`ilmek down` removes it)\n", path)
 	return nil
 }
 
@@ -463,9 +463,9 @@ func removePlantedProjectFile(project string) error {
 		if err := os.Remove(path); err != nil {
 			return err
 		}
-		fmt.Printf("removed %s (`lsp-adapter up` had created it)\n", path)
+		fmt.Printf("removed %s (`ilmek up` had created it)\n", path)
 	case strings.HasPrefix(string(data), plantedProjectFileMarker):
-		fmt.Printf("left %s in place: it was changed after `lsp-adapter up` created it\n", path)
+		fmt.Printf("left %s in place: it was changed after `ilmek up` created it\n", path)
 	}
 	return nil
 }
@@ -492,7 +492,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return files, fmt.Sprintf(".git: cannot be read (%v), so it is not made read-only", err), nil
 	}
 	if _, err := os.Stat(gitComposePath); err != nil {
-		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (lsp-adapter init writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
+		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (ilmek init writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
 	}
 	return append(files, gitComposePath), ".git: read-only in the container", nil
 }
@@ -501,7 +501,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 // routes that apply to it. By default only the project's own routes are
 // listed (the universal table can be long and is one `cat` away); --all
 // lists every route the shim would resolve - the universal
-// definitions.toml table with the project's .lsp-adapter.toml layered on
+// definitions.toml table with the project's .ilmek.toml layered on
 // top. A name the project does not define is not an error either way: it
 // falls back to the universal table, which is what makes the universal
 // environment usable with no per-project setup.
@@ -516,7 +516,7 @@ func cmdStatus(args []string) error {
 	}
 	project := found.Root
 	if f.NArg() > 0 {
-		return fmt.Errorf("status: unexpected argument %q (see `lsp-adapter help`)", f.Arg(0))
+		return fmt.Errorf("status: unexpected argument %q (see `ilmek help`)", f.Arg(0))
 	}
 	universal, err := naming.UniversalContainer(project)
 	if err != nil {
@@ -635,7 +635,7 @@ func printStatus(w io.Writer, in statusInput) error {
 	if hidden > 0 {
 		fmt.Fprintf(w, "\n+ %d universal route(s) (--all to list)", hidden)
 		if hiddenBroken > 0 {
-			fmt.Fprintf(w, "; %d shim(s) missing or stale - run `lsp-adapter sync`", hiddenBroken)
+			fmt.Fprintf(w, "; %d shim(s) missing or stale - run `ilmek sync`", hiddenBroken)
 		}
 		fmt.Fprintln(w)
 	}
@@ -717,14 +717,14 @@ func commandLine(argv []string) string {
 
 // shimState says whether the shims-dir symlink for name exists and points
 // at this very binary - a link left over from an older install location
-// would still "exist" but run the wrong lsp-adapter.
+// would still "exist" but run the wrong ilmek.
 func shimState(in statusInput, name string) string {
 	target, err := in.Readlink(filepath.Join(in.ShimsDir, name))
 	switch {
 	case err != nil:
-		return "missing (run `lsp-adapter sync`)"
+		return "missing (run `ilmek sync`)"
 	case target != in.Self:
-		return "stale (run `lsp-adapter sync`)"
+		return "stale (run `ilmek sync`)"
 	default:
 		return "ok"
 	}
@@ -735,7 +735,7 @@ func shimState(in statusInput, name string) string {
 // here: each language server learns it from the editor's own initialize
 // request.
 // It intentionally replaces the current process (execve) rather than
-// fork/exec-and-wait: no lsp-adapter process is left running as a parent,
+// fork/exec-and-wait: no ilmek process is left running as a parent,
 // so there is nothing to leave behind or leak as a zombie once the editor
 // itself exits.
 func cmdRun(args []string) error {
@@ -746,7 +746,7 @@ func cmdRun(args []string) error {
 		return errors.New("run no longer takes --project: each language server learns the project from the editor's own initialize request")
 	}
 	if len(args) == 0 {
-		return errors.New("usage: lsp-adapter run [--] <editor> [args...]")
+		return errors.New("usage: ilmek run [--] <editor> [args...]")
 	}
 
 	shimsDir, err := config.ShimsDir()
@@ -790,7 +790,7 @@ func editorEnv(env []string, shimsDir string) []string {
 
 // cmdClean removes every cached out-of-project file materialized by the
 // shim's matcache package (see internal/matcache) - the whole
-// /tmp/lsp-adapter-cache tree, for every container, not scoped to any one
+// /tmp/ilmek-cache tree, for every container, not scoped to any one
 // project. There's no automatic eviction by design (cached files are tiny
 // and a stale one costs nothing beyond re-running this), so this is the
 // explicit "clean up after I'm done for now" sweep.
@@ -807,7 +807,7 @@ func cmdClean(args []string) error {
 }
 
 // cmdVersion prints which build this binary is. Shims are symlinks to one
-// binary, so "which lsp-adapter am I actually running" is a real question.
+// binary, so "which ilmek am I actually running" is a real question.
 func cmdVersion(args []string) error {
 	if err := noArgs("version", args); err != nil {
 		return err
@@ -828,7 +828,7 @@ var stampedVersion string
 func versionString() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "lsp-adapter (no build info)"
+		return "ilmek (no build info)"
 	}
 	rev, dirty := "", false
 	for _, kv := range info.Settings {
@@ -853,5 +853,5 @@ func versionString() string {
 	} else if version == "" || version == "(devel)" {
 		version = "dev"
 	}
-	return fmt.Sprintf("lsp-adapter %s (%s)", version, info.GoVersion)
+	return fmt.Sprintf("ilmek %s (%s)", version, info.GoVersion)
 }

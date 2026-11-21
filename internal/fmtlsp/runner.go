@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"lsp-adapter/internal/agent"
-	"lsp-adapter/internal/container"
+	"ilmek/internal/agent"
+	"ilmek/internal/container"
 )
 
 // Request is one formatter run: a command (never a shell string), where to
@@ -70,7 +70,7 @@ func NewAgentRunner(engine container.Engine, name string) (AgentRunner, func()) 
 				return nil, pidErr // the engine is the problem, not the container
 			case pidErr != nil:
 				return nil, fmt.Errorf("container %q is not running - is it started? "+
-					"(`lsp-adapter up` for the universal environment, or check your "+
+					"(`ilmek up` for the universal environment, or check your "+
 					"project's own compose.yaml)", name)
 			}
 		}

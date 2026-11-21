@@ -1,5 +1,5 @@
-# Build, test and install lsp-adapter. `make help` lists the commands (the
-# README, "Developing lsp-adapter itself", has the long version).
+# Build, test and install ilmek. `make help` lists the commands (the
+# README, "Developing ilmek itself", has the long version).
 #
 # make runs on the host, always. Go lives only in the dev container, so the Go of
 # the host never matters: every Go command here is a `podman exec` (or docker) into
@@ -14,9 +14,9 @@ SHELL       := /bin/bash
 # the repo); a test checks it. The image is built from tools/Containerfile here,
 # and not by compose: the same command for podman and docker, and for every
 # compose provider (which disagree about when `build:` rebuilds).
-DEV_CONTAINER := lsp-adapter-dev
-DEV_IMAGE     := localhost/lsp-adapter-dev:local
-CONTAINER_DIR := /workspaces/lsp-adapter
+DEV_CONTAINER := ilmek-dev
+DEV_IMAGE     := localhost/ilmek-dev:local
+CONTAINER_DIR := /workspaces/ilmek
 
 # Makefile.local is not in git. `make set-engine ENGINE=docker` writes it, so
 # you say which engine you use once per checkout and never type it again. It
@@ -76,24 +76,24 @@ help: ## list the commands
 	@echo
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
-version: ## show the version of this checkout, and of the lsp-adapter that is installed
+version: ## show the version of this checkout, and of the ilmek that is installed
 	@echo "this checkout:  $(if $(VERSION),$(VERSION),unknown - git cannot describe this checkout)"
-	@found=$$(command -v lsp-adapter 2>/dev/null); \
+	@found=$$(command -v ilmek 2>/dev/null); \
 	if [ -z "$$found" ]; then \
 		echo "installed:      none on PATH (is $(PREFIX) in your PATH?)"; \
 	else \
-		inst=$$("$$found" version 2>/dev/null | sed -E 's/^lsp-adapter //; s/ \(go[^)]*\)$$//'); \
+		inst=$$("$$found" version 2>/dev/null | sed -E 's/^ilmek //; s/ \(go[^)]*\)$$//'); \
 		echo "installed:      $$inst  ($$found)"; \
 		[ -z "$(VERSION)" ] || [ "$$inst" = "$(VERSION)" ] || echo "                ^ not the version of this checkout"; \
-		[ "$$found" -ef "$(PREFIX)/lsp-adapter" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a lsp-adapter"; \
+		[ "$$found" -ef "$(PREFIX)/ilmek" ] || echo "                ^ make install puts it in $(PREFIX), but the one on PATH is another file: see which -a ilmek"; \
 	fi
 
 # --- the Go commands: run in the dev container ------------------------------
 
 $(DEV_COMMANDS): require-dev-container
 
-build: ## build ./lsp-adapter, the way a release is built
-	$(GOBUILD) -o lsp-adapter .
+build: ## build ./ilmek, the way a release is built
+	$(GOBUILD) -o ilmek .
 
 fmt: ## format the code with gofmt (make test only checks it)
 	$(EXEC) gofmt -l -w .
@@ -132,7 +132,7 @@ lint: ## static analysis with golangci-lint; the rules, and every exception, are
 vuln: build ## known vulnerabilities in what the code calls (govulncheck, needs the network)
 	@$(EXEC) sh -c 'command -v govulncheck' >/dev/null || { echo "govulncheck is not in the image: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild)"; exit 1; }
 	$(EXEC) govulncheck ./...
-	$(EXEC) govulncheck -mode=binary lsp-adapter
+	$(EXEC) govulncheck -mode=binary ilmek
 
 test-full: ## the same tests with all of their output
 	$(EXEC) go test -count=1 -race -v ./...
@@ -153,7 +153,7 @@ fuzz: ## fuzz every Fuzz* test in the project for FUZZTIME each (default 30s)
 # into the container.
 live-files:
 	$(EXEC) env CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
-	$(GOBUILD) -o lsp-adapter .
+	$(GOBUILD) -o ilmek .
 
 require-dev-container:
 	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
@@ -180,8 +180,8 @@ set-engine: ## remember the engine for this checkout: make set-engine ENGINE=doc
 # the stage tags are removed by name and the old image by the id it had before.
 # An old image that a running container still uses cannot be removed: it stays
 # until `make dev-rebuild`, which removes the container first.
-RECIPE_LABEL := lsp-adapter.recipe
-STAGE_TAG    := localhost/lsp-adapter-dev-stage
+RECIPE_LABEL := ilmek.recipe
+STAGE_TAG    := localhost/ilmek-dev-stage
 
 dev-build: ## build the dev image when tools/ changed since it was built
 	@want=$$(cd tools && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16); \
@@ -202,7 +202,7 @@ dev-build: ## build the dev image when tools/ changed since it was built
 
 # Every compose command of the dev container: compose.docker.yaml wants the
 # user and group id, compose.yaml (keep-id) ignores them.
-COMPOSE = LSP_ADAPTER_UID=$$(id -u) LSP_ADAPTER_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
+COMPOSE = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
 
 dev-up: dev-build ## build the image, then start the dev container
 	$(COMPOSE) up -d
@@ -220,12 +220,12 @@ dev-rebuild: ## after a pin changed: rebuild the image, recreate the container
 	@$(MAKE) --no-print-directory dev-up
 
 install: build ## build, then put the binary in PREFIX (default ~/.local/bin)
-	install -D -m 755 lsp-adapter $(PREFIX)/lsp-adapter
+	install -D -m 755 ilmek $(PREFIX)/ilmek
 	@$(MAKE) --no-print-directory version
 
 test-live: live-files ## tests against a real container: TARGET=<name>, default the dev container
-	@LSP_ADAPTER_LIVE_CONTAINER=$(TARGET) LSP_ADAPTER_LIVE_ENGINE=$(ENGINE) LSP_ADAPTER_LIVE_BIN=$(CURDIR)/lsp-adapter \
+	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 clean: ## remove the built files
-	rm -f lsp-adapter live.test
+	rm -f ilmek live.test

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/pathmap"
+	"ilmek/internal/pathmap"
 )
 
 // FuzzBody feeds the URI rewriter arbitrary bytes - it parses whatever a

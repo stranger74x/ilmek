@@ -1,4 +1,4 @@
-module lsp-adapter-tools-gopls
+module ilmek-tools-gopls
 
 go 1.26.0
 

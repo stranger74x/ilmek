@@ -1,4 +1,4 @@
-// Package shim implements the behavior lsp-adapter exhibits when it is
+// Package shim implements the behavior ilmek exhibits when it is
 // invoked via one of its symlinked names (e.g. "clangd", "gopls",
 // "yaml-language-server"): resolve routing, exec the real binary inside the
 // target container via `podman exec`, and proxy stdio.
@@ -25,8 +25,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"ilmek/internal/trace"
 	"io"
-	"lsp-adapter/internal/trace"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -36,14 +36,14 @@ import (
 	"syscall"
 	"time"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/framing"
-	"lsp-adapter/internal/matcache"
-	"lsp-adapter/internal/naming"
-	"lsp-adapter/internal/pathmap"
-	"lsp-adapter/internal/project"
-	"lsp-adapter/internal/rewrite"
+	"ilmek/internal/config"
+	"ilmek/internal/container"
+	"ilmek/internal/framing"
+	"ilmek/internal/matcache"
+	"ilmek/internal/naming"
+	"ilmek/internal/pathmap"
+	"ilmek/internal/project"
+	"ilmek/internal/rewrite"
 )
 
 // contentLengthPrefix is what every LSP message body's framing starts
@@ -170,7 +170,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 		}
 		return 1, fmt.Errorf(
 			"container %q for %q is not running - is it started? "+
-				"(`lsp-adapter up` for the universal environment, or check your "+
+				"(`ilmek up` for the universal environment, or check your "+
 				"project's own compose.yaml)", t.Container, binaryName)
 	}
 
@@ -234,7 +234,7 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     kills the local `podman exec` client; whether the remote process
 //     dies with it depends on the engine, and there is no engine-agnostic,
 //     name-based way to reach in without risking an unrelated process (see
-//     the README), so the documented recourse is `lsp-adapter down`.
+//     the README), so the documented recourse is `ilmek down`.
 func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {
@@ -304,7 +304,7 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
 			func(err error) {
 				if !errors.Is(err, os.ErrClosed) { // our own close on a signal, not a fault
-					fmt.Fprintf(os.Stderr, "lsp-adapter: editor->lsp: %v\n", err)
+					fmt.Fprintf(os.Stderr, "ilmek: editor->lsp: %v\n", err)
 				}
 			})
 	}()
@@ -320,7 +320,7 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 		func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
 		func(err error) {
 			if !errors.Is(err, io.EOF) {
-				fmt.Fprintf(os.Stderr, "lsp-adapter: lsp->editor: %v\n", err)
+				fmt.Fprintf(os.Stderr, "ilmek: lsp->editor: %v\n", err)
 			}
 		})
 }
@@ -414,7 +414,7 @@ func (s *session) finish() {
 }
 
 func (s *session) escalate() {
-	fmt.Fprintf(os.Stderr, "lsp-adapter: %s did not exit within grace period, terminating\n", s.name)
+	fmt.Fprintf(os.Stderr, "ilmek: %s did not exit within grace period, terminating\n", s.name)
 	_ = syscall.Kill(-s.pgid, syscall.SIGTERM)
 	select {
 	case <-s.done:

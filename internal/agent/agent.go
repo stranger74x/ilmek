@@ -1,6 +1,6 @@
 // Package agent is the in-container helper: a tiny, stateless server that
-// lsp-adapter itself becomes when it is started under the name
-// "lsp-adapter-agent-<hash>" inside a container. It does two things for the
+// ilmek itself becomes when it is started under the name
+// "ilmek-agent-<hash>" inside a container. It does two things for the
 // host, over its stdin and stdout (the protocol is in protocol.go): it serves
 // files, and it runs commands.
 //
@@ -52,7 +52,7 @@ func Main() int {
 	sweepScratch()
 	defer finishScratchList()
 	if err := Serve(os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "lsp-adapter-agent: %v\n", err)
+		fmt.Fprintf(os.Stderr, "ilmek-agent: %v\n", err)
 		return 1
 	}
 	return 0

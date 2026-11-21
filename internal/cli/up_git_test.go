@@ -18,7 +18,7 @@ func fakeEngine(t *testing.T, cfg string) (logFile string) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rootCfg := filepath.Join(cfg, "lsp-adapter", "config.toml")
+	rootCfg := filepath.Join(cfg, "ilmek", "config.toml")
 	if err := os.WriteFile(rootCfg, []byte("oci_engine = \""+bin+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestUpAndDownMountGitReadOnlyOnlyWhenTheProjectHasOne(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(filepath.Join(cfg, "lsp-adapter", "universal-compose.git.yaml")); err != nil {
+			if err := os.Remove(filepath.Join(cfg, "ilmek", "universal-compose.git.yaml")); err != nil {
 				t.Fatal(err)
 			}
 		}, false, "stays writable in the container"},
@@ -61,8 +61,8 @@ func TestUpAndDownMountGitReadOnlyOnlyWhenTheProjectHasOne(t *testing.T) {
 			project := t.TempDir()
 			tc.prepare(t, project, cfg)
 
-			base := filepath.Join(cfg, "lsp-adapter", "universal-compose.yaml")
-			gitFile := filepath.Join(cfg, "lsp-adapter", "universal-compose.git.yaml")
+			base := filepath.Join(cfg, "ilmek", "universal-compose.yaml")
+			gitFile := filepath.Join(cfg, "ilmek", "universal-compose.git.yaml")
 			want := "compose -f " + base + " -p "
 			if tc.wantGitFile {
 				want = "compose -f " + base + " -f " + gitFile + " -p "
@@ -102,12 +102,12 @@ func TestInitWritesTheGitComposeFileForBothEngines(t *testing.T) {
 		if code, _, errOut := runCLI(t, "init", "--engine", engine); code != 0 {
 			t.Fatalf("init: code %d: %s", code, errOut)
 		}
-		data, err := os.ReadFile(filepath.Join(cfg, "lsp-adapter", "universal-compose.git.yaml"))
+		data, err := os.ReadFile(filepath.Join(cfg, "ilmek", "universal-compose.git.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"${LSP_ADAPTER_PROJECT_ROOT}/.git:/workspaces/${LSP_ADAPTER_PROJECT_NAME}/.git:ro",
+			"${ILMEK_PROJECT_ROOT}/.git:/workspaces/${ILMEK_PROJECT_NAME}/.git:ro",
 			"services:\n  universal:\n    volumes:",
 		} {
 			if !strings.Contains(string(data), want) {

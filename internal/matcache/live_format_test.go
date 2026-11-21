@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/framing"
+	"ilmek/internal/framing"
 )
 
-// The formatter server (`lsp-adapter format-lsp`), the real built binary,
+// The formatter server (`ilmek format-lsp`), the real built binary,
 // against the real container: it is started as an editor starts it, over
 // pipes, and asked to format files. What this checks that the stand-ins
 // cannot: that the helper is really put into the container and started
@@ -199,7 +199,7 @@ func TestLiveFormat(t *testing.T) {
 	// A directory of our own in the container is the project's place there:
 	// the formatters run in it, so they (and only they) have it as their
 	// working directory.
-	dir := fmt.Sprintf("/tmp/lsp-adapter-live-format-%d-%d", os.Getpid(), time.Now().UnixNano())
+	dir := fmt.Sprintf("/tmp/ilmek-live-format-%d-%d", os.Getpid(), time.Now().UnixNano())
 	engineOut(t, engine, "exec", ctr, "mkdir", "-p", dir)
 	t.Cleanup(func() {
 		inContainer(t, engine, ctr, killScript, dir)
@@ -213,8 +213,8 @@ func TestLiveFormat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(os.MkdirAll(filepath.Join(cfg, "lsp-adapter"), 0o755))
-	must(os.WriteFile(filepath.Join(cfg, "lsp-adapter", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644))
+	must(os.MkdirAll(filepath.Join(cfg, "ilmek"), 0o755))
+	must(os.WriteFile(filepath.Join(cfg, "ilmek", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644))
 	projectConfig := func(container string) string {
 		return fmt.Sprintf(`[%s]
 mount = %q
@@ -228,7 +228,7 @@ format-timeout = "2s"
 "*.slow" = ["sh", "-c", "sleep 97"]
 `, container, dir, container)
 	}
-	must(os.WriteFile(filepath.Join(proj, ".lsp-adapter.toml"), []byte(projectConfig(ctr)), 0o644))
+	must(os.WriteFile(filepath.Join(proj, ".ilmek.toml"), []byte(projectConfig(ctr)), 0o644))
 	env := append(os.Environ(), "XDG_CONFIG_HOME="+cfg, "TMPDIR="+t.TempDir())
 	uri := func(name string) string { return "file://" + filepath.Join(proj, name) }
 
@@ -350,15 +350,15 @@ func TestLiveFormatMissingContainer(t *testing.T) {
 	engine, _ := liveTarget(t)
 	bin := shippedBinary(t)
 	cfg, proj := t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(cfg, "lsp-adapter"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cfg, "ilmek"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "lsp-adapter", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfg, "ilmek", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("lsp-adapter-live-nosuch-%d", os.Getpid())
+	name := fmt.Sprintf("ilmek-live-nosuch-%d", os.Getpid())
 	text := fmt.Sprintf("[%s]\nmount = \"/tmp\"\nlsps = []\n[%s.format]\n\"*.txt\" = [\"sed\", \"-e\", \"s/x/y/\"]\n", name, name)
-	if err := os.WriteFile(filepath.Join(proj, ".lsp-adapter.toml"), []byte(text), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, ".ilmek.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f := startFormatServer(t, bin, append(os.Environ(), "XDG_CONFIG_HOME="+cfg, "TMPDIR="+t.TempDir()))

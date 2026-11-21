@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"lsp-adapter/internal/framing"
+	"ilmek/internal/framing"
 )
 
-// The shim, run the way an editor runs it: the built lsp-adapter, started
+// The shim, run the way an editor runs it: the built ilmek, started
 // under a program's name, talking over pipes to a real `podman exec`. The
 // "language server" is `cat` - it hands back every message it gets, which is
 // all a round trip needs - started in a directory made for this test, so it
@@ -33,7 +33,7 @@ const (
 	serversScript = `for p in /proc/[0-9]*; do [ "$(readlink $p/cwd 2>/dev/null)" = "$1" ] && echo ${p#/proc/}; done; true`
 	killScript    = `for p in /proc/[0-9]*; do [ "$(readlink $p/cwd 2>/dev/null)" = "$1" ] && kill -9 ${p#/proc/}; done; true`
 	// how many agents are running (the pattern's [t] keeps this very command out).
-	agentsScript = `n=0; for f in /proc/[0-9]*/cmdline; do case "$(tr '\0' ' ' < $f 2>/dev/null)" in *lsp-adapter-agen[t]-*) n=$((n+1));; esac; done; echo $n`
+	agentsScript = `n=0; for f in /proc/[0-9]*/cmdline; do case "$(tr '\0' ' ' < $f 2>/dev/null)" in *ilmek-agen[t]-*) n=$((n+1));; esac; done; echo $n`
 )
 
 func inContainer(t *testing.T, engine, ctr, script string, args ...string) string {
@@ -110,7 +110,7 @@ func TestLiveShimEndsWithItsServer(t *testing.T) {
 
 	// A directory of our own in the container: it becomes the shim's mount,
 	// so its server (and only it) runs with this working directory.
-	dir := fmt.Sprintf("/tmp/lsp-adapter-live-%d-%d", os.Getpid(), time.Now().UnixNano())
+	dir := fmt.Sprintf("/tmp/ilmek-live-%d-%d", os.Getpid(), time.Now().UnixNano())
 	engineOut(t, engine, "exec", ctr, "mkdir", "-p", dir)
 	t.Cleanup(func() {
 		inContainer(t, engine, ctr, killScript, dir)
@@ -124,9 +124,9 @@ func TestLiveShimEndsWithItsServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(os.MkdirAll(filepath.Join(cfg, "lsp-adapter"), 0o755))
-	must(os.WriteFile(filepath.Join(cfg, "lsp-adapter", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644))
-	must(os.WriteFile(filepath.Join(cfg, "lsp-adapter", "definitions.toml"),
+	must(os.MkdirAll(filepath.Join(cfg, "ilmek"), 0o755))
+	must(os.WriteFile(filepath.Join(cfg, "ilmek", "config.toml"), []byte(fmt.Sprintf("oci_engine = %q\n", engine)), 0o644))
+	must(os.WriteFile(filepath.Join(cfg, "ilmek", "definitions.toml"),
 		[]byte(fmt.Sprintf("[%s]\nmount = %q\nlsps = [\"cat\"]\n", ctr, dir)), 0o644))
 	shim := filepath.Join(shims, "cat")
 	must(os.Symlink(bin, shim))

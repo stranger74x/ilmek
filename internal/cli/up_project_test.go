@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/naming"
+	"ilmek/internal/config"
+	"ilmek/internal/naming"
 )
 
 // Helpers: a project directory under a temp "home", so no real .git above it
@@ -53,7 +53,7 @@ func TestUpPlantsTheProjectFileAndDownRemovesIt(t *testing.T) {
 	if err != nil || string(data) != plantedProjectFile {
 		t.Fatalf("project file = %q, %v", data, err)
 	}
-	if !strings.Contains(out, "created "+file) || !strings.Contains(out, "no .lsp-adapter.toml or .git above it") {
+	if !strings.Contains(out, "created "+file) || !strings.Contains(out, "no .ilmek.toml or .git above it") {
 		t.Errorf("up said %q", out)
 	}
 	if !strings.HasPrefix(string(data), plantedProjectFileMarker) || strings.Count(string(data), "\n") > 6 {
@@ -206,7 +206,7 @@ func engineCalls(t *testing.T, logFile string) int {
 // With nothing marking a directory as a project, the directory itself would be
 // the project, and be mounted into the container: for the home directory that
 // is everything you have. up refuses before it starts anything, and plants
-// nothing. A .lsp-adapter.toml there, written on purpose, is a marker, and
+// nothing. A .ilmek.toml there, written on purpose, is a marker, and
 // allowed; down is never refused, so that a container can always be stopped.
 func TestUpRefusesTheHomeDirectoryAsAProject(t *testing.T) {
 	home, cfg := projectUnderTempHome(t)

@@ -280,7 +280,7 @@ func TestAllKnownBinaryNamesIsSortedAndMergesBothTables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(xdg, "lsp-adapter", "definitions.toml"), "zls = \"universal:/w\"\ngopls = \"universal:/w\"\n")
+	write(filepath.Join(xdg, "ilmek", "definitions.toml"), "zls = \"universal:/w\"\ngopls = \"universal:/w\"\n")
 	write(filepath.Join(project, ProjectConfigFile), "clangd = \"dev:/src\"\ngopls = \"dev:/src\"\n")
 
 	got, err := AllKnownBinaryNames(project)
@@ -340,15 +340,15 @@ func TestRoutesFromConfigText(t *testing.T) {
 		"shorthand name with a slash":           {`"a/b" = "universal:/w"`, nil},
 		"section name with a slash":             {"[../evil]\ncontainer = \"universal\"\nmount = \"/w\"\n", nil},
 		"empty name":                            {"[universal]\nmount = \"/w\"\nlsps = [\"\"]\n", nil},
-		"the CLI's own name":                    {"[universal]\nmount = \"/w\"\nlsps = [\"lsp-adapter\"]\n", nil},
-		"the agent's name":                      {"[universal]\nmount = \"/w\"\nlsps = [\"lsp-adapter-agent-0123456789ab\"]\n", nil},
+		"the CLI's own name":                    {"[universal]\nmount = \"/w\"\nlsps = [\"ilmek\"]\n", nil},
+		"the agent's name":                      {"[universal]\nmount = \"/w\"\nlsps = [\"ilmek-agent-0123456789ab\"]\n", nil},
 		"block: the section is the container": {"[universal]\nmount = \"/workspace/{name}\"\nlsps = [\"yaml-language-server\", \"bash-language-server\"]\n",
 			map[string]Route{
 				"yaml-language-server": {Container: "universal", Mount: "/workspace/{name}"},
 				"bash-language-server": {Container: "universal", Mount: "/workspace/{name}"},
 			}},
-		"block, literal container name": {"[lsp-adapter-dev]\nmount = \"/workspaces/lsp-adapter\"\nlsps = [\"gopls\"]\n",
-			map[string]Route{"gopls": {Container: "lsp-adapter-dev", Mount: "/workspaces/lsp-adapter"}}},
+		"block, literal container name": {"[ilmek-dev]\nmount = \"/workspaces/ilmek\"\nlsps = [\"gopls\"]\n",
+			map[string]Route{"gopls": {Container: "ilmek-dev", Mount: "/workspaces/ilmek"}}},
 		"block without a mount": {"[universal]\nlsps = [\"gopls\"]\n", nil},
 		"expanded": {"[clangd]\ncontainer = \"universal\"\nmount = \"/workspace\"\n",
 			map[string]Route{"clangd": universalW}},
@@ -411,10 +411,10 @@ func TestLoadRootRejectsWhatItWouldIgnore(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", dir)
-		if err := os.MkdirAll(filepath.Join(dir, "lsp-adapter"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, "ilmek"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "lsp-adapter", "config.toml"), []byte(src), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "ilmek", "config.toml"), []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if root, err := LoadRoot(); err == nil {

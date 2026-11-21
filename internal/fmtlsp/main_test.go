@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"lsp-adapter/internal/config"
-	"lsp-adapter/internal/container"
-	"lsp-adapter/internal/naming"
+	"ilmek/internal/config"
+	"ilmek/internal/container"
+	"ilmek/internal/naming"
 )
 
 func rule(container, mount, pattern string) config.FormatRule {

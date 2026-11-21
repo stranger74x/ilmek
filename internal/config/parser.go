@@ -9,7 +9,7 @@
 //	items = ["a", "b", "c"]   # or spread across multiple lines
 //	steps = [["a", "x"], ["b"]]   # a list of arrays, for a formatter chain
 //
-// This is intentionally not a full TOML implementation. lsp-adapter's config
+// This is intentionally not a full TOML implementation. ilmek's config
 // files only ever need flat string key=value pairs (plus flat string
 // arrays, and one list of them) inside optional section headers, so a hand-rolled parser keeps
 // the binary dependency-free (no module fetch needed at build time) and

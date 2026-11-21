@@ -1,4 +1,4 @@
-# The docker version of compose.yaml: lsp-adapter's own dev environment, for
+# The docker version of compose.yaml: ilmek's own dev environment, for
 # people who use docker instead of podman. Same container, same name, same
 # volumes - only what podman does with `keep-id` is done another way.
 #
@@ -8,7 +8,7 @@
 # Usage (once, to remember docker for this checkout: make set-engine ENGINE=docker):
 #   make dev-up      # picks this file when the engine is docker
 # or by hand:
-#   LSP_ADAPTER_UID=$(id -u) LSP_ADAPTER_GID=$(id -g) docker compose -f compose.docker.yaml up -d
+#   ILMEK_UID=$(id -u) ILMEK_GID=$(id -g) docker compose -f compose.docker.yaml up -d
 #
 # What differs from compose.yaml, and why:
 # - docker has no keep-id, so the container runs as your own user and group id
@@ -24,39 +24,39 @@
 
 services:
   volume-perms:
-    image: localhost/lsp-adapter-dev:local
+    image: localhost/ilmek-dev:local
     user: "0:0"
     volumes:
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-    command: ["chown", "-R", "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}", "/go/pkg", "/go/cache"]
+    command: ["chown", "-R", "${ILMEK_UID:?run it with make dev-up}:${ILMEK_GID:?run it with make dev-up}", "/go/pkg", "/go/cache"]
     restart: "no"
 
   dev:
-    image: localhost/lsp-adapter-dev:local
-    container_name: lsp-adapter-dev
+    image: localhost/ilmek-dev:local
+    container_name: ilmek-dev
     init: true
-    user: "${LSP_ADAPTER_UID:?run it with make dev-up}:${LSP_ADAPTER_GID:?run it with make dev-up}"
+    user: "${ILMEK_UID:?run it with make dev-up}:${ILMEK_GID:?run it with make dev-up}"
     depends_on:
       volume-perms:
         condition: service_completed_successfully
     volumes:
-      - .:/workspaces/lsp-adapter:Z
-      - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
-      - ./compose.docker.yaml:/workspaces/lsp-adapter/compose.docker.yaml:ro,Z
-      - ./tools/Containerfile:/workspaces/lsp-adapter/tools/Containerfile:ro,Z
+      - .:/workspaces/ilmek:Z
+      - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
+      - ./compose.docker.yaml:/workspaces/ilmek/compose.docker.yaml:ro,Z
+      - ./tools/Containerfile:/workspaces/ilmek/tools/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
-      # .lsp-adapter.toml decides what runs in which container.
-      - ./Makefile:/workspaces/lsp-adapter/Makefile:ro,Z
-      - ./.lsp-adapter.toml:/workspaces/lsp-adapter/.lsp-adapter.toml:ro,Z
+      # .ilmek.toml decides what runs in which container.
+      - ./Makefile:/workspaces/ilmek/Makefile:ro,Z
+      - ./.ilmek.toml:/workspaces/ilmek/.ilmek.toml:ro,Z
       # The whole .git, not only .git/hooks: a writable .git/config can point
       # core.hooksPath somewhere else, or set core.fsmonitor, and have the
       # host run a command the next time git is used there. Git is used on the
       # host only, never in this container.
-      - ./.git:/workspaces/lsp-adapter/.git:ro,Z
+      - ./.git:/workspaces/ilmek/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-    working_dir: /workspaces/lsp-adapter
+    working_dir: /workspaces/ilmek
 
 volumes:
   go-pkg-cache:

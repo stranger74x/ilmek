@@ -1,6 +1,6 @@
-# lsp-adapter's own dev environment - the equivalent of a
+# ilmek's own dev environment - the equivalent of a
 # .devcontainer/ for this repo specifically. Not a general-purpose
-# template (see README: lsp-adapter itself stays agnostic about image
+# template (see README: ilmek itself stays agnostic about image
 # and tooling choices) - just how this one repo gets developed.
 #
 # The image is not built here. `make dev-build` builds it from
@@ -10,7 +10,7 @@
 #
 #   make dev-up        # build the image (cached), start the container
 #   make dev-rebuild   # after a pin changed: recreate the container
-#   lsp-adapter run helix .
+#   ilmek run helix .
 #
 # NOTE ON USER NAMESPACES: userns_mode: "keep-id" is correct here
 # *because* golang runs as root by default and keep-id switches
@@ -24,12 +24,12 @@ x-podman:
 
 services:
   dev:
-    image: localhost/lsp-adapter-dev:local
-    container_name: lsp-adapter-dev
+    image: localhost/ilmek-dev:local
+    container_name: ilmek-dev
     init: true
     userns_mode: "keep-id"
     volumes:
-      - .:/workspaces/lsp-adapter:Z
+      - .:/workspaces/ilmek:Z
       # Read-only overlays on top of the read-write mount above: this
       # project's control-plane files - what actually decides how the
       # container itself is configured and started - shouldn't be
@@ -44,20 +44,20 @@ services:
       # NOT here: those are meant to be edited from inside, via
       # `go get -tool`. The Containerfile next to them is: it decides what
       # the next build puts in the image.
-      - ./compose.yaml:/workspaces/lsp-adapter/compose.yaml:ro,Z
-      - ./tools/Containerfile:/workspaces/lsp-adapter/tools/Containerfile:ro,Z
+      - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
+      - ./tools/Containerfile:/workspaces/ilmek/tools/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
-      # .lsp-adapter.toml decides what runs in which container.
-      - ./Makefile:/workspaces/lsp-adapter/Makefile:ro,Z
-      - ./.lsp-adapter.toml:/workspaces/lsp-adapter/.lsp-adapter.toml:ro,Z
+      # .ilmek.toml decides what runs in which container.
+      - ./Makefile:/workspaces/ilmek/Makefile:ro,Z
+      - ./.ilmek.toml:/workspaces/ilmek/.ilmek.toml:ro,Z
       # The whole .git, not only .git/hooks: a writable .git/config can point
       # core.hooksPath somewhere else, or set core.fsmonitor, and have the
       # host run a command the next time git is used there. Git is used on the
       # host only, never in this container.
-      - ./.git:/workspaces/lsp-adapter/.git:ro,Z
+      - ./.git:/workspaces/ilmek/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-    working_dir: /workspaces/lsp-adapter
+    working_dir: /workspaces/ilmek
 volumes:
   # shared with every other project's dev container - safe to share:
   # both are content-addressed, so different tool versions pinned by
