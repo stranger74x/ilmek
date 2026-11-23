@@ -11,7 +11,7 @@ import (
 
 // The dev environment is spread over a few files that name the same things: the
 // Makefile (which builds the image and starts the container), the two compose
-// files and tools/Containerfile. Nothing runs them together in a test, so a
+// files and dev/Containerfile. Nothing runs them together in a test, so a
 // name changed in one and forgotten in another would only show up when someone
 // starts the container. These tests read the files and check that they agree.
 
@@ -62,35 +62,48 @@ func TestMakefileAndComposeFilesNameTheSameImageAndContainer(t *testing.T) {
 	}
 }
 
-// The Containerfile pins golangci-lint by checksum, one per architecture, and
-// installs the Go tools of every module under tools/.
-func TestContainerfilePinsAndModules(t *testing.T) {
-	cf := readRepoFile(t, "tools/Containerfile")
+// Every tool in the Containerfile is pinned to a version, and golangci-lint also
+// to a checksum per architecture (its tarball is checked before it is unpacked).
+func TestContainerfilePins(t *testing.T) {
+	cf := readRepoFile(t, "dev/Containerfile")
 	for _, arg := range []string{"GOLANGCI_LINT_SHA256_AMD64", "GOLANGCI_LINT_SHA256_ARM64"} {
 		sum := firstMatch(t, `(?m)^ARG `+arg+`=(\S+)`, cf, arg)
 		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(sum) {
 			t.Errorf("%s is not a sha256: %q", arg, sum)
 		}
 	}
-	firstMatch(t, `(?m)^ARG GOLANGCI_LINT_VERSION=(v[0-9.]+)$`, cf, "GOLANGCI_LINT_VERSION")
-	loop := firstMatch(t, `for module in ([^;]+); do`, cf, "the module loop")
-	installed := map[string]bool{}
-	for _, m := range strings.Fields(loop) {
-		installed[m] = true
+	version := regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+	for _, arg := range []string{"GOLANGCI_LINT_VERSION", "GOPLS_VERSION", "GOIMPORTS_VERSION", "GOLANGCI_LINT_LANGSERVER_VERSION", "GOVULNCHECK_VERSION"} {
+		if v := firstMatch(t, `(?m)^ARG `+arg+`=(\S+)`, cf, arg); !version.MatchString(v) {
+			t.Errorf("%s is not a release version (vX.Y.Z): %q", arg, v)
+		}
 	}
-	mods, err := filepath.Glob("tools/*/go.mod")
+	// each `go install` uses a pinned version, never @latest or a branch
+	installs := regexp.MustCompile(`go install "([^"@]+)@\$\{([A-Z_]+)\}"`).FindAllStringSubmatch(cf, -1)
+	if len(installs) < 4 {
+		t.Errorf("expected the four Go tools to be installed with go install <tool>@${..._VERSION}, found %d", len(installs))
+	}
+	for _, m := range installs {
+		if !strings.Contains(cf, "ARG "+m[2]+"=") {
+			t.Errorf("go install %s uses ${%s}, which no ARG defines", m[1], m[2])
+		}
+	}
+	if strings.Contains(cf, "@latest") {
+		t.Error("the Containerfile mentions @latest: every tool has to be pinned")
+	}
+}
+
+// The build sends this whole directory to the engine and copies nothing from the
+// repository, so the Containerfile stays alone in it: anything added would be
+// sent with every build.
+func TestBuildContextHoldsOnlyTheContainerfile(t *testing.T) {
+	entries, err := os.ReadDir("dev")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mods = append(mods, "tools/go.mod")
-	for _, mod := range mods {
-		name := strings.TrimPrefix(strings.TrimSuffix(filepath.Dir(mod), "/"), "tools")
-		name = strings.TrimPrefix(name, "/")
-		if name == "" {
-			name = "."
-		}
-		if !installed[name] {
-			t.Errorf("%s is not installed by tools/Containerfile: add %q to its module loop", mod, name)
+	for _, e := range entries {
+		if e.Name() != "Containerfile" {
+			t.Errorf("dev/%s: the build context is dev/, and it is meant to hold only the Containerfile", e.Name())
 		}
 	}
 }
@@ -150,17 +163,18 @@ func TestNothingPointsAtTheRemovedDevScripts(t *testing.T) {
 	}
 }
 
-// dev-build builds only when tools/ is not what the image was built from, shows
-// the build's output only when it fails, and removes what it leaves by name
-// and id, never with a prune.
-// The engine is a fake that keeps the label of the "image" in a file.
-func TestDevBuildBuildsOnlyWhenToolsChanged(t *testing.T) {
+// dev-build builds only when dev/Containerfile is not what the image was built
+// from, shows the build's output only when it fails, and removes the image it
+// replaced by its id, never with a prune. The engine is a fake that keeps the
+// label and the id of the "image" in files; every build makes a new id.
+func TestDevBuildBuildsOnlyWhenTheContainerfileChanged(t *testing.T) {
 	dir := t.TempDir()
-	copyFile := func(from, to string) {
-		data, err := os.ReadFile(from)
+	for _, name := range []string{"Makefile", "go.mod", "dev/Containerfile"} {
+		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
+		to := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -168,23 +182,9 @@ func TestDevBuildBuildsOnlyWhenToolsChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	copyFile("Makefile", filepath.Join(dir, "Makefile"))
-	copyFile("go.mod", filepath.Join(dir, "go.mod"))
-	files, err := filepath.Glob("tools/*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sub, _ := filepath.Glob("tools/*/*")
-	for _, f := range append(files, sub...) {
-		if st, err := os.Stat(f); err == nil && !st.IsDir() {
-			copyFile(f, filepath.Join(dir, f))
-		}
-	}
 	fake := filepath.Join(dir, "fakebin")
 	state := filepath.Join(dir, "label")
 	calls := filepath.Join(dir, "calls")
-	// The fake keeps the label and the id of the "image" in files; every build of
-	// the final image (no --target) makes a new id.
 	script := `#!/bin/sh
 echo "$*" >> "$FAKE_CALLS"
 case "$1 $2" in
@@ -195,11 +195,8 @@ case "$1 $2" in
   esac ;;
 *) if [ "$1" = build ]; then
      if [ -n "$FAKE_FAIL" ]; then echo "STEP 3: the network is down" >&2; exit 1; fi
-     case "$*" in
-     *--target*) ;;
-     *) for a in "$@"; do case "$a" in ilmek.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
-        n=$(cat "$FAKE_STATE.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_STATE.n"; echo "sha256:image$n" > "$FAKE_STATE.id" ;;
-     esac
+     for a in "$@"; do case "$a" in ilmek.recipe=*) printf '%s\n' "${a#*=}" > "$FAKE_STATE" ;; esac; done
+     n=$(cat "$FAKE_STATE.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_STATE.n"; echo "sha256:image$n" > "$FAKE_STATE.id"
      echo "STEP 1: lots of output"
    fi ;;
 esac
@@ -212,42 +209,38 @@ esac
 	}
 	env := append(os.Environ(), "PATH="+fake+":"+os.Getenv("PATH"), "FAKE_STATE="+state, "FAKE_CALLS="+calls)
 	run := func(extra ...string) (string, error) {
-		cmd := exec.Command("make", append([]string{"--no-print-directory", "dev-build", "ENGINE=podman"}, extra...)...)
+		cmd := exec.Command("make", "--no-print-directory", "dev-build", "ENGINE=podman")
 		cmd.Dir, cmd.Env = dir, append(env, extra...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	builds := func() int {
+	calledWith := func(text string) int {
 		data, _ := os.ReadFile(calls)
-		return strings.Count(string(data), "build --label")
+		return strings.Count(string(data), text)
 	}
 
 	out, err := run()
-	if err != nil || builds() != 1 || !strings.Contains(out, "built localhost/ilmek-dev:local") || strings.Contains(out, "STEP 1") {
-		t.Fatalf("first build: err=%v builds=%d (want 1, with the build's output hidden):\n%s", err, builds(), out)
+	if err != nil || calledWith("build --label ilmek.recipe=") != 1 || !strings.Contains(out, "built localhost/ilmek-dev:local") || strings.Contains(out, "STEP 1") {
+		t.Fatalf("first build: err=%v (want one build, with the build's output hidden):\n%s", err, out)
 	}
-	data, _ := os.ReadFile(calls)
-	for _, want := range []string{"build --target golangci-lint -t localhost/ilmek-dev-stage-golangci-lint:build",
-		"build --target go-tools -t localhost/ilmek-dev-stage-go-tools:build",
-		"rmi localhost/ilmek-dev-stage-golangci-lint:build", "rmi localhost/ilmek-dev-stage-go-tools:build"} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("the calls lack %q:\n%s", want, data)
-		}
+	if !strings.Contains(out+"", "building") || calledWith("-f dev/Containerfile dev") != 1 {
+		t.Errorf("the build must use dev/ as its context:\n%s", out)
 	}
-	if strings.Contains(string(data), "prune") || strings.Contains(string(data), "rmi sha256") {
-		t.Errorf("a first build has no old image to remove, and nothing is pruned:\n%s", data)
+	if calledWith("rmi") != 0 || calledWith("prune") != 0 {
+		t.Errorf("the first build has no old image to remove, and nothing is pruned")
 	}
-	if out, err = run(); err != nil || builds() != 1 || !strings.Contains(out, "up to date") {
-		t.Fatalf("second run must not build: err=%v builds=%d:\n%s", err, builds(), out)
+	if out, err = run(); err != nil || calledWith("build --label") != 1 || !strings.Contains(out, "up to date") {
+		t.Fatalf("second run must not build: err=%v:\n%s", err, out)
 	}
-	appendTo(t, filepath.Join(dir, "tools/go.mod"), "\n// bumped\n")
-	if out, err = run(); err != nil || builds() != 2 {
-		t.Fatalf("a changed pin must build: err=%v builds=%d:\n%s", err, builds(), out)
+	appendTo(t, filepath.Join(dir, "dev/Containerfile"), "\n# a pin changed\n")
+	if out, err = run(); err != nil || calledWith("build --label") != 2 {
+		t.Fatalf("a changed Containerfile must build: err=%v:\n%s", err, out)
 	}
-	if data, _ := os.ReadFile(calls); !strings.Contains(string(data), "rmi sha256:image1") || strings.Contains(string(data), "rmi sha256:image2") {
-		t.Errorf("the second build must remove the first image by id, and keep its own:\n%s", data)
+	if calledWith("rmi sha256:image1") != 1 || calledWith("rmi sha256:image2") != 0 || calledWith("prune") != 0 {
+		data, _ := os.ReadFile(calls)
+		t.Errorf("the second build must remove the first image by id, keep its own, and prune nothing:\n%s", data)
 	}
-	appendTo(t, filepath.Join(dir, "tools/Containerfile"), "\n# changed\n")
+	appendTo(t, filepath.Join(dir, "dev/Containerfile"), "\n# changed again\n")
 	if out, err = run("FAKE_FAIL=1"); err == nil || !strings.Contains(out, "the network is down") {
 		t.Errorf("a failed build must fail and show why: err=%v\n%s", err, out)
 	}

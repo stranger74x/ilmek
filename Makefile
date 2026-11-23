@@ -11,7 +11,7 @@ SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
 # These must match compose.yaml (container_name, the image, and where it mounts
-# the repo); a test checks it. The image is built from tools/Containerfile here,
+# the repo); a test checks it. The image is built from dev/Containerfile here,
 # and not by compose: the same command for podman and docker, and for every
 # compose provider (which disagree about when `build:` rebuilds).
 DEV_CONTAINER := ilmek-dev
@@ -103,7 +103,7 @@ lint: ## static analysis (golangci-lint, rules in .golangci.yml)
 		case "$$out" in *"export data version"*|*"could not load export data"*) \
 			echo; \
 			echo "lint: $$($(EXEC) golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$($(EXEC) go env GOVERSION)): it cannot read its standard library."; \
-			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in tools/Containerfile (from the release's checksums.txt), then run make dev-rebuild." ;; \
+			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev/Containerfile (from the release's checksums.txt), then run make dev-rebuild." ;; \
 		esac; \
 	fi; \
 	exit $$code
@@ -115,7 +115,6 @@ lint: ## static analysis (golangci-lint, rules in .golangci.yml)
 # release (stripped); if govulncheck ever says it cannot read it, build one
 # without -s -w for the scan.
 vuln: build ## known vulnerabilities in what the code calls (needs network)
-	@$(EXEC) sh -c 'command -v govulncheck' >/dev/null || { echo "govulncheck is not in the image: see tools/govulncheck/go.mod (one go get -tool, then make dev-rebuild)"; exit 1; }
 	$(EXEC) govulncheck ./...
 	$(EXEC) govulncheck -mode=binary ilmek
 
@@ -146,38 +145,26 @@ require-dev-container:
 
 # --- the dev container itself, and what needs the host ------------------------
 
-# The image is built only when tools/ (the Containerfile and the pins next to
-# it) is not what the image was built from. The build puts a fingerprint of
-# tools/ on the image as a label; here the current one is compared with it, which
-# is a few files and one `image inspect`, instead of the engine walking every
-# build step to find out that everything is cached. The build's output is shown
-# only if it fails.
-#
-# Nothing is left untagged, and nothing is pruned. A multi-stage build leaves an
-# image per stage, and a rebuilt tag leaves the old image without a name. So each
-# stage of the Containerfile (every "FROM ... AS name") is built on its own with
-# a tag of its own, the final image is built from the cache of those, and then
-# the stage tags are removed by name and the old image by the id it had before.
-# An old image that a running container still uses cannot be removed: it stays
+# The image is built only when dev/Containerfile is not what the image was built
+# from. The build puts a fingerprint of the file on the image as a label; here
+# the current one is compared with it, which is one hash and one `image inspect`,
+# instead of the engine walking every build step to find out that everything is
+# cached. The build's output is shown only if it fails. The tag moves to the new
+# image and the old one is left without a name, so it is removed by the id it had
+# before the build (and not with a prune, which would take other untagged images
+# with it). One that a running container still uses cannot be removed: it stays
 # until `make dev-rebuild`, which removes the container first.
 RECIPE_LABEL := ilmek.recipe
-STAGE_TAG    := localhost/ilmek-dev-stage
 
-##@ The dev container (run on the host)
-dev-build: ## build the dev image if tools/ changed
-	@want=$$(cd tools && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16); \
+dev-build: ## build the dev image if dev/Containerfile changed
+	@want=$$(sha256sum dev/Containerfile | cut -c1-16); \
 	have=$$($(ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
-	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date (tools/ $$want)"; exit 0; fi; \
-	echo "building $(DEV_IMAGE) from tools/ ($$want): a minute or two if the tools changed"; \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
+	echo "building $(DEV_IMAGE) ($$want): a few minutes if the tools changed"; \
 	old=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
-	stages=$$(sed -n 's/^FROM .* AS \(.*\)$$/\1/p' tools/Containerfile); \
-	for st in $$stages; do \
-		$(ENGINE) build --target "$$st" -t "$(STAGE_TAG)-$$st:build" -f tools/Containerfile tools >>"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
-	done; \
-	$(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f tools/Containerfile tools >>"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if ! $(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	new=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
-	for st in $$stages; do $(ENGINE) rmi "$(STAGE_TAG)-$$st:build" >/dev/null 2>&1 || true; done; \
 	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
 	echo "built $(DEV_IMAGE)"
 

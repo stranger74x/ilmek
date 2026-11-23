@@ -1,0 +1,71 @@
+# The image of ilmek's own dev container: Go, and the tools the Makefile and the
+# editor use (gopls, goimports, golangci-lint, golangci-lint-langserver,
+# govulncheck).
+#
+#   make dev-build     # or dev-up, which builds first
+#
+# This directory holds this file and nothing else, on purpose: a build sends the
+# whole context directory to the engine, and this build copies nothing from the
+# repository, so the context is kept as small as it can be (not the repository
+# with its .git). A test checks that nothing else is added here.
+#
+# Every tool is pinned below, by version, so that nothing floats and a bump is
+# one line in a diff. The Go tools are installed with `go install <tool>@<version>`:
+# that builds each one from its own go.mod, so a bump of one can never move the
+# dependencies of another, and Go checks everything it downloads against the
+# public checksum database. The download, the source and the build caches are
+# removed in the same RUN that made them: a later layer cannot delete what an
+# earlier one holds, so the clean-up has to happen inside the block.
+#
+# To change a tool: edit its version here, then `make dev-rebuild`. The tools are
+# in /usr/local/bin, owned by root, and this file is mounted read-only in the
+# container, so a process in it can change neither the tools nor their pins.
+
+ARG GO_VERSION=1.27.4
+FROM docker.io/library/golang:${GO_VERSION}-trixie
+
+# --- golangci-lint: a release tarball, not `go install`, as its own docs
+# recommend (building it from source pulls every analyzer's dependencies in just
+# to compile one binary). The tarball is checked against the sha256 pinned here
+# before anything is unpacked. To bump: change the version and copy the two
+# linux lines from golangci-lint-<version>-checksums.txt of the release.
+ARG GOLANGCI_LINT_VERSION=v2.15.0
+ARG GOLANGCI_LINT_SHA256_AMD64=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64)  arch=amd64; sha="$GOLANGCI_LINT_SHA256_AMD64" ;; \
+      aarch64) arch=arm64; sha="$GOLANGCI_LINT_SHA256_ARM64" ;; \
+      *) echo "golangci-lint: no pinned download for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    ver="${GOLANGCI_LINT_VERSION#v}"; \
+    curl -sSfL --retry 3 --connect-timeout 10 --max-time 300 -o /tmp/gl.tar.gz \
+      "https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${arch}.tar.gz"; \
+    echo "$sha  /tmp/gl.tar.gz" > /tmp/gl.sha256; \
+    sha256sum -c /tmp/gl.sha256; \
+    tar xzf /tmp/gl.tar.gz -C /tmp --strip-components=1 "golangci-lint-${ver}-linux-${arch}/golangci-lint"; \
+    install -m 0755 /tmp/golangci-lint /usr/local/bin/golangci-lint; \
+    rm -f /tmp/gl.tar.gz /tmp/gl.sha256 /tmp/golangci-lint
+
+# --- the Go tools. goimports is part of golang.org/x/tools, so its version is
+# the version of x/tools; gopls has its own release tags in the same repository.
+ARG GOPLS_VERSION=v0.23.0
+ARG GOIMPORTS_VERSION=v0.49.0
+ARG GOLANGCI_LINT_LANGSERVER_VERSION=v0.0.12
+ARG GOVULNCHECK_VERSION=v1.9.0
+RUN set -eu; \
+    export GOBIN=/usr/local/bin GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod; \
+    go install "golang.org/x/tools/gopls@${GOPLS_VERSION}"; \
+    go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"; \
+    go install "github.com/nametake/golangci-lint-langserver@${GOLANGCI_LINT_LANGSERVER_VERSION}"; \
+    go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
+    rm -rf /tmp/gocache /tmp/gomod
+
+# keep-id (podman) and user: (docker) run the container as your own user id,
+# and that id has no /etc/passwd entry here, so HOME cannot resolve by itself.
+# Without this a shell falls back to the current directory, which is the
+# project, and leaves a stray .bash_history in it.
+ENV HOME=/tmp/developer-home \
+    GOCACHE=/go/cache
+WORKDIR /workspaces/ilmek
+CMD ["sleep", "infinity"]

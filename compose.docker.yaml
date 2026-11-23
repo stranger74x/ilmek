@@ -44,7 +44,7 @@ services:
       - .:/workspaces/ilmek:Z
       - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
       - ./compose.docker.yaml:/workspaces/ilmek/compose.docker.yaml:ro,Z
-      - ./tools/Containerfile:/workspaces/ilmek/tools/Containerfile:ro,Z
+      - ./dev/Containerfile:/workspaces/ilmek/dev/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
       # .ilmek.toml decides what runs in which container.
       - ./Makefile:/workspaces/ilmek/Makefile:ro,Z

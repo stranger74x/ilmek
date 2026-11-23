@@ -4,7 +4,7 @@
 # and tooling choices) - just how this one repo gets developed.
 #
 # The image is not built here. `make dev-build` builds it from
-# tools/Containerfile (the same command for podman and docker, whatever
+# dev/Containerfile (the same command for podman and docker, whatever
 # compose provider you use), and `make dev-up` does that first and then
 # starts this file. Run by hand, `compose up` fails until the image exists.
 #
@@ -40,12 +40,11 @@ services:
       # `restart` from the host, without necessarily being noticed.
       # Actual project source stays read-write via the mount above -
       # this only narrows the specific files that shouldn't need to
-      # change from inside at all. The tools/ go.mod files are deliberately
-      # NOT here: those are meant to be edited from inside, via
-      # `go get -tool`. The Containerfile next to them is: it decides what
-      # the next build puts in the image.
+      # change from inside at all. That includes the Containerfile, which
+      # holds the pins of every tool and decides what the next build puts in
+      # the image.
       - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
-      - ./tools/Containerfile:/workspaces/ilmek/tools/Containerfile:ro,Z
+      - ./dev/Containerfile:/workspaces/ilmek/dev/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
       # .ilmek.toml decides what runs in which container.
       - ./Makefile:/workspaces/ilmek/Makefile:ro,Z
