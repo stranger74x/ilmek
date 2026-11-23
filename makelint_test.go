@@ -37,7 +37,7 @@ func runMakeLint(t *testing.T, fakeOutput string, fakeExit int) (output string, 
 	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(engine), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("make", "--no-print-directory", "lint", "ENGINE=podman")
+	cmd := exec.Command("make", "--no-print-directory", "lint", "CONTAINER_ENGINE=podman")
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	return string(out), err == nil

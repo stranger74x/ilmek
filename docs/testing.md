@@ -66,7 +66,7 @@ make test-live
 It builds the tests and the binary they inject into the container, in the dev
 container through the engine, then runs them on the host against that same
 container. To test another container: `make test-live TARGET=<name>`. A
-failing test shows its reason and the command exits with an error. `ENGINE`
+failing test shows its reason and the command exits with an error. `CONTAINER_ENGINE`
 (default `podman`, see "Which engine" in [Developing ilmek itself](development.md)) is the only other setting; the
 dev container's name and mount path are fixed at the top of the Makefile and
 match `compose.yaml`.

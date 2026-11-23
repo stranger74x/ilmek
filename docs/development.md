@@ -45,24 +45,18 @@ Changing `compose.yaml` needs the container recreated (`make dev-down`, then
 shell in the container.
 
 **Which engine.** The Makefile uses podman unless you say otherwise. To use
-docker, say it once for your copy of the repo:
-
-```sh
-make set-engine ENGINE=docker
-```
-
-This writes `Makefile.local` with one word in it (it is in `.gitignore`, so it
-stays yours and is never committed), and every later `make` command uses
-docker without you typing it. `make` reads that file as plain text, and only
-`podman` or `docker` are accepted: the project is writable from the dev
-container and the file is not in git, so anything else in it would be a way
-to run a command on your host without git showing it. (Reading it this way
-needs GNU make 4.2 or newer.) `make help` shows which engine is set. For docker, `make dev-up`
-starts the dev container from `compose.docker.yaml` instead of
-`compose.yaml`: docker has no `keep-id`, so that file runs the container as
-your own user id and first hands the cache volumes to it. It is not tested
-(written without a docker engine at hand); fix what your docker disagrees
-with. Typing `ENGINE=...` on the command line still wins over the file.
+docker, set `CONTAINER_ENGINE` in your environment, the way you set any other
+variable (`export CONTAINER_ENGINE=docker`, or `set -Ux CONTAINER_ENGINE docker`
+in fish), or give it to one command (`make test CONTAINER_ENGINE=docker`). It is
+a variable of your shell and not a file of the project, so there is nothing to
+remember per checkout, and nothing the dev container could change from inside.
+It only chooses the engine for the dev container: what ilmek uses for your
+projects is `oci_engine` in its own `config.toml`. `make help` shows which
+engine is set. For docker, `make dev-up` starts the dev container from
+`compose.docker.yaml` instead of `compose.yaml`: docker has no `keep-id`, so that
+file runs the container as your own user id and first hands the cache volumes to
+it. It is not tested (written without a docker engine at hand); fix what your
+docker disagrees with.
 
 A few things worth knowing if you're trying to understand *why* it's
 shaped this way, not just trying to use it:

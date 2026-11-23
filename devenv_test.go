@@ -122,7 +122,7 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 		return string(out)
 	}
 	for engine, composeFile := range map[string]string{"podman": "compose.yaml", "docker": "compose.docker.yaml"} {
-		out := dry("dev-up", "ENGINE="+engine)
+		out := dry("dev-up", "CONTAINER_ENGINE="+engine)
 		build := strings.Index(out, engine+" build --label ilmek.recipe=")
 		up := strings.Index(out, engine+" compose -f "+composeFile+" up -d")
 		if build < 0 || up < 0 || build > up {
@@ -139,7 +139,7 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 // Go commands are run in the dev container, from the host: make never runs Go
 // itself.
 func TestGoCommandsRunInTheDevContainer(t *testing.T) {
-	out, err := exec.Command("make", "-n", "--no-print-directory", "build", "test", "fmt", "ENGINE=podman", "VERSION=v0").CombinedOutput()
+	out, err := exec.Command("make", "-n", "--no-print-directory", "build", "test", "fmt", "CONTAINER_ENGINE=podman", "VERSION=v0").CombinedOutput()
 	if err != nil {
 		t.Fatalf("make -n: %v\n%s", err, out)
 	}
@@ -209,7 +209,7 @@ esac
 	}
 	env := append(os.Environ(), "PATH="+fake+":"+os.Getenv("PATH"), "FAKE_STATE="+state, "FAKE_CALLS="+calls)
 	run := func(extra ...string) (string, error) {
-		cmd := exec.Command("make", "--no-print-directory", "dev-build", "ENGINE=podman")
+		cmd := exec.Command("make", "--no-print-directory", "dev-build", "CONTAINER_ENGINE=podman")
 		cmd.Dir, cmd.Env = dir, append(env, extra...)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -275,7 +275,7 @@ func TestHelpListsEveryTargetInAlignedColumns(t *testing.T) {
 		}
 		want = append(want, m[1])
 	}
-	out, err := exec.Command("make", "help", "ENGINE=podman").CombinedOutput()
+	out, err := exec.Command("make", "help", "CONTAINER_ENGINE=podman").CombinedOutput()
 	if err != nil {
 		t.Fatalf("make help: %v\n%s", err, out)
 	}
@@ -299,5 +299,50 @@ func TestHelpListsEveryTargetInAlignedColumns(t *testing.T) {
 		if !listed[name] {
 			t.Errorf("make help does not list %s:\n%s", name, out)
 		}
+	}
+}
+
+// The engine is podman unless CONTAINER_ENGINE says otherwise, from the
+// environment or the command line, and the docker compose file goes with docker
+// (a path to the docker program counts too). No file of the project chooses it:
+// the dev container can write to the project.
+func TestEngineComesFromTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	mk, err := os.ReadFile("Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Makefile"), mk, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// a file named like the old setting must change nothing
+	if err := os.WriteFile(filepath.Join(dir, "Makefile.local"), []byte("docker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dry := func(env string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("make", append([]string{"-n", "--no-print-directory", "dev-up"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = os.Environ()
+		if env != "" {
+			cmd.Env = append(cmd.Env, env)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("make -n dev-up: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if out := dry(""); !strings.Contains(out, "podman build") || !strings.Contains(out, "compose -f compose.yaml") {
+		t.Errorf("without CONTAINER_ENGINE (and with a Makefile.local that says docker) it must be podman:\n%s", out)
+	}
+	if out := dry("CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") || !strings.Contains(out, "compose -f compose.docker.yaml") {
+		t.Errorf("CONTAINER_ENGINE=docker in the environment must give docker and its compose file:\n%s", out)
+	}
+	if out := dry("CONTAINER_ENGINE=/usr/bin/docker"); !strings.Contains(out, "compose -f compose.docker.yaml") {
+		t.Errorf("a path to docker must also pick the docker compose file:\n%s", out)
+	}
+	if out := dry("", "CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") {
+		t.Errorf("CONTAINER_ENGINE=docker on the command line must give docker:\n%s", out)
 	}
 }

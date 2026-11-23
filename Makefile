@@ -18,21 +18,15 @@ DEV_CONTAINER := ilmek-dev
 DEV_IMAGE     := localhost/ilmek-dev:local
 CONTAINER_DIR := /workspaces/ilmek
 
-# Makefile.local is not in git. `make set-engine ENGINE=docker` writes it, so
-# you say which engine you use once per checkout and never type it again. It
-# holds one word, the engine. It is read as plain text and never run as make
-# code: it is not in git, and the project is writable from the container, so
-# anything else in it would be a way for the container to run a command on the
-# host without git showing it. Typing ENGINE=... on the command line still
-# wins over it. (Reading a file this way needs GNU make 4.2 or newer.)
-ENGINE_LOCAL := $(strip $(file < Makefile.local))
-ifneq ($(filter-out podman docker,$(ENGINE_LOCAL)),)
-$(error Makefile.local must hold just "podman" or "docker", not "$(ENGINE_LOCAL)". Delete it (rm Makefile.local); if you did not write it, look at what changed your project)
-endif
-
-ENGINE   ?= $(if $(ENGINE_LOCAL),$(ENGINE_LOCAL),podman)
+# The container engine, for the dev container only (what ilmek itself uses for
+# your projects is oci_engine in its config.toml, a separate setting). It is
+# podman unless CONTAINER_ENGINE says otherwise: put it in your shell once
+# (export CONTAINER_ENGINE=docker), or give it to one command
+# (make test CONTAINER_ENGINE=docker). It comes from your environment and from
+# no file of the project, which the dev container can write to.
+CONTAINER_ENGINE ?= podman
 # The compose file of the dev container: the docker one for docker.
-COMPOSE_FILE = $(if $(filter docker,$(ENGINE)),compose.docker.yaml,compose.yaml)
+DEV_COMPOSE = $(if $(findstring docker,$(CONTAINER_ENGINE)),compose.docker.yaml,compose.yaml)
 PREFIX   ?= $(HOME)/.local/bin
 FUZZTIME ?= 30s
 # The container test-live runs against: the dev container unless told otherwise.
@@ -49,7 +43,7 @@ MODULE  = $(shell sed -n 's/^module //p' go.mod)
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
 
 # Runs a command in the dev container.
-EXEC    = $(ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
+EXEC    = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
 
 # The commands that need the dev container to be running.
@@ -66,7 +60,7 @@ DEV_COMMANDS := build fmt test lint vuln fuzz live-files
 FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
 
 .DEFAULT_GOAL := help
-.PHONY: help version $(DEV_COMMANDS) install test-live clean require-dev-container set-engine dev-build dev-up dev-down dev-rebuild dev-shell
+.PHONY: help version $(DEV_COMMANDS) install test-live clean require-dev-container dev-build dev-up dev-down dev-rebuild dev-shell
 
 # --- the Go commands: run in the dev container ------------------------------
 
@@ -131,7 +125,7 @@ fuzz: ## fuzz every Fuzz* test for FUZZTIME each (default 30s)
 	done
 
 test-live: live-files ## tests against a real container: TARGET=<name> (default: dev)
-	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
+	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(CONTAINER_ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 # The two files test-live runs: the compiled tests and the binary they inject
@@ -141,7 +135,7 @@ live-files:
 	$(GOBUILD) -o ilmek .
 
 require-dev-container:
-	@[ "$$($(ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
+	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
 # --- the dev container itself, and what needs the host ------------------------
 
@@ -158,19 +152,19 @@ RECIPE_LABEL := ilmek.recipe
 
 dev-build: ## build the dev image if dev/Containerfile changed
 	@want=$$(sha256sum dev/Containerfile | cut -c1-16); \
-	have=$$($(ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
 	echo "building $(DEV_IMAGE) ($$want): a few minutes if the tools changed"; \
-	old=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! $(ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	new=$$($(ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
-	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
+	if ! $(CONTAINER_ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
 	echo "built $(DEV_IMAGE)"
 
 # Every compose command of the dev container: compose.docker.yaml wants the
 # user and group id, compose.yaml (keep-id) ignores them.
-COMPOSE = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(ENGINE) compose -f $(COMPOSE_FILE)
+COMPOSE = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(CONTAINER_ENGINE) compose -f $(DEV_COMPOSE)
 
 dev-up: dev-build ## build the image if needed, start the dev container
 	$(COMPOSE) up -d
@@ -179,7 +173,7 @@ dev-down: ## stop and remove the dev container
 	$(COMPOSE) down
 
 dev-shell: require-dev-container ## open a shell in the dev container
-	$(ENGINE) exec -it -w $(CONTAINER_DIR) $(DEV_CONTAINER) bash
+	$(CONTAINER_ENGINE) exec -it -w $(CONTAINER_DIR) $(DEV_CONTAINER) bash
 
 # `up` alone keeps a container that is running, and not every compose provider
 # notices a new image; down and up always give a container from the new one.
@@ -204,14 +198,8 @@ clean: ## remove the built files
 	rm -f ilmek live.test
 
 
-set-engine: ## remember the engine: make set-engine ENGINE=docker|podman
-	@[ "$(origin ENGINE)" = "command line" ] || { echo "say which engine: make set-engine ENGINE=docker (or ENGINE=podman). It is $(ENGINE) now."; exit 1; }
-	@case "$(ENGINE)" in podman|docker) ;; *) echo "ENGINE must be podman or docker, not \"$(ENGINE)\"."; exit 1;; esac
-	@printf '%s\n' "$(ENGINE)" > Makefile.local
-	@echo "engine for this checkout: $(ENGINE) (kept in Makefile.local)"
-
 help: ## show this list
-	@echo "engine: $(ENGINE)$(if $(ENGINE_LOCAL),  (kept in Makefile.local))"
+	@echo "engine: $(CONTAINER_ENGINE)"
 	@echo "variables: V=1 full test output, FUZZTIME=$(FUZZTIME), TARGET=<container> for test-live,"
-	@echo "           PREFIX=$(PREFIX), ENGINE=podman|docker"
+	@echo "           PREFIX=$(PREFIX), CONTAINER_ENGINE=podman|docker"
 	@awk -F':.*## ' 'NR==FNR { if ($$0 ~ /^[a-z-]+:.*## / && length($$1) > w) w = length($$1); next } /^##@ / { printf "\n%s\n", substr($$0, 5); next } /^[a-z-]+:.*## / { printf "  %-" w "s  %s\n", $$1, $$2 }' $(MAKEFILE_LIST) $(MAKEFILE_LIST)

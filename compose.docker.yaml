@@ -5,7 +5,7 @@
 # NOT TESTED: written without a docker engine at hand. Treat it as a starting
 # point and fix what your docker disagrees with.
 #
-# Usage (once, to remember docker for this checkout: make set-engine ENGINE=docker):
+# Usage (with CONTAINER_ENGINE=docker in your environment):
 #   make dev-up      # picks this file when the engine is docker
 # or by hand:
 #   ILMEK_UID=$(id -u) ILMEK_GID=$(id -g) docker compose -f compose.docker.yaml up -d
