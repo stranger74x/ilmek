@@ -145,12 +145,26 @@ func TestGoCommandsRunInTheDevContainer(t *testing.T) {
 	}
 	for _, want := range []string{
 		"podman exec -w /workspaces/ilmek ilmek-dev env CGO_ENABLED=0 go build",
-		"podman exec -w /workspaces/ilmek ilmek-dev go vet ./...",
-		"podman exec -w /workspaces/ilmek ilmek-dev gofmt -l -w .",
+		"podman exec -w /workspaces/ilmek ilmek-dev golangci-lint run ./...",
+		"podman exec -w /workspaces/ilmek ilmek-dev go test -count=1 -race",
+		"podman exec -w /workspaces/ilmek ilmek-dev golangci-lint fmt",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// `make test` runs no separate gofmt or go vet: golangci-lint does both, and
+// this is what makes that true. Without the formatter in the config, a badly
+// formatted file would pass `make test`.
+func TestLintAlsoChecksFormatting(t *testing.T) {
+	cfg := readRepoFile(t, ".golangci.yml")
+	if !regexp.MustCompile(`(?ms)^formatters:.*?^\s+enable:\s*\n(\s+- \w+\n)*\s+- gofmt\b`).MatchString(cfg) {
+		t.Error(".golangci.yml does not enable the gofmt formatter: make lint (and so make test) would not catch unformatted files")
+	}
+	if !regexp.MustCompile(`(?m)^\s*default:\s*standard\b`).MatchString(cfg) {
+		t.Error(".golangci.yml does not use the standard linters, which include govet: make test runs no separate go vet")
 	}
 }
 
@@ -263,7 +277,7 @@ func appendTo(t *testing.T, path, text string) {
 // the two helpers, and every description is listed, in columns that line up and
 // that fit a terminal of 80 columns.
 func TestHelpListsEveryTargetInAlignedColumns(t *testing.T) {
-	helpers := map[string]bool{"require-dev-container": true, "live-files": true}
+	helpers := map[string]bool{"require-dev-container": true}
 	mk := readRepoFile(t, "Makefile")
 	var want []string
 	for _, m := range regexp.MustCompile(`(?m)^([a-z][a-z-]*):(.*)$`).FindAllStringSubmatch(mk, -1) {

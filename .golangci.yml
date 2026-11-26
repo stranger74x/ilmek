@@ -41,3 +41,8 @@ linters:
       - path: internal/agent/(client|protocol|run)\.go
         linters: [gosec]
         text: "G115"
+
+# gofmt is checked by `make lint` and applied by `make fmt`.
+formatters:
+  enable:
+    - gofmt

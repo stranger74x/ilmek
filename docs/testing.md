@@ -1,9 +1,9 @@
 # Testing
 
 ```sh
-make test       # before a commit: gofmt, go vet, golangci-lint, and the tests with -race
+make test       # before a commit: lint, then the tests with -race
 make test V=1   # the same, with all of the tests' output
-make lint       # only the static analysis
+make lint       # only lint: go vet, gofmt, golangci-lint's linters
 ```
 
 (All of them run in the dev container, see [Developing ilmek itself](development.md).

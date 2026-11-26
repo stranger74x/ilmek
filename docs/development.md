@@ -3,7 +3,7 @@
 `make help` lists the shortcuts. `make` always runs on the host. Go lives
 only in the dev container, because the Go on a host can be another version, so
 the Go commands (`make build`, `make test` before a commit, `make fmt` which
-fixes what `make test` reports as not formatted, `make lint`, `make vuln`,
+fixes what `make lint` reports as not formatted, `make lint`, `make vuln`,
 `make fuzz`) run there for you through the container engine:
 you never type `podman exec`, and what they write (the binary, formatted code)
 lands in your checkout through the bind mount. The container must be running

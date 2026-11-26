@@ -1,122 +1,83 @@
-# Build, test and install ilmek. `make help` lists the commands;
-# docs/development.md has the long version.
+# Build, check and install ilmek. `make help` lists the commands;
+# docs/development.md says why it is shaped this way.
 #
-# make runs on the host, always. Go lives only in the dev container, so the Go of
-# the host never matters: every Go command here is a `podman exec` (or docker) into
-# the container, and the files it writes (the binary, formatted code) land in
-# your checkout through the bind mount. Nothing is typed inside the container;
-# `make dev-shell` opens one if you want to look around.
+# make runs on the host. Go lives only in the dev container, so every Go command
+# below is an `exec` into it (nothing is typed inside; `make dev-shell` opens a
+# shell there). What it writes lands in your checkout through the bind mount.
 
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 
-# These must match compose.yaml (container_name, the image, and where it mounts
-# the repo); a test checks it. The image is built from dev/Containerfile here,
-# and not by compose: the same command for podman and docker, and for every
-# compose provider (which disagree about when `build:` rebuilds).
+# --- settings ----------------------------------------------------------------
+
+# The engine of the dev container (not oci_engine, which is what ilmek uses for
+# your projects). Podman unless your environment says otherwise:
+# export CONTAINER_ENGINE=docker, or give it to one command.
+CONTAINER_ENGINE ?= podman
+PREFIX           ?= $(HOME)/.local/bin
+FUZZTIME         ?= 30s
+TARGET           ?= $(DEV_CONTAINER)
+
+# These must match compose.yaml (a test checks it).
 DEV_CONTAINER := ilmek-dev
 DEV_IMAGE     := localhost/ilmek-dev:local
 CONTAINER_DIR := /workspaces/ilmek
+DEV_COMPOSE    = $(if $(findstring docker,$(CONTAINER_ENGINE)),compose.docker.yaml,compose.yaml)
+COMPOSE        = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(CONTAINER_ENGINE) compose -f $(DEV_COMPOSE)
+EXEC           = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
-# The container engine, for the dev container only (what ilmek itself uses for
-# your projects is oci_engine in its config.toml, a separate setting). It is
-# podman unless CONTAINER_ENGINE says otherwise: put it in your shell once
-# (export CONTAINER_ENGINE=docker), or give it to one command
-# (make test CONTAINER_ENGINE=docker). It comes from your environment and from
-# no file of the project, which the dev container can write to.
-CONTAINER_ENGINE ?= podman
-# The compose file of the dev container: the docker one for docker.
-DEV_COMPOSE = $(if $(findstring docker,$(CONTAINER_ENGINE)),compose.docker.yaml,compose.yaml)
-PREFIX   ?= $(HOME)/.local/bin
-FUZZTIME ?= 30s
-# The container test-live runs against: the dev container unless told otherwise.
-TARGET   ?= $(DEV_CONTAINER)
-
-# -buildvcs=false: Go would stamp the build from git itself, and fail the whole
-# build ("error obtaining VCS status") when git, inside the container, refuses
-# the bind-mounted checkout. The version is worked out here, on the host, which
-# owns the checkout, and handed to the linker.
-# Static, and the same file for the same commit (see docs/install.md).
-# These use = and not := on purpose: they are only evaluated by the commands
-# that build, so `make help` never runs git.
+# -buildvcs=false: git inside the container refuses the bind-mounted checkout, so
+# the version comes from git on the host and is handed to the linker. These two
+# use = so that only the commands that build run git, never `make help`.
 MODULE  = $(shell sed -n 's/^module //p' go.mod)
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
-
-# Runs a command in the dev container.
-EXEC    = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
 
-# The commands that need the dev container to be running.
-DEV_COMMANDS := build fmt test lint vuln fuzz live-files
-
-# One line per package plus every failure and its messages; the rest is hidden.
-# A data race report is kept whole (its header, who read and wrote, and the
-# frames): "race detected" alone does not say where.
-# --line-buffered: grep writes at once what it finds instead of in big blocks.
-# Without it, results typed on the host (through `podman exec`, which gives no
-# terminal, so a pipe) all come at the end; with a terminal they came as they
-# were found. Measured: four results that finish at 7s, 12s, 13s and 13s all
-# showed up at 17s.
-FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
+# Test output: a line per package, every failure with its messages, a race report
+# whole. --line-buffered: results appear as they come, not all at the end (there
+# is no terminal through `exec`, so grep would otherwise write in big blocks).
+FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\\)$$|\\.go:[0-9]+ \\+0x'
 
 .DEFAULT_GOAL := help
-.PHONY: help version $(DEV_COMMANDS) install test-live clean require-dev-container dev-build dev-up dev-down dev-rebuild dev-shell
-
-# --- the Go commands: run in the dev container ------------------------------
-
-$(DEV_COMMANDS): require-dev-container
+.PHONY: help version install clean build fmt lint test vuln fuzz test-live \
+        require-dev-container dev-build dev-up dev-down dev-shell dev-rebuild
 
 ##@ Build and check (they run in the dev container, which must be running)
-build: ## build ./ilmek, the way a release is built
+build: require-dev-container ## build ./ilmek, the way a release is built
 	$(GOBUILD) -o ilmek .
 
 install: build ## build, then put the binary in PREFIX
 	install -D -m 755 ilmek $(PREFIX)/ilmek
 	@$(MAKE) --no-print-directory version
 
-fmt: ## format the code (test only checks it)
-	$(EXEC) gofmt -l -w .
+fmt: require-dev-container ## format the code (lint only checks it)
+	$(EXEC) golangci-lint fmt
 
-test: ## before a commit: gofmt, vet, lint, race tests (V=1: full output)
-	@out=$$($(EXEC) gofmt -l .); [ -z "$$out" ] || { echo "not formatted (make fmt fixes it):"; echo "$$out"; exit 1; }
-	$(EXEC) go vet ./...
-	@$(MAKE) --no-print-directory lint
-	$(EXEC) go test -count=1 -race $(if $(V),-v) ./... 2>&1 | $(if $(V),cat,$(FILTER))
-
-# golangci-lint reads the standard library the way the container's Go compiled
-# it, and can only read what it is new enough to know. When the Go in the
-# container outruns it, it stops with a wall of "could not import" errors that
-# ends in "export data version N is greater than maximum supported version M"
-# and says nothing about what to do. That error is what is looked for here, and
-# not a comparison of Go versions: two releases of golangci-lint that both say
-# "built with go1.27.0" behaved differently against the same compiler.
-lint: ## static analysis (golangci-lint, rules in .golangci.yml)
-	@out=$$($(EXEC) golangci-lint run ./... 2>&1); code=$$?; \
-	printf '%s\n' "$$out"; \
-	if [ $$code -ne 0 ]; then \
-		case "$$out" in *"export data version"*|*"could not load export data"*) \
-			echo; \
-			echo "lint: $$($(EXEC) golangci-lint --version | sed 's/ built with.*//; s/ has version//') is too old for the Go in this container ($$($(EXEC) go env GOVERSION)): it cannot read its standard library."; \
-			echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev/Containerfile (from the release's checksums.txt), then run make dev-rebuild." ;; \
-		esac; \
+# Besides the linters this checks gofmt (see .golangci.yml). A golangci-lint older
+# than the container's Go cannot read its standard library and fails with a wall
+# of "export data version" errors that say nothing about what to do: that error is
+# recognized here and the fix is said.
+lint: require-dev-container ## static analysis and format check (.golangci.yml)
+	@out=$$($(EXEC) golangci-lint run ./... 2>&1); code=$$?; printf '%s\n' "$$out"; \
+	if [ $$code -ne 0 ] && grep -qE 'export data version|could not load export data' <<<"$$out"; then \
+		echo; \
+		echo "lint: golangci-lint $$($(EXEC) golangci-lint --version | cut -d' ' -f4) is too old for the Go in this container ($$($(EXEC) go version | cut -d' ' -f3)): it cannot read its standard library."; \
+		echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev/Containerfile (from the release's checksums.txt), then run make dev-rebuild."; \
 	fi; \
 	exit $$code
 
-# Not part of `make test`: it needs the network and reads a database that
-# changes every day, so the same commit could pass today and fail tomorrow,
-# and a gate before a commit has to give the same answer twice. Run it now and
-# then, and before a release. The program is scanned as it is built for
-# release (stripped); if govulncheck ever says it cannot read it, build one
-# without -s -w for the scan.
+test: lint ## before a commit: lint, then the race tests (V=1: full output)
+	$(EXEC) go test -count=1 -race $(if $(V),-v) ./... 2>&1 | $(if $(V),cat,$(FILTER))
+
+# Not part of `make test`: it needs the network and a database that changes every
+# day, so a gate built on it would not give the same answer twice.
 vuln: build ## known vulnerabilities in what the code calls (needs network)
 	$(EXEC) govulncheck ./...
 	$(EXEC) govulncheck -mode=binary ilmek
 
-# Finds every Fuzz* test in the project and runs each for FUZZTIME, so that a new
-# fuzz test is never forgotten. The name is anchored: -fuzz takes a pattern, and
-# one that matches two tests (FuzzParse also matches FuzzParseFormatSteps) makes
-# go test refuse to run at all.
-fuzz: ## fuzz every Fuzz* test for FUZZTIME each (default 30s)
+# Every Fuzz* test, so a new one is never forgotten. The name is anchored: -fuzz
+# takes a pattern, and one that matches two tests makes go test refuse to run.
+fuzz: require-dev-container ## fuzz every Fuzz* test for FUZZTIME each (default 30s)
 	@set -e; for pkg in $$($(EXEC) go list ./...); do \
 	  for t in $$($(EXEC) go test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
 	    echo "fuzzing $$t in $$pkg"; \
@@ -124,47 +85,35 @@ fuzz: ## fuzz every Fuzz* test for FUZZTIME each (default 30s)
 	  done; \
 	done
 
-test-live: live-files ## tests against a real container: TARGET=<name> (default: dev)
-	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(CONTAINER_ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
-		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
-
-# The two files test-live runs: the compiled tests and the binary they inject
-# into the container.
-live-files:
+# The tests are compiled in the container, with the binary they inject into it,
+# and run on the host against that container.
+test-live: require-dev-container ## tests against a real container: TARGET=<name> (default: dev)
 	$(EXEC) env CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
 	$(GOBUILD) -o ilmek .
+	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(CONTAINER_ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
+		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 require-dev-container:
 	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
-# --- the dev container itself, and what needs the host ------------------------
+##@ The dev container (run on the host)
 
-# The image is built only when dev/Containerfile is not what the image was built
-# from. The build puts a fingerprint of the file on the image as a label; here
-# the current one is compared with it, which is one hash and one `image inspect`,
-# instead of the engine walking every build step to find out that everything is
-# cached. The build's output is shown only if it fails. The tag moves to the new
-# image and the old one is left without a name, so it is removed by the id it had
-# before the build (and not with a prune, which would take other untagged images
-# with it). One that a running container still uses cannot be removed: it stays
-# until `make dev-rebuild`, which removes the container first.
-RECIPE_LABEL := ilmek.recipe
-
+# Builds only when dev/Containerfile changed since the image was built. Its hash is
+# kept on the image as a label, so "nothing changed" is one inspect and not a
+# cached build walking every step. The build's output is shown only on failure,
+# and the image that loses the tag is removed by id (a prune would take other
+# untagged images too).
 dev-build: ## build the dev image if dev/Containerfile changed
 	@want=$$(sha256sum dev/Containerfile | cut -c1-16); \
-	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "$(RECIPE_LABEL)"}}' $(DEV_IMAGE) 2>/dev/null); \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "ilmek.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
 	echo "building $(DEV_IMAGE) ($$want): a few minutes if the tools changed"; \
 	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! $(CONTAINER_ENGINE) build --label $(RECIPE_LABEL)=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! $(CONTAINER_ENGINE) build --label ilmek.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
 	echo "built $(DEV_IMAGE)"
-
-# Every compose command of the dev container: compose.docker.yaml wants the
-# user and group id, compose.yaml (keep-id) ignores them.
-COMPOSE = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(CONTAINER_ENGINE) compose -f $(DEV_COMPOSE)
 
 dev-up: dev-build ## build the image if needed, start the dev container
 	$(COMPOSE) up -d
@@ -175,8 +124,8 @@ dev-down: ## stop and remove the dev container
 dev-shell: require-dev-container ## open a shell in the dev container
 	$(CONTAINER_ENGINE) exec -it -w $(CONTAINER_DIR) $(DEV_CONTAINER) bash
 
-# `up` alone keeps a container that is running, and not every compose provider
-# notices a new image; down and up always give a container from the new one.
+# `up` keeps a running container, and not every compose provider notices a new
+# image: down and up always give a container from the new one.
 dev-rebuild: ## recreate the container from a freshly built image
 	@$(MAKE) --no-print-directory dev-down
 	@$(MAKE) --no-print-directory dev-up
@@ -197,9 +146,8 @@ version: ## version of this checkout and of the installed ilmek
 clean: ## remove the built files
 	rm -f ilmek live.test
 
-
 help: ## show this list
 	@echo "engine: $(CONTAINER_ENGINE)"
 	@echo "variables: V=1 full test output, FUZZTIME=$(FUZZTIME), TARGET=<container> for test-live,"
 	@echo "           PREFIX=$(PREFIX), CONTAINER_ENGINE=podman|docker"
-	@awk -F':.*## ' 'NR==FNR { if ($$0 ~ /^[a-z-]+:.*## / && length($$1) > w) w = length($$1); next } /^##@ / { printf "\n%s\n", substr($$0, 5); next } /^[a-z-]+:.*## / { printf "  %-" w "s  %s\n", $$1, $$2 }' $(MAKEFILE_LIST) $(MAKEFILE_LIST)
+	@awk -F':.*## ' '/^##@ /{printf "\n%s\n", substr($$0, 5)} /^[a-z-]+:.*## /{printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
