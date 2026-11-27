@@ -73,11 +73,13 @@ shaped this way, not just trying to use it:
   sends its whole context directory to the engine. This build copies nothing from
   the repository, so the context is as small as it can be, and not the whole
   checkout with its `.git`. A test fails if anything else is added to `dev/`.
-- **govulncheck** is one of the pinned tools. `make vuln` runs it on the source
-  and on the built program. It is not part of `make test`: it needs the network
-  and reads a database that changes every day, so the same commit could pass
-  today and fail tomorrow, and a gate before a commit has to give the same answer
-  twice.
+- **govulncheck** is one of the pinned tools. `make vuln` runs it on the source.
+  It is not part of `make test`: it needs the network and reads a database that
+  changes every day, so the same commit could pass today and fail tomorrow, and a
+  gate before a commit has to give the same answer twice. It does not also scan a
+  built binary: one built from this tree with this Go says the same thing. A
+  binary scan is for release files, which can differ (another architecture,
+  another Go), so it belongs to the release step.
 - **golangci-lint is fetched as a release tarball**, not `go install`ed: lighter
   (no source tree plus every analyzer's own dependencies pulled in just to
   compile one binary), and it's golangci-lint's own documented preferred install

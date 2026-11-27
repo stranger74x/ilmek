@@ -70,10 +70,11 @@ test: lint ## before a commit: lint, then the race tests (V=1: full output)
 	$(EXEC) go test -count=1 -race $(if $(V),-v) ./... 2>&1 | $(if $(V),cat,$(FILTER))
 
 # Not part of `make test`: it needs the network and a database that changes every
-# day, so a gate built on it would not give the same answer twice.
-vuln: build ## known vulnerabilities in what the code calls (needs network)
+# day, so a gate built on it would not give the same answer twice. Source only: a
+# scan of a binary built from this tree with this Go would repeat it. It belongs
+# to release files, which can differ (another architecture, another Go).
+vuln: require-dev-container ## known vulnerabilities in what the code calls (needs network)
 	$(EXEC) govulncheck ./...
-	$(EXEC) govulncheck -mode=binary ilmek
 
 # Every Fuzz* test, so a new one is never forgotten. The name is anchored: -fuzz
 # takes a pattern, and one that matches two tests makes go test refuse to run.
