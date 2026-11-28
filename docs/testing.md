@@ -68,8 +68,9 @@ container through the engine, then runs them on the host against that same
 container. To test another container: `make test-live TARGET=<name>`. A
 failing test shows its reason and the command exits with an error. `CONTAINER_ENGINE`
 (default `podman`, see "Which engine" in [Developing ilmek itself](development.md)) is the only other setting; the
-dev container's name and mount path are fixed at the top of the Makefile and
-match `compose.yaml`.
+dev container's name, image and mount path are written once, at the top of the
+Makefile (compose gets them from there; `.ilmek.toml` has to match, and a test
+checks it).
 
 They check that the real `podman cp ... -` output is read correctly (files,
 symlinks, directories, missing files), that the agent can be injected and

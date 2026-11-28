@@ -14,8 +14,8 @@ inside the container; `make dev-shell` opens a shell there if you want to look
 around.
 
 This repo's own dev environment lives here too: `dev/Containerfile` (the image,
-and the pin of every tool in it), `compose.yaml` (how it runs) and
-`.ilmek.toml` (which tools the editor reaches in it) - the
+and the pin of every tool in it), `compose.yaml` with the file of your engine
+(how it runs) and `.ilmek.toml` (which tools the editor reaches in it) - the
 equivalent of a `.devcontainer/` for this specific repo, not a
 general-purpose template (ilmek itself does not depend on any of it).
 
@@ -40,7 +40,12 @@ container first. What the fingerprint does not see is the base image: its tag
 `podman build --pull=newer --no-cache -f dev/Containerfile dev` by hand, once
 in a while.
 
-Changing `compose.yaml` needs the container recreated (`make dev-down`, then
+`compose.yaml` is the part common to podman and docker. `make dev-up` adds the
+file of the engine, `compose.podman.yaml` (`keep-id`) or `compose.docker.yaml`
+(`user:` and the volume-permissions step), and hands compose the names it uses
+(`DEV_IMAGE`, `DEV_CONTAINER`, `DEV_DIR`) from the top of the Makefile, so each
+is written once. Run `compose` by hand without them and it stops with a message.
+Changing a compose file needs the container recreated (`make dev-down`, then
 `make dev-up`); `podman restart` does not apply it. `make dev-shell` opens a
 shell in the container.
 
@@ -52,11 +57,11 @@ a variable of your shell and not a file of the project, so there is nothing to
 remember per checkout, and nothing the dev container could change from inside.
 It only chooses the engine for the dev container: what ilmek uses for your
 projects is `oci_engine` in its own `config.toml`. `make help` shows which
-engine is set. For docker, `make dev-up` starts the dev container from
-`compose.docker.yaml` instead of `compose.yaml`: docker has no `keep-id`, so that
-file runs the container as your own user id and first hands the cache volumes to
-it. It is not tested (written without a docker engine at hand); fix what your
-docker disagrees with.
+engine is set. For docker, `make dev-up` uses `compose.docker.yaml` on top of
+`compose.yaml`: docker has no `keep-id`, so that file runs the container as your
+own user id and first hands the cache volumes to it. It is checked with
+`docker compose config` but never run on a docker engine; fix what your docker
+disagrees with.
 
 A few things worth knowing if you're trying to understand *why* it's
 shaped this way, not just trying to use it:
@@ -102,7 +107,7 @@ shaped this way, not just trying to use it:
   `git pull`, a newer Go) reaches the tools with `make dev-rebuild`; `make dev-up`
   builds too, but an already running container keeps its old image until it is
   recreated.
-- **`userns_mode: "keep-id"`** is correct here specifically because
+- **`userns_mode: "keep-id"`** (in `compose.podman.yaml`) is correct here specifically because
   the golang image runs as root by default; keep-id switches the
   container's own process to run as your host UID instead - not just a
   UID *mapping* change, it changes which identity the process itself
@@ -112,7 +117,7 @@ shaped this way, not just trying to use it:
   in the Containerfile rather than left to whatever a shell falls back to (which turned out
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
-- **`compose.yaml`, `dev/Containerfile`, the
+- **The compose files, `dev/Containerfile`, the
   `Makefile`, `.ilmek.toml`, and the whole `.git`** are mounted
   read-only, layered on top of the
   read-write project mount - a compromised or just-buggy process

@@ -1,0 +1,10 @@
+# The podman part of the dev environment (see compose.yaml). keep-id runs the
+# container as your own user id; the golang image runs as root by default, and
+# this changes which identity the process itself runs as. That id has no
+# /etc/passwd entry in the image, so HOME is set in dev/Containerfile.
+x-podman:
+  in_pod: false
+
+services:
+  dev:
+    userns_mode: "keep-id"

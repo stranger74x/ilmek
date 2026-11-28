@@ -1,67 +1,46 @@
-# ilmek's own dev environment - the equivalent of a
-# .devcontainer/ for this repo specifically. Not a general-purpose
-# template (see docs/development.md: ilmek itself stays agnostic about image
-# and tooling choices) - just how this one repo gets developed.
+# ilmek's own dev environment: the equivalent of a .devcontainer/ for this repo.
+# Not a template for others, just how this repo gets developed.
 #
-# The image is not built here. `make dev-build` builds it from
-# dev/Containerfile (the same command for podman and docker, whatever
-# compose provider you use), and `make dev-up` does that first and then
-# starts this file. Run by hand, `compose up` fails until the image exists.
+# This is the part that is the same for podman and docker. `make dev-up` adds the
+# file of the engine (compose.podman.yaml or compose.docker.yaml) and passes the
+# names used below from the Makefile, so they are written once. The image is built
+# by `make dev-build` (dev/Containerfile), not here.
 #
-#   make dev-up        # build the image (cached), start the container
+#   make dev-up        # build the image if needed, start the container
 #   make dev-rebuild   # after a pin changed: recreate the container
 #   ilmek run helix .
-#
-# NOTE ON USER NAMESPACES: userns_mode: "keep-id" is correct here
-# *because* golang runs as root by default and keep-id switches
-# the running identity to your own host UID instead (see this repo's
-# history/commit log for the fuller explanation of why that's the
-# right call for a root-default image, and the wrong one for an image
-# that already runs as a non-root user). HOME and GOCACHE are set in the
-# Containerfile, see why there.
-x-podman:
-  in_pod: false
 
 services:
   dev:
-    image: localhost/ilmek-dev:local
-    container_name: ilmek-dev
+    image: ${DEV_IMAGE:?run it through make dev-up}
+    container_name: ${DEV_CONTAINER:?run it through make dev-up}
+    working_dir: ${DEV_DIR:?run it through make dev-up}
     init: true
-    userns_mode: "keep-id"
     volumes:
-      - .:/workspaces/ilmek:Z
-      # Read-only overlays on top of the read-write mount above: this
-      # project's control-plane files - what actually decides how the
-      # container itself is configured and started - shouldn't be
-      # writable from inside the very container they control. A
-      # compromised or just-buggy process in here modifying, say,
-      # compose.yaml wouldn't do anything to the currently-running
-      # container, but it WOULD silently apply on the next `up`/
-      # `restart` from the host, without necessarily being noticed.
-      # Actual project source stays read-write via the mount above -
-      # this only narrows the specific files that shouldn't need to
-      # change from inside at all. That includes the Containerfile, which
-      # holds the pins of every tool and decides what the next build puts in
-      # the image.
-      - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
-      - ./dev/Containerfile:/workspaces/ilmek/dev/Containerfile:ro,Z
+      - .:${DEV_DIR}:Z
+      # Read-only over the project mount: the files that decide how this container
+      # is built and started must not be writable from inside it, or a change would
+      # apply silently at the next `up`. That includes the Containerfile, which
+      # holds the pin of every tool, and these compose files.
+      - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,Z
+      - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,Z
+      - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,Z
+      - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,Z
       # The Makefile is run by the host (make install, make dev-up, ...), and
       # .ilmek.toml decides what runs in which container.
-      - ./Makefile:/workspaces/ilmek/Makefile:ro,Z
-      - ./.ilmek.toml:/workspaces/ilmek/.ilmek.toml:ro,Z
+      - ./Makefile:${DEV_DIR}/Makefile:ro,Z
+      - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,Z
       # The whole .git, not only .git/hooks: a writable .git/config can point
-      # core.hooksPath somewhere else, or set core.fsmonitor, and have the
-      # host run a command the next time git is used there. Git is used on the
-      # host only, never in this container.
-      - ./.git:/workspaces/ilmek/.git:ro,Z
+      # core.hooksPath somewhere else, or set core.fsmonitor, and have the host run
+      # a command the next time git is used there. Git is used on the host only.
+      - ./.git:${DEV_DIR}/.git:ro,Z
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-    working_dir: /workspaces/ilmek
+
 volumes:
-  # shared with every other project's dev container - safe to share:
-  # both are content-addressed, so different tool versions pinned by
-  # different projects don't collide, and identical ones don't get
-  # redundantly re-downloaded or recompiled.
+  # Shared with every other project's dev container. Both are content-addressed,
+  # so different tool versions do not collide and identical ones are not fetched
+  # or compiled twice.
   go-pkg-cache:
     name: global-go-pkg-cache
   go-build-cache:

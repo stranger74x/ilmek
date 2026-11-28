@@ -18,12 +18,12 @@ PREFIX           ?= $(HOME)/.local/bin
 FUZZTIME         ?= 30s
 TARGET           ?= $(DEV_CONTAINER)
 
-# These must match compose.yaml (a test checks it).
+# compose reads these names from here (see COMPOSE), so each is written once.
 DEV_CONTAINER := ilmek-dev
 DEV_IMAGE     := localhost/ilmek-dev:local
 CONTAINER_DIR := /workspaces/ilmek
-DEV_COMPOSE    = $(if $(findstring docker,$(CONTAINER_ENGINE)),compose.docker.yaml,compose.yaml)
-COMPOSE        = ILMEK_UID=$$(id -u) ILMEK_GID=$$(id -g) $(CONTAINER_ENGINE) compose -f $(DEV_COMPOSE)
+COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(CONTAINER_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
+                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
 EXEC           = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # -buildvcs=false: git inside the container refuses the bind-mounted checkout, so

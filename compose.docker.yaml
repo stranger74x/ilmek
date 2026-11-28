@@ -1,65 +1,25 @@
-# The docker version of compose.yaml: ilmek's own dev environment, for
-# people who use docker instead of podman. Same container, same name, same
-# volumes - only what podman does with `keep-id` is done another way.
+# The docker part of the dev environment (see compose.yaml), for people who use
+# docker instead of podman. Checked with `docker compose config`, never run on a
+# docker engine: treat it as a starting point and fix what your docker disagrees with.
 #
-# NOT TESTED: written without a docker engine at hand. Treat it as a starting
-# point and fix what your docker disagrees with.
-#
-# Usage (with CONTAINER_ENGINE=docker in your environment):
-#   make dev-up      # picks this file when the engine is docker
-# or by hand:
-#   ILMEK_UID=$(id -u) ILMEK_GID=$(id -g) docker compose -f compose.docker.yaml up -d
-#
-# What differs from compose.yaml, and why:
 # - docker has no keep-id, so the container runs as your own user and group id
-#   (user:). Those two numbers come from the environment; `make dev-up` sets them.
-# - A new named volume that does not exist in the image belongs to root, and
-#   your user could not write in it. The small "volume-perms" service runs
-#   first, hands the two cache volumes to your user, and stops; "dev" waits for it.
-# - The image is the same one: `make dev-build` builds it (see compose.yaml).
-# - No x-podman block: it only matters for podman-compose.
-# - The :Z labels stay. They are for SELinux systems, and other systems ignore them.
-# - Like compose.yaml, the files that decide how this container is configured
-#   are mounted read-only inside it.
+#   (user:). `make dev-up` passes the two numbers as DEV_UID and DEV_GID.
+# - A new named volume that does not exist in the image belongs to root, and your
+#   user could not write in it. The small "volume-perms" service runs first, hands
+#   the two cache volumes to your user, and stops; "dev" waits for it.
 
 services:
   volume-perms:
-    image: localhost/ilmek-dev:local
+    image: ${DEV_IMAGE:?run it through make dev-up}
     user: "0:0"
     volumes:
       - go-pkg-cache:/go/pkg
       - go-build-cache:/go/cache
-    command: ["chown", "-R", "${ILMEK_UID:?run it with make dev-up}:${ILMEK_GID:?run it with make dev-up}", "/go/pkg", "/go/cache"]
+    command: ["chown", "-R", "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}", "/go/pkg", "/go/cache"]
     restart: "no"
 
   dev:
-    image: localhost/ilmek-dev:local
-    container_name: ilmek-dev
-    init: true
-    user: "${ILMEK_UID:?run it with make dev-up}:${ILMEK_GID:?run it with make dev-up}"
+    user: "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}"
     depends_on:
       volume-perms:
         condition: service_completed_successfully
-    volumes:
-      - .:/workspaces/ilmek:Z
-      - ./compose.yaml:/workspaces/ilmek/compose.yaml:ro,Z
-      - ./compose.docker.yaml:/workspaces/ilmek/compose.docker.yaml:ro,Z
-      - ./dev/Containerfile:/workspaces/ilmek/dev/Containerfile:ro,Z
-      # The Makefile is run by the host (make install, make dev-up, ...), and
-      # .ilmek.toml decides what runs in which container.
-      - ./Makefile:/workspaces/ilmek/Makefile:ro,Z
-      - ./.ilmek.toml:/workspaces/ilmek/.ilmek.toml:ro,Z
-      # The whole .git, not only .git/hooks: a writable .git/config can point
-      # core.hooksPath somewhere else, or set core.fsmonitor, and have the
-      # host run a command the next time git is used there. Git is used on the
-      # host only, never in this container.
-      - ./.git:/workspaces/ilmek/.git:ro,Z
-      - go-pkg-cache:/go/pkg
-      - go-build-cache:/go/cache
-    working_dir: /workspaces/ilmek
-
-volumes:
-  go-pkg-cache:
-    name: global-go-pkg-cache
-  go-build-cache:
-    name: global-go-build-cache

@@ -33,33 +33,113 @@ func firstMatch(t *testing.T, re, text, what string) string {
 	return m[1]
 }
 
-func TestMakefileAndComposeFilesNameTheSameImageAndContainer(t *testing.T) {
+func TestComposeFilesTakeTheirNamesFromTheMakefile(t *testing.T) {
 	mk := readRepoFile(t, "Makefile")
 	image := firstMatch(t, `(?m)^DEV_IMAGE\s*:=\s*(\S+)`, mk, "DEV_IMAGE in the Makefile")
 	container := firstMatch(t, `(?m)^DEV_CONTAINER\s*:=\s*(\S+)`, mk, "DEV_CONTAINER in the Makefile")
 	dir := firstMatch(t, `(?m)^CONTAINER_DIR\s*:=\s*(\S+)`, mk, "CONTAINER_DIR in the Makefile")
-	for _, f := range []string{"compose.yaml", "compose.docker.yaml"} {
-		text := readRepoFile(t, f)
-		if !strings.Contains(text, "image: "+image+"\n") {
-			t.Errorf("%s does not use the image the Makefile builds (%s)", f, image)
-		}
-		if strings.Contains(text, "build:") {
-			t.Errorf("%s has a build: section; the Makefile builds the image (see the Makefile)", f)
-		}
-		if !strings.Contains(text, "container_name: "+container+"\n") {
-			t.Errorf("%s: container_name is not %s, as in the Makefile", f, container)
-		}
-		if !strings.Contains(text, ":"+dir+":Z") && !strings.Contains(text, ":"+dir+"\n") {
-			t.Errorf("%s does not mount the project at %s, as in the Makefile", f, dir)
-		}
-		// everything it mounts read-only on top of the project must exist: a
-		// missing path makes the engine fail, or create it empty in the project
-		for _, m := range regexp.MustCompile(`(?m)^\s*- (\./\S+?):\S+:ro`).FindAllStringSubmatch(text, -1) {
-			if _, err := os.Stat(m[1]); err != nil {
-				t.Errorf("%s mounts %s read-only, which does not exist: %v", f, m[1], err)
-			}
+	base := readRepoFile(t, "compose.yaml")
+	for _, name := range []string{"DEV_IMAGE", "DEV_CONTAINER", "DEV_DIR"} {
+		if !strings.Contains(base, "${"+name+":?") {
+			t.Errorf("compose.yaml does not read ${%s:?...}: the name comes from the Makefile, and compose must stop with a message when it is missing", name)
 		}
 	}
+	for _, literal := range []string{image, container, dir} {
+		if strings.Contains(base, literal) {
+			t.Errorf("compose.yaml writes %q itself: the names live in the Makefile only", literal)
+		}
+	}
+	for _, f := range []string{"compose.yaml", "compose.podman.yaml", "compose.docker.yaml"} {
+		if strings.Contains(readRepoFile(t, f), "build:") {
+			t.Errorf("%s has a build: section; the Makefile builds the image", f)
+		}
+	}
+	// everything compose.yaml mounts read-only on top of the project must exist: a
+	// missing path makes the engine fail, or create it empty in the project
+	for _, m := range regexp.MustCompile(`(?m)^\s*- (\./\S+?):\S+:ro`).FindAllStringSubmatch(base, -1) {
+		if _, err := os.Stat(m[1]); err != nil {
+			t.Errorf("compose.yaml mounts %s read-only, which does not exist: %v", m[1], err)
+		}
+	}
+	// the project's own routing file names the same container and mount
+	routes := readRepoFile(t, ".ilmek.toml")
+	if got := firstMatch(t, `(?m)^\[([^\]]+)\]`, routes, "a table in .ilmek.toml"); got != container {
+		t.Errorf(".ilmek.toml routes to %q, but the dev container is %q", got, container)
+	}
+	if got := firstMatch(t, `(?m)^mount\s*=\s*"([^"]+)"`, routes, "mount in .ilmek.toml"); got != dir {
+		t.Errorf(".ilmek.toml mounts %q, but the project is at %q in the container", got, dir)
+	}
+}
+
+// What is engine-specific stays in its own file: keep-id is podman's and docker
+// rejects it, user: is docker's and would be wrong with keep-id.
+func TestEngineFilesHoldOnlyTheirOwnSettings(t *testing.T) {
+	podman, docker := readRepoFile(t, "compose.podman.yaml"), readRepoFile(t, "compose.docker.yaml")
+	base := readRepoFile(t, "compose.yaml")
+	if !strings.Contains(podman, "userns_mode") || strings.Contains(podman, "user:") {
+		t.Error("compose.podman.yaml must set userns_mode and no user:")
+	}
+	if !strings.Contains(docker, "user:") || strings.Contains(docker, "userns_mode") || strings.Contains(docker, "x-podman") {
+		t.Error("compose.docker.yaml must set user: and nothing of podman's")
+	}
+	for _, word := range []string{"userns_mode", "x-podman", "user:"} {
+		if strings.Contains(base, word) {
+			t.Errorf("compose.yaml is the part common to both engines, and says %q", word)
+		}
+	}
+}
+
+// With the real compose tools, when they are installed: the base and the engine
+// file merge into what is meant, and a missing name stops compose with a message.
+// (`config` prints the merged result and starts nothing.)
+func TestComposeFilesMergeWithTheRealTools(t *testing.T) {
+	env := append(os.Environ(), "DEV_IMAGE=localhost/x-dev:local", "DEV_CONTAINER=x-dev", "DEV_DIR=/workspaces/x", "DEV_UID=1000", "DEV_GID=1000")
+	config := func(cmd *exec.Cmd, env []string) (string, error) {
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	t.Run("podman-compose", func(t *testing.T) {
+		if _, err := exec.LookPath("podman-compose"); err != nil {
+			t.Skip("podman-compose is not installed")
+		}
+		if _, err := exec.LookPath("podman"); err != nil {
+			t.Skip("podman-compose needs podman to be installed")
+		}
+		out, err := config(exec.Command("podman-compose", "-f", "compose.yaml", "-f", "compose.podman.yaml", "config"), env)
+		if err != nil {
+			t.Fatalf("podman-compose config: %v\n%s", err, out)
+		}
+		for _, want := range []string{"userns_mode: keep-id", "image: localhost/x-dev:local", "container_name: x-dev", "working_dir: /workspaces/x", "in_pod: false"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the merged podman config lacks %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "user: ") || strings.Contains(out, "volume-perms") {
+			t.Errorf("the merged podman config has docker's settings:\n%s", out)
+		}
+		out, err = config(exec.Command("podman-compose", "-f", "compose.yaml", "-f", "compose.podman.yaml", "config"), os.Environ())
+		if err == nil || !strings.Contains(out, "DEV_IMAGE") {
+			t.Errorf("without DEV_IMAGE compose must stop and say so: err=%v\n%s", err, out)
+		}
+	})
+	t.Run("docker compose", func(t *testing.T) {
+		if err := exec.Command("docker", "compose", "version").Run(); err != nil {
+			t.Skip("docker compose is not available")
+		}
+		out, err := config(exec.Command("docker", "compose", "-f", "compose.yaml", "-f", "compose.docker.yaml", "config"), env)
+		if err != nil {
+			t.Fatalf("docker compose config: %v\n%s", err, out)
+		}
+		for _, want := range []string{"user: 1000:1000", "volume-perms", "service_completed_successfully", "image: localhost/x-dev:local", "container_name: x-dev"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the merged docker config lacks %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "keep-id") {
+			t.Errorf("the merged docker config has podman's keep-id:\n%s", out)
+		}
+	})
 }
 
 // Every tool in the Containerfile is pinned to a version, and golangci-lint also
@@ -121,12 +201,15 @@ func TestDevTargetsBuildTheImageBeforeStartingIt(t *testing.T) {
 		}
 		return string(out)
 	}
-	for engine, composeFile := range map[string]string{"podman": "compose.yaml", "docker": "compose.docker.yaml"} {
+	for engine, engineFile := range map[string]string{"podman": "compose.podman.yaml", "docker": "compose.docker.yaml"} {
 		out := dry("dev-up", "CONTAINER_ENGINE="+engine)
 		build := strings.Index(out, engine+" build --label ilmek.recipe=")
-		up := strings.Index(out, engine+" compose -f "+composeFile+" up -d")
+		up := strings.Index(out, engine+" compose -f compose.yaml -f "+engineFile+" up -d")
 		if build < 0 || up < 0 || build > up {
-			t.Errorf("%s: dev-up must build the image, then start compose with %s:\n%s", engine, composeFile, out)
+			t.Errorf("%s: dev-up must build the image, then start compose with compose.yaml and %s:\n%s", engine, engineFile, out)
+		}
+		if !strings.Contains(out, "DEV_IMAGE=localhost/ilmek-dev:local DEV_CONTAINER=ilmek-dev DEV_DIR=/workspaces/ilmek ") {
+			t.Errorf("%s: compose is not given the names from the Makefile:\n%s", engine, out)
 		}
 	}
 	out := dry("dev-rebuild")
@@ -347,13 +430,13 @@ func TestEngineComesFromTheEnvironment(t *testing.T) {
 		}
 		return string(out)
 	}
-	if out := dry(""); !strings.Contains(out, "podman build") || !strings.Contains(out, "compose -f compose.yaml") {
+	if out := dry(""); !strings.Contains(out, "podman build") || !strings.Contains(out, "compose -f compose.yaml -f compose.podman.yaml") {
 		t.Errorf("without CONTAINER_ENGINE (and with a Makefile.local that says docker) it must be podman:\n%s", out)
 	}
-	if out := dry("CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") || !strings.Contains(out, "compose -f compose.docker.yaml") {
+	if out := dry("CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") || !strings.Contains(out, "-f compose.docker.yaml") {
 		t.Errorf("CONTAINER_ENGINE=docker in the environment must give docker and its compose file:\n%s", out)
 	}
-	if out := dry("CONTAINER_ENGINE=/usr/bin/docker"); !strings.Contains(out, "compose -f compose.docker.yaml") {
+	if out := dry("CONTAINER_ENGINE=/usr/bin/docker"); !strings.Contains(out, "-f compose.docker.yaml") {
 		t.Errorf("a path to docker must also pick the docker compose file:\n%s", out)
 	}
 	if out := dry("", "CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") {
