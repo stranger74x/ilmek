@@ -23,6 +23,7 @@ import (
 // the body limit. Vars so tests can lower them.
 var (
 	maxHeaderLine = 8 << 10
+	maxHeaders    = 32
 	maxBodyBytes  = 256 << 20
 )
 
@@ -50,6 +51,7 @@ func readHeaderLine(r *bufio.Reader) (string, error) {
 func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	contentLength := -1
 	sawHeader := false // any byte of this message has been read
+	headers := 0
 	for {
 		line, err := readHeaderLine(r)
 		if err != nil {
@@ -65,6 +67,10 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break // blank line ends the header block
+		}
+		headers++
+		if headers > maxHeaders {
+			return nil, fmt.Errorf("too many header lines (limit %d)", maxHeaders)
 		}
 		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
 			v := strings.TrimSpace(line[len("content-length:"):])

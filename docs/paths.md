@@ -86,10 +86,10 @@ as in a server's log line `directory="file:///x"` or in a source file's own
 string literal) is skipped, and a string carrying a raw control character
 (newline, tab, NUL) is never treated as a URI - a real one cannot.
 Content-Length is recomputed after every rewrite (`internal/framing`). The
-reader refuses header lines over 8 KiB and messages over 256 MiB: one end
-of the pipe is a language server in a container, which is not trusted, and
-the body is read as it arrives rather than allocated from the announced
-length.
+reader refuses header lines over 8 KiB, more than 32 headers, and messages over
+256 MiB: one end of the pipe is a language server in a container, which is not
+trusted, and the body is read as it arrives rather than allocated from the
+announced length.
 
 Only the part of a path that the mapping replaces is written fresh. The
 rest of the URI keeps the spelling its sender gave it (clients and servers

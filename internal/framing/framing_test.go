@@ -103,6 +103,14 @@ func TestReadMessageRejectsEndlessHeaderLine(t *testing.T) {
 	}
 }
 
+func TestReadMessageRejectsTooManyHeaderLines(t *testing.T) {
+	in := strings.Repeat("X-Junk: a\r\n", maxHeaders+1) + "Content-Length: 2\r\n\r\n{}"
+	_, err := ReadMessage(bufio.NewReader(strings.NewReader(in)))
+	if err == nil || !strings.Contains(err.Error(), "too many header lines") {
+		t.Fatalf("expected a too many header lines error, got %v", err)
+	}
+}
+
 func TestReadMessageRejectsNegativeContentLength(t *testing.T) {
 	_, err := ReadMessage(bufio.NewReader(strings.NewReader("Content-Length: -5\r\n\r\n")))
 	if err == nil || !strings.Contains(err.Error(), "Content-Length") {
