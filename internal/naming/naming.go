@@ -15,13 +15,13 @@ import (
 	"unicode"
 )
 
-const prefix = "lsp-universal-"
+const prefix = "ilmek-universal-"
 
 // UniversalContainer returns the deterministic container name for the
 // universal LSP environment bound to projectRoot. It is stable across
 // invocations, hosts, and shells: same absolute path in -> same name out.
 //
-// Shape: lsp-universal-<slug>-<8 hex chars of sha256(abs path)>
+// Shape: ilmek-universal-<slug>-<8 hex chars of sha256(abs path)>
 //
 // Uniqueness comes from the hash suffix alone: it's sha256 of the full
 // absolute path (8 hex characters, so 32 bits: two different paths clash

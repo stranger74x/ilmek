@@ -1,6 +1,9 @@
 package naming
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDeterministic(t *testing.T) {
 	a, err := UniversalContainer("/home/user/proj")
@@ -13,6 +16,9 @@ func TestDeterministic(t *testing.T) {
 	}
 	if a != b {
 		t.Errorf("same path produced different names: %s vs %s", a, b)
+	}
+	if !strings.HasPrefix(a, "ilmek-universal-proj-") {
+		t.Errorf("unexpected container name shape: %q", a)
 	}
 }
 

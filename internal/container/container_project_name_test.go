@@ -12,7 +12,7 @@ import (
 // container name and the project root reach the compose file the same way,
 // and only the subcommand differs.
 func TestComposeCallsGetTheSameEnvironment(t *testing.T) {
-	const name = "lsp-universal-backend-abc123"
+	const name = "ilmek-universal-backend-abc123"
 	composeFiles := []string{"compose.yaml", "compose.git.yaml"}
 	for _, tc := range []struct {
 		verb        string

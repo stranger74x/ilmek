@@ -105,7 +105,7 @@ func statusFixture() statusInput {
 	}
 	return statusInput{
 		Project:   "/home/u/proj",
-		Universal: "lsp-universal-proj-abcd1234",
+		Universal: "ilmek-universal-proj-abcd1234",
 		ShimsDir:  "/shims",
 		Self:      self,
 		Routes: []config.SourcedRoute{
@@ -148,7 +148,7 @@ func TestPrintStatusDefaultListsOnlyProjectRoutes(t *testing.T) {
 
 	for _, want := range []string{
 		"project:   /home/u/proj",
-		"universal: lsp-universal-proj-abcd1234 (stopped)",
+		"universal: ilmek-universal-proj-abcd1234 (stopped)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing header line %q in:\n%s", want, out)
