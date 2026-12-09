@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/config"
 )
 
 func TestParseProjectFlag(t *testing.T) {

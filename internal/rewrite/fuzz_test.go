@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
 // FuzzBody feeds the URI rewriter arbitrary bytes - it parses whatever a

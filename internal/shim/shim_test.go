@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/container"
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
 // fakePodmanScript emulates just enough of `podman exec` to exercise the

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/pathmap"
-	"ilmek/internal/trace"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 func TestBodyToContainer(t *testing.T) {

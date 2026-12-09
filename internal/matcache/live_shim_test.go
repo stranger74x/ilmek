@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/framing"
 )
 
 // The shim, run the way an editor runs it: the built ilmek, started

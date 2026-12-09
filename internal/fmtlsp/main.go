@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"os"
 
-	"ilmek/internal/config"
-	"ilmek/internal/container"
-	"ilmek/internal/naming"
-	"ilmek/internal/pathmap"
-	"ilmek/internal/project"
-	"ilmek/internal/trace"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/project"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 const usage = `usage: ilmek format-lsp

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/config"
 )
 
 // runCLI runs a command the way main does and returns its exit code and what

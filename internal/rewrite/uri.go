@@ -27,10 +27,10 @@ package rewrite
 import (
 	"bytes"
 	"encoding/json"
-	"ilmek/internal/trace"
 	"strings"
 
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 // marker is what we scan for: an opening quote directly followed by the

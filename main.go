@@ -20,10 +20,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ilmek/internal/agent"
-	"ilmek/internal/cli"
-	"ilmek/internal/config"
-	"ilmek/internal/shim"
+	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/cli"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/shim"
 )
 
 func main() {

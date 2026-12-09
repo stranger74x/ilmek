@@ -28,12 +28,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ilmek/internal/agent"
-	"ilmek/internal/config"
-	"ilmek/internal/framing"
-	"ilmek/internal/linediff"
-	"ilmek/internal/pathmap"
-	"ilmek/internal/trace"
+	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/linediff"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 // Target is a container the formatters run in, and how to reach it.

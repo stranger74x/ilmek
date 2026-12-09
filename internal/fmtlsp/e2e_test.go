@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/agent"
-	"ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/config"
 )
 
 // The test binary is three things. With LSPA_TEST_MODE=format-lsp it runs

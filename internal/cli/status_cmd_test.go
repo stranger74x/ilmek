@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/naming"
 )
 
 // cmdStatus itself, not only the printing of it: it finds the project, reads

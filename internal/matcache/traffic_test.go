@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/pathmap"
-	"ilmek/internal/rewrite"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/rewrite"
 )
 
 // Realistic language-server output, pushed through the real pipeline

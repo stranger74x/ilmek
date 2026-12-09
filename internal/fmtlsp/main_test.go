@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/config"
-	"ilmek/internal/container"
-	"ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/naming"
 )
 
 func rule(container, mount, pattern string) config.FormatRule {

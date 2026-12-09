@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/agent"
 )
 
 // ProjectConfigFile is the filename looked for at a project root.

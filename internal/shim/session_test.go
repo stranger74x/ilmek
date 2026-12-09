@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/container"
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
 // Tests for how a session ends: exit codes come through, and a process that

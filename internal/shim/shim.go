@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"ilmek/internal/trace"
 	"io"
 	"os"
 	"os/exec"
@@ -29,14 +28,15 @@ import (
 	"syscall"
 	"time"
 
-	"ilmek/internal/config"
-	"ilmek/internal/container"
-	"ilmek/internal/framing"
-	"ilmek/internal/matcache"
-	"ilmek/internal/naming"
-	"ilmek/internal/pathmap"
-	"ilmek/internal/project"
-	"ilmek/internal/rewrite"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/matcache"
+	"github.com/stranger74x/ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/project"
+	"github.com/stranger74x/ilmek/internal/rewrite"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 // contentLengthPrefix is what every LSP message body's framing starts

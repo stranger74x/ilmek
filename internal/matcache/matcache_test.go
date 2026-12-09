@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/agent"
 )
 
 // The agent is this very binary run under another name; here that binary is

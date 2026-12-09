@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"ilmek/internal/config"
-	"ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/naming"
 )
 
 // Helpers: a project directory under a temp "home", so no real .git above it

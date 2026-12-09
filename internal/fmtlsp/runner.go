@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"ilmek/internal/agent"
-	"ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/container"
 )
 
 // Request is one formatter run: a command (never a shell string), where to

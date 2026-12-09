@@ -54,7 +54,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"ilmek/internal/trace"
 	"io"
 	"io/fs"
 	"os"
@@ -67,8 +66,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"ilmek/internal/agent"
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/trace"
 )
 
 // maxFileBytes caps one materialized file. Source files and headers are

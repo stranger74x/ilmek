@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/pathmap"
-	"ilmek/internal/rewrite"
+	"github.com/stranger74x/ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/rewrite"
 )
 
 // Live tests: the real code against a real engine and a real running

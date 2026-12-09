@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/agent"
 )
 
 // A container's formatters, next to its routes:

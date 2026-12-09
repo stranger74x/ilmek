@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/container"
-	"ilmek/internal/matcache"
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/matcache"
+	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
 // Where the in-container agent is started is wiring, and wiring is exactly

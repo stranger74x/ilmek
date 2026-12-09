@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/config"
 )
 
 // Result is the project and, for messages and the trace, how it was found.

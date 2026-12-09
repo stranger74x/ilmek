@@ -11,7 +11,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/config"
 )
 
 // What Run does with the project: these tests start Run as an editor would

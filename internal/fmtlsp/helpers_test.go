@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"ilmek/internal/config"
-	"ilmek/internal/framing"
-	"ilmek/internal/pathmap"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
 // reply is a message the server sent.

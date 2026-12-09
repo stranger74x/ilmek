@@ -22,12 +22,12 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"ilmek/internal/config"
-	"ilmek/internal/container"
-	"ilmek/internal/fmtlsp"
-	"ilmek/internal/matcache"
-	"ilmek/internal/naming"
-	"ilmek/internal/project"
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/container"
+	"github.com/stranger74x/ilmek/internal/fmtlsp"
+	"github.com/stranger74x/ilmek/internal/matcache"
+	"github.com/stranger74x/ilmek/internal/naming"
+	"github.com/stranger74x/ilmek/internal/project"
 )
 
 func Run(args []string) int {
