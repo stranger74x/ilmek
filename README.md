@@ -52,9 +52,10 @@ lsps = ["gopls", "golangci-lint-langserver"]
 
 ## Install
 
-Download the static Linux binary from the Releases page, place it on your
-`PATH` (for example `~/.local/bin/ilmek`), make it executable, and initialize
-the config directory:
+Download the static Linux binary (`ilmek-linux-amd64` or `ilmek-linux-arm64`)
+from the [Releases](https://github.com/stranger74x/ilmek/releases) page, place
+it on your `PATH` (for example `~/.local/bin/ilmek`), make it executable, and
+initialize the config directory:
 
 ```sh
 chmod +x ~/.local/bin/ilmek

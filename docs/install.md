@@ -4,8 +4,10 @@ The short version is in the [README](../README.md). This page has the rest.
 
 ## Prebuilt binary
 
-Download the static Linux binary for your architecture (`amd64` or `arm64`)
-from the Releases page, place it on your `PATH` (for example
+Download the static Linux binary for your architecture (`ilmek-linux-amd64` or
+`ilmek-linux-arm64`) from the
+[Releases](https://github.com/stranger74x/ilmek/releases) page (SHA-256
+checksums are in `checksums.txt`), place it on your `PATH` (for example
 `~/.local/bin/ilmek`), and make it executable:
 
 ```sh
@@ -18,6 +20,12 @@ No Go toolchain is needed to install or run ilmek.
 ## Building the binary
 
 With a Go of your own (1.24 or newer):
+
+```sh
+CGO_ENABLED=0 go install -trimpath -ldflags="-s -w" github.com/stranger74x/ilmek@latest
+```
+
+or from a local checkout:
 `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .`
 With the dev container (see [Developing ilmek itself](development.md)): `make install`
 (which also stamps the version, see [Which version is this?](development.md#which-version-is-this)).
