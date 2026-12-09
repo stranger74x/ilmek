@@ -616,16 +616,23 @@ type statusInput struct {
 }
 
 func printStatus(w io.Writer, in statusInput) error {
-	fmt.Fprintf(w, "project:   %s\nuniversal: %s (%s)\n", in.Project, in.Universal, in.State(in.Universal))
-
 	// Without --all the universal rows are hidden, but not their problems:
 	// a universal LSP added to definitions.toml with no `sync` yet would
 	// otherwise fail with nothing here hinting at why.
 	var shown []config.SourcedRoute
+	var resolvedContainers []string
 	hidden, hiddenBroken := 0, 0
 	for _, r := range in.Routes {
 		if in.All || r.Source == config.SourceProject {
+			c := r.Container
+			if c != config.UniversalKeyword {
+				var err error
+				if c, err = r.ResolveContainer(in.Project); err != nil {
+					return err
+				}
+			}
 			shown = append(shown, r)
+			resolvedContainers = append(resolvedContainers, c)
 			continue
 		}
 		hidden++
@@ -633,6 +640,8 @@ func printStatus(w io.Writer, in statusInput) error {
 			hiddenBroken++
 		}
 	}
+
+	fmt.Fprintf(w, "project:   %s\nuniversal: %s (%s)\n", in.Project, in.Universal, in.State(in.Universal))
 
 	fmt.Fprintln(w)
 	if len(shown) == 0 {
@@ -644,8 +653,9 @@ func printStatus(w io.Writer, in statusInput) error {
 		} else {
 			fmt.Fprintln(tw, "NAME\tCONTAINER\tMOUNT\tSTATE\tSHIM")
 		}
-		for _, r := range shown {
-			stateOf := r.Container
+		for i, r := range shown {
+			displayContainer := resolvedContainers[i]
+			stateOf := displayContainer
 			if r.Container == config.UniversalKeyword {
 				stateOf = in.Universal
 			}
@@ -654,7 +664,7 @@ func printStatus(w io.Writer, in statusInput) error {
 				from = r.Source + "\t"
 			}
 			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\t%s\n",
-				r.Name, from, r.Container, r.ResolveMount(in.Project),
+				r.Name, from, displayContainer, r.ResolveMount(in.Project),
 				in.State(stateOf), shimState(in, r.Name))
 		}
 		if err := tw.Flush(); err != nil {
@@ -683,10 +693,19 @@ func printFormatters(w io.Writer, in statusInput) error {
 		return nil //nolint:nilerr // the error is shown to the user right above: status itself worked
 	}
 	var shown []config.FormatRule
+	var resolvedContainers []string
 	hidden := 0
 	for _, r := range in.Formats {
 		if in.All || r.Source == config.SourceProject {
+			c := r.Container
+			if c != config.UniversalKeyword {
+				var err error
+				if c, err = r.ResolveContainer(in.Project); err != nil {
+					return err
+				}
+			}
 			shown = append(shown, r)
+			resolvedContainers = append(resolvedContainers, c)
 		} else {
 			hidden++
 		}
@@ -700,8 +719,9 @@ func printFormatters(w io.Writer, in statusInput) error {
 		} else {
 			fmt.Fprintln(tw, "FORMATS\tCONTAINER\tSTATE\tCOMMAND")
 		}
-		for _, r := range shown {
-			stateOf := r.Container
+		for i, r := range shown {
+			displayContainer := resolvedContainers[i]
+			stateOf := displayContainer
 			if r.Container == config.UniversalKeyword {
 				stateOf = in.Universal
 			}
@@ -709,7 +729,7 @@ func printFormatters(w io.Writer, in statusInput) error {
 			if in.All {
 				from = r.Source + "\t"
 			}
-			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, r.Container, in.State(stateOf), chainLine(r.Steps))
+			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, displayContainer, in.State(stateOf), chainLine(r.Steps))
 		}
 		if err := tw.Flush(); err != nil {
 			return err

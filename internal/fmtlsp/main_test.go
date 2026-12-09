@@ -57,3 +57,23 @@ func TestBuildOptionsRefusesTwoMounts(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestBuildOptionsNamePlaceholderInContainer(t *testing.T) {
+	engine := container.New("/no/such/engine")
+	opts, err := buildOptions("/home/u/proj", []config.FormatRule{
+		rule("{name}-dev", "/workspaces/{name}", "*.go"),
+	}, engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opts.Close()
+	if _, ok := opts.Targets["{name}-dev"]; !ok {
+		t.Fatalf("missing target for {name}-dev: %+v", opts.Targets)
+	}
+
+	if _, err := buildOptions("/home/u/my proj", []config.FormatRule{
+		rule("{name}-dev", "/workspaces/{name}", "*.go"),
+	}, engine); err == nil || !strings.Contains(err.Error(), "not a valid container name") {
+		t.Errorf("expected invalid container name error, got %v", err)
+	}
+}

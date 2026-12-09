@@ -111,17 +111,30 @@ func checkBinaryName(name string) error {
 	return nil
 }
 
-// checkContainer accepts UniversalKeyword or an OCI container name:
-// [a-zA-Z0-9][a-zA-Z0-9_.-]*.
+// checkContainer accepts UniversalKeyword or an OCI container name
+// ([a-zA-Z0-9][a-zA-Z0-9_.-]*), optionally containing the "{name}"
+// placeholder (which is checked again after substitution in ResolveContainer).
 func checkContainer(name string) error {
+	if name == "" {
+		return fmt.Errorf("the container name is empty")
+	}
+	if err := checkResolvedContainer(strings.ReplaceAll(name, "{name}", "x")); err != nil {
+		return fmt.Errorf("%q is not a container name", name)
+	}
+	return nil
+}
+
+// checkResolvedContainer checks that name is a valid OCI container name:
+// [a-zA-Z0-9][a-zA-Z0-9_.-]*.
+func checkResolvedContainer(name string) error {
+	if name == "" {
+		return fmt.Errorf("the container name is empty")
+	}
 	for i, c := range name {
 		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 		if !alnum && (i == 0 || !strings.ContainsRune("_.-", c)) {
 			return fmt.Errorf("%q is not a container name", name)
 		}
-	}
-	if name == "" {
-		return fmt.Errorf("the container name is empty")
 	}
 	return nil
 }
@@ -139,7 +152,9 @@ func checkMount(mount string) error {
 // Route describes where a single LSP binary name should be routed.
 type Route struct {
 	// Container is either UniversalKeyword or a literal container name
-	// (e.g. one started by the project's own compose.yaml).
+	// (e.g. one started by the project's own compose.yaml). May contain
+	// the literal placeholder "{name}", replaced at resolution time (see
+	// ResolveContainer) with the project directory's own basename.
 	Container string
 	// Mount is the path the project root is bound to *inside* the
 	// container (this is "C" in the H/C/R model). May contain the
@@ -152,6 +167,24 @@ type Route struct {
 	// matters for editors that canonicalize file:// URIs from the LSP:
 	// a distinct mount name is one less thing that can look ambiguous.
 	Mount string
+}
+
+// ResolveContainer substitutes "{name}" in Container with projectRoot's own
+// basename and checks that the result is a valid OCI container name
+// ([a-zA-Z0-9][a-zA-Z0-9_.-]*). A Container with no placeholder is returned
+// unchanged.
+func (r Route) ResolveContainer(projectRoot string) (string, error) {
+	if !strings.Contains(r.Container, "{name}") {
+		return r.Container, nil
+	}
+	base := filepath.Base(filepath.Clean(projectRoot))
+	resolved := strings.ReplaceAll(r.Container, "{name}", base)
+	if err := checkResolvedContainer(resolved); err != nil {
+		return "", fmt.Errorf("container %q (from %q with {name}=%q) is not a valid container name: "+
+			"must start with a letter or digit and use only letters, digits, '_', '.' or '-'",
+			resolved, r.Container, base)
+	}
+	return resolved, nil
 }
 
 // ResolveMount substitutes "{name}" in Mount with projectRoot's own

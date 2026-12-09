@@ -112,6 +112,11 @@ func Resolve(binaryName, projectRoot string) (Target, error) {
 		if err != nil {
 			return Target{}, fmt.Errorf("computing universal container name: %w", err)
 		}
+	} else {
+		containerName, err = route.ResolveContainer(projectRoot)
+		if err != nil {
+			return Target{}, err
+		}
 	}
 	return Target{
 		Engine:      container.New(root.OCIEngine),

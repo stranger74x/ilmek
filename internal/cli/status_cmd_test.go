@@ -96,3 +96,41 @@ func TestStatusCommandShowsAFormatterConfigErrorAndStillTheRoutes(t *testing.T) 
 		}
 	}
 }
+
+func TestStatusCommandResolvesNamePlaceholderInContainer(t *testing.T) {
+	home, cfg := projectUnderTempHome(t)
+	repo := mustMkdir(t, filepath.Join(home, "myapp"))
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	statusEngine(t, cfg, "myapp-dev")
+	project := `[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = ["gopls"]
+
+[{name}-dev.format]
+"*.go" = ["goimports"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".ilmek.toml"), []byte(project), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, errOut := runCLI(t, "status", "--project", repo)
+	if code != 0 {
+		t.Fatalf("status: code %d: %s", code, errOut)
+	}
+	rows := statusRows(out)
+	if r := rows["gopls"]; !strings.Contains(r, "myapp-dev") || !strings.Contains(r, "running (pid 4242)") {
+		t.Errorf("gopls row did not resolve container: %q\n%s", r, out)
+	}
+	if r := rows["*.go"]; !strings.Contains(r, "myapp-dev") || !strings.Contains(r, "running (pid 4242)") {
+		t.Errorf("*.go formatter row did not resolve container: %q\n%s", r, out)
+	}
+
+	bad := mustMkdir(t, filepath.Join(home, "bad name"))
+	if err := os.WriteFile(filepath.Join(bad, ".ilmek.toml"), []byte(project), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI(t, "status", "--project", bad)
+	if code == 0 || !strings.Contains(errOut, "not a valid container name") {
+		t.Errorf("expected loud error for invalid dir name, got code %d, stderr %q", code, errOut)
+	}
+}

@@ -83,6 +83,11 @@ func buildOptions(projectRoot string, rules []config.FormatRule, engine containe
 			if name, err = naming.UniversalContainer(projectRoot); err != nil {
 				return Options{}, fmt.Errorf("computing universal container name: %w", err)
 			}
+		} else {
+			var err error
+			if name, err = r.ResolveContainer(projectRoot); err != nil {
+				return Options{}, err
+			}
 		}
 		runner, closeRunner := NewAgentRunner(engine, name)
 		closers = append(closers, closeRunner)

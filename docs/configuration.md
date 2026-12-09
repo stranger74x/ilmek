@@ -44,17 +44,17 @@ container = "universal"
 mount = "/workspaces/{name}"
 ```
 
-`{name}` in a `mount` value is replaced with the project directory's own
-basename at resolution time - so the same universal container definition
-gives every project a distinctly-named mount
-(`/workspaces/backend`, `/workspaces/frontend`, ...) instead of every
-project flattening to the same generic path. It's optional (a plain
-`/workspaces` works too) and mainly worth it for `[universal]`'s block -
-a project-specific container's compose.yaml usually already has one
-fixed, known bind target, so there's rarely a reason to templatize it
-there. `ilmek up`/`down` inject a matching `ILMEK_PROJECT_NAME`
-env var (see `universal-compose.yaml`'s comments) so the compose file's
-own bind-mount target can use the exact same value.
+`{name}` in a `mount` or container name (for example `[{name}-dev]`,
+`container = "{name}-dev"`, or `"{name}-dev:/workspaces/{name}"`) is replaced
+with the project directory's own basename at resolution time - so the same
+definition gives every project a distinctly-named mount (`/workspaces/backend`,
+`/workspaces/frontend`, ...) or container (`backend-dev`, `frontend-dev`, ...).
+For a container name, the resolved value is used as-is (no slugging) and must
+still be a valid OCI container name (`[a-zA-Z0-9][a-zA-Z0-9_.-]*`), failing
+loudly if the directory's name does not fit. `{name}` is optional (a plain
+`/workspaces` or literal container name works too). `ilmek up`/`down` inject a
+matching `ILMEK_PROJECT_NAME` env var (see `universal-compose.yaml`'s comments)
+so the compose file's own bind-mount target can use the exact same value.
 
 ## The universal container, and `.git` read-only
 

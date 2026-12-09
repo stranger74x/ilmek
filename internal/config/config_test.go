@@ -349,7 +349,16 @@ func TestRoutesFromConfigText(t *testing.T) {
 			}},
 		"block, literal container name": {"[ilmek-dev]\nmount = \"/workspaces/ilmek\"\nlsps = [\"gopls\"]\n",
 			map[string]Route{"gopls": {Container: "ilmek-dev", Mount: "/workspaces/ilmek"}}},
-		"block without a mount": {"[universal]\nlsps = [\"gopls\"]\n", nil},
+		"block, {name} in container name": {"[{name}-dev]\nmount = \"/workspaces/{name}\"\nlsps = [\"gopls\"]\n",
+			map[string]Route{"gopls": {Container: "{name}-dev", Mount: "/workspaces/{name}"}}},
+		"expanded, {name} in container name": {"[gopls]\ncontainer = \"{name}-dev\"\nmount = \"/workspaces/{name}\"\n",
+			map[string]Route{"gopls": {Container: "{name}-dev", Mount: "/workspaces/{name}"}}},
+		"shorthand, {name} in container name": {`gopls = "{name}-dev:/workspaces/{name}"`,
+			map[string]Route{"gopls": {Container: "{name}-dev", Mount: "/workspaces/{name}"}}},
+		"block, bad leading dash with {name}": {"[-{name}]\nmount = \"/workspaces/{name}\"\nlsps = [\"gopls\"]\n", nil},
+		"block, unknown placeholder":          {"[{other}-dev]\nmount = \"/workspaces/{name}\"\nlsps = [\"gopls\"]\n", nil},
+		"block, space after {name}":           {"[{name} dev]\nmount = \"/workspaces/{name}\"\nlsps = [\"gopls\"]\n", nil},
+		"block without a mount":               {"[universal]\nlsps = [\"gopls\"]\n", nil},
 		"expanded": {"[clangd]\ncontainer = \"universal\"\nmount = \"/workspace\"\n",
 			map[string]Route{"clangd": universalW}},
 		"expanded wins over shorthand for the same name": {
@@ -399,6 +408,40 @@ func TestResolveMount(t *testing.T) {
 	} {
 		if got := (Route{Container: "universal", Mount: tc.mount}).ResolveMount(tc.root); got != tc.want {
 			t.Errorf("ResolveMount(%q, %q) = %q, want %q", tc.mount, tc.root, got, tc.want)
+		}
+	}
+}
+
+func TestResolveContainer(t *testing.T) {
+	for _, tc := range []struct {
+		container, root, want string
+		wantErr               bool
+	}{
+		{"{name}-dev", "/home/user/projects/backend", "backend-dev", false},
+		{"{name}-dev", "/home/user/projects/backend/", "backend-dev", false}, // trailing slash
+		{"dev-{name}", "/home/user/projects/.hidden", "dev-.hidden", false},  // dot allowed after first char
+		{"{name}", "/home/user/projects/my_app.1", "my_app.1", false},
+		{"literal-box", "/home/user/projects/my project", "literal-box", false}, // no placeholder
+		{"universal", "/home/user/projects/my project", "universal", false},
+		{"{name}-dev", "/home/user/projects/my project", "", true}, // space in dir name
+		{"{name}-dev", "/home/user/projects/.hidden", "", true},    // leading dot
+		{"{name}-dev", "/home/user/projects/-bad", "", true},       // leading dash
+		{"{name}-dev", "/home/user/projects/app@2", "", true},      // disallowed char
+		{"{name}-dev", "/", "", true},                              // root dir basename is "/"
+	} {
+		got, err := (Route{Container: tc.container, Mount: "/w"}).ResolveContainer(tc.root)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ResolveContainer(%q, %q) = %q, want error", tc.container, tc.root, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("ResolveContainer(%q, %q): unexpected error: %v", tc.container, tc.root, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ResolveContainer(%q, %q) = %q, want %q", tc.container, tc.root, got, tc.want)
 		}
 	}
 }

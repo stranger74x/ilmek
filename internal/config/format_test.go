@@ -67,6 +67,28 @@ func TestFormatRulesFromDoc(t *testing.T) {
 	}
 }
 
+func TestFormatRulesWithNamePlaceholderContainer(t *testing.T) {
+	src := `
+[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = ["gopls"]
+
+[{name}-dev.format]
+"*.go" = ["goimports"]
+`
+	rules, err := formatRulesFromDoc(mustParse(t, src), SourceProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 1 || rules[0].Container != "{name}-dev" || rules[0].Section != "[{name}-dev.format]" {
+		t.Fatalf("rules %+v", rules)
+	}
+	got, err := rules[0].ResolveContainer("/home/u/backend")
+	if err != nil || got != "backend-dev" {
+		t.Errorf("ResolveContainer: got %q, err %v", got, err)
+	}
+}
+
 // Format tables sit beside the routes without disturbing them.
 func TestRoutesIgnoreFormatTables(t *testing.T) {
 	routes, err := routesFromDoc(mustParse(t, goodDoc))
