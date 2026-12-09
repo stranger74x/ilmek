@@ -1,10 +1,12 @@
 # ilmek
 
-A single static Go binary. Your editor stays on the host; LSP servers run
-in containers. Not devcontainers, not SSH-based remote dev — it bridges
-containerized language servers to your host editor transparently via
-`podman exec`, without ever leaving the host and without requiring any
-editor-specific plugin or support.
+*ilmek* (Turkish for a stitch or a loop) is a single static Go binary (~3 MB).
+Your editor stays on the host; LSP servers and formatters run in containers.
+Not devcontainers, not SSH-based remote dev — it stitches containerized
+language servers to your host editor transparently via `podman exec` (or
+`docker exec`), without ever leaving the host and without requiring any
+editor-specific plugin. Works with any LSP-capable editor (Helix, Neovim,
+Emacs, Zed, VS Code, etc.) on Linux.
 
 ## How it works
 
@@ -16,18 +18,20 @@ invoked under (BusyBox-style argv[0] dispatch):
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`): **shim mode** — resolves routing for that name,
   starts the real language server inside the target container via
-  `podman exec`, and bridges its LSP messages to the editor, translating
-  paths both ways (see [Paths and messages](docs/paths.md)).
-- Invoked as **`ilmek-agent-<hash>`**: the in-container file agent
+  `podman exec` / `docker exec`, and bridges its LSP messages to the editor,
+  translating paths both ways (see [Paths and messages](docs/paths.md)).
+- Invoked as **`ilmek-agent-<hash>`**: the in-container file and command agent
   (see [the agent](docs/agent.md)). You never run this
   yourself; a shim copies the binary into the container under that name
   and starts it.
 
 You tell ilmek which language server lives in which container, in a small
-file (`definitions.toml` for everything, `.ilmek.toml` for one project). The
-shims directory then holds one link per server, named like the server, and
-the editor starts that link instead of the real server. Nothing else in the
-editor changes.
+file (`~/.config/ilmek/definitions.toml` for everything, `.ilmek.toml` for one
+project). The shims directory then holds one link per server, named like the
+server, and the editor starts that link instead of the real server. Nothing
+else in the editor changes.
+
+Universal tools (`~/.config/ilmek/definitions.toml`):
 
 ```toml
 [universal]
@@ -38,18 +42,34 @@ lsps = [
 ]
 ```
 
-## Install
+Project-specific container (`<project-root>/.ilmek.toml`):
 
-```sh
-make dev-up           # once: the dev container, with Go in it
-make install          # builds there, copies the binary to ~/.local/bin
-ilmek init            # sets up the config dir + shims for everything in definitions.toml
+```toml
+[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = ["gopls", "golangci-lint-langserver"]
 ```
 
-Without the dev container, with a Go of your own (1.24 or newer):
-`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .`
-`~/.local/bin` needs to be on your PATH. Docker instead of podman, the
-compose tool, and why the binary must be static: [Install](docs/install.md).
+## Install
+
+Download the static Linux binary from the Releases page, place it on your
+`PATH` (for example `~/.local/bin/ilmek`), make it executable, and initialize
+the config directory:
+
+```sh
+chmod +x ~/.local/bin/ilmek
+ilmek init            # sets up ~/.config/ilmek + shims for definitions.toml
+```
+
+Building from source (requires Go 1.24 or newer):
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .
+```
+
+Or build inside the repo's own dev container (`make dev-up && make install`;
+see [Developing ilmek itself](docs/development.md)). Docker instead of podman,
+the compose tool, and why the binary must be static: [Install](docs/install.md).
 
 ## Day to day
 
