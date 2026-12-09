@@ -109,3 +109,8 @@ learns that from the editor itself.
 - [Design note](docs/design-formatter-lsp.md): how the formatter support was designed.
 
 Version 0.x: anything may change from one version to the next.
+
+## License
+
+Licensed under the [GNU General Public License v3.0 or later](LICENSE)
+(`GPL-3.0-or-later`).
