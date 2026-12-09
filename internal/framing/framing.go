@@ -117,7 +117,7 @@ type RewriteFunc func(body []byte) []byte
 
 // Pump copies framed messages from src to dst, passing every body through
 // rewrite before re-framing it with a recomputed Content-Length. It runs
-// until src is exhausted or an error occurs, then closes done.
+// until src is exhausted or an error occurs.
 //
 // onErr is called for any non-EOF error (typically just logged - a single
 // malformed frame shouldn't necessarily be fatal to the whole session, but

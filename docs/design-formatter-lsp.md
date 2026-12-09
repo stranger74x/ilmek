@@ -13,10 +13,10 @@ use with Helix. Where something is only a proposed default, or still has to be
 checked, it says so (see "Open questions").
 
 Name: **ilmek** (Turkish for a stitch or a loop: it stitches the editor on
-the host to the tools in the container). It was `ilmek` while the design
-was worked out; the rename was one mechanical patch (binary, shims directory,
-config and cache directories, `ILMEK_*` variables, the project file, the agent
-prefix, the dev container).
+the host to the tools in the container). The project was renamed to `ilmek`
+in one mechanical patch (binary, shims directory, config and cache
+directories, `ILMEK_*` variables, the project file, the agent prefix, the
+dev container).
 
 ## 1. Why
 

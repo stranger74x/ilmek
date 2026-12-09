@@ -53,7 +53,7 @@ func Run(args []string) int {
 	case "clean":
 		err = cmdClean(rest)
 	case "format-lsp":
-		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio; experimental
+		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
 	case "help", "-h", "--help":
@@ -72,7 +72,7 @@ func Run(args []string) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `ilmek - transparent podman-exec LSP bridge
+	fmt.Fprint(w, `ilmek - transparent container-exec LSP bridge
 
 Usage:
   ilmek init    [--engine podman|docker]

@@ -1,23 +1,16 @@
 // Package shim implements the behavior ilmek exhibits when it is
 // invoked via one of its symlinked names (e.g. "clangd", "gopls",
-// "yaml-language-server"): resolve routing, exec the real binary inside the
-// target container via `podman exec`, and proxy stdio.
+// "yaml-language-server"): read the editor's initial LSP `initialize`
+// message to find the project, resolve routing, exec the real language
+// server inside the target container via `<engine> exec`, and proxy
+// Content-Length-framed JSON-RPC stdio in both directions while rewriting
+// file:// URIs (and, once per session, nulling the initialize request's
+// processId and translating rootPath - see rewrite.Body) so the host editor
+// never notices it isn't talking to a locally installed language server.
 //
-// Two invocation shapes share this one entry point, distinguished
-// automatically (not by config - see proxyExec) by the shape of the first
-// bytes the editor sends:
-//
-//   - LSP: the editor speaks Content-Length-framed JSON-RPC. Stdio is
-//     proxied through framing.Pump in both directions, rewriting file://
-//     URIs (and, once per session, nulling the initialize request's
-//     processId - see rewrite.Body) so the host editor never notices it
-//     isn't talking to a locally installed language server.
-//   - CLI: anything else (a terminal always is) - e.g. a formatter invoked via an editor's
-//     external-formatter integration, which pipes the buffer through
-//     stdin/stdout with no framing at all. Stdio is passed through
-//     completely untouched; only the command's own arguments get path
-//     translation (see proxyExec), since some such tools take a file path as
-//     a flag value.
+// Shims are for language servers only: any invocation whose stdin is a
+// terminal or does not start with an LSP Content-Length header is refused
+// before anything is started. Formatters run through `ilmek format-lsp`.
 package shim
 
 import (

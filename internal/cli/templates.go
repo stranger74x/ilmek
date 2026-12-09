@@ -16,14 +16,13 @@ const defaultDefinitions = `# ilmek universal LSP routing table.
 # else; any other section name is a literal container, e.g. one managed
 # by a project's own compose.yaml).
 #
-# "{name}" in mount is replaced with the project directory's own
-# basename at resolution time, so every project gets a distinctly-named
-# mount (/workspaces/backend, /workspaces/frontend, ...) inside the SAME
-# shared universal container definition, instead of every project
-# flattening to the same generic path. Purely a robustness nicety - drop
-# it for a flat "/workspaces" if you'd rather - but it costs nothing and
-# gives editors that canonicalize file:// URIs one less way to get
-# confused between projects.
+# "{name}" in mount or a container name (e.g. [{name}-dev]) is replaced
+# with the project directory's own basename at resolution time, so every
+# project gets a distinctly-named mount (/workspaces/backend,
+# /workspaces/frontend, ...) or container (backend-dev, frontend-dev, ...)
+# from the same template. For container names, the resolved value must
+# still be a valid OCI container name (no slugging). Purely optional - a
+# flat "/workspaces" or literal container name works too.
 
 [universal]
 mount = "/workspaces/{name}"
