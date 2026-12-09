@@ -78,6 +78,24 @@ func TestInitThenSync(t *testing.T) {
 	}
 }
 
+func TestSubcommandHelpExitsZeroOnStdout(t *testing.T) {
+	for _, args := range [][]string{
+		{"init", "--help"},
+		{"sync", "-h"},
+		{"up", "--help"},
+		{"down", "-h"},
+		{"status", "--help"},
+		{"run", "--help"},
+		{"clean", "--help"},
+		{"version", "-h"},
+	} {
+		code, out, errOut := runCLI(t, args...)
+		if code != 0 || !strings.Contains(out, "Usage:") || errOut != "" {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+}
+
 // A link left by an older install is repaired; a real file is never replaced.
 func TestSyncRepairsLinksButNeverFiles(t *testing.T) {
 	isolated(t)

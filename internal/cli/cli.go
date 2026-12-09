@@ -64,6 +64,10 @@ func Run(args []string) int {
 		printUsage(os.Stderr)
 		return 1
 	}
+	if errors.Is(err, flag.ErrHelp) {
+		printUsage(os.Stdout)
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ilmek: %v\n", err)
 		return 1
@@ -180,6 +184,9 @@ func parseProjectOnly(cmd string, args []string) (project.Result, error) {
 
 func noArgs(cmd string, args []string) error {
 	if len(args) > 0 {
+		if args[0] == "-h" || args[0] == "--help" {
+			return flag.ErrHelp
+		}
 		return fmt.Errorf("%s: unexpected argument %q (see `ilmek help`)", cmd, args[0])
 	}
 	return nil
@@ -789,6 +796,9 @@ func shimState(in statusInput, name string) string {
 // so there is nothing to leave behind or leak as a zombie once the editor
 // itself exits.
 func cmdRun(args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		return flag.ErrHelp
+	}
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
