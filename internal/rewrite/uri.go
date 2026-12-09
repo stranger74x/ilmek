@@ -181,7 +181,12 @@ func findStringEnd(body []byte, from int) (int, bool) {
 // side a URI that is not what it sent.
 func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 	const scheme = "file://"
+	prefix := scheme
 	rawPath := strings.TrimPrefix(uri, scheme)
+	if strings.HasPrefix(rawPath, "localhost/") {
+		prefix = "file://localhost"
+		rawPath = strings.TrimPrefix(rawPath, "localhost")
+	}
 
 	path, offs := decodePercent(rawPath)
 
@@ -214,7 +219,7 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 		head = encodePercent(head)
 	}
 
-	encoded, err := json.Marshal(scheme + head + tail)
+	encoded, err := json.Marshal(prefix + head + tail)
 	if err != nil {
 		// a plain Go string; Marshal on a string cannot fail.
 		panic(err)

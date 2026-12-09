@@ -253,6 +253,28 @@ func TestBodyEscapedQuoteBeforeFileSchemeIsNotAURI(t *testing.T) {
 	}
 }
 
+func TestBodyRewritesLocalhostFileURI(t *testing.T) {
+	m := pathmap.New("/home/user/proj", "/workspace", "/cache")
+
+	in := `{"uri":"file://localhost/home/user/proj/main.go"}`
+	want := `{"uri":"file://localhost/workspace/main.go"}`
+	if got := string(Body([]byte(in), m, ToContainer)); got != want {
+		t.Errorf("ToContainer:\ngot  %s\nwant %s", got, want)
+	}
+
+	back := `{"uri":"file://localhost/workspace/main.go"}`
+	wantBack := `{"uri":"file://localhost/home/user/proj/main.go"}`
+	if got := string(Body([]byte(back), m, ToHost)); got != wantBack {
+		t.Errorf("ToHost:\ngot  %s\nwant %s", got, wantBack)
+	}
+
+	// Non-localhost authority is not a local path and must be left alone.
+	remote := `{"uri":"file://otherhost/home/user/proj/main.go"}`
+	if got := string(Body([]byte(remote), m, ToContainer)); got != remote {
+		t.Errorf("remote authority was modified: %s", got)
+	}
+}
+
 func TestBodyDocumentTextQuotingAURIIsLeftAlone(t *testing.T) {
 	// Editor->LSP direction: a source file whose own string literal holds a
 	// host-project file:// URI. Only the real "uri" field may be rewritten;
