@@ -2,12 +2,25 @@
 
 The short version is in the [README](../README.md). This page has the rest.
 
+## Prebuilt binary
+
+Download the static Linux binary for your architecture (`amd64` or `arm64`)
+from the Releases page, place it on your `PATH` (for example
+`~/.local/bin/ilmek`), and make it executable:
+
+```sh
+chmod +x ~/.local/bin/ilmek
+ilmek init
+```
+
+No Go toolchain is needed to install or run ilmek.
+
 ## Building the binary
 
-With the dev container (see [Developing ilmek itself](development.md)): `make install`.
 With a Go of your own (1.24 or newer):
 `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .`
-(`make install` also stamps the version, see [Which version is this?](development.md#which-version-is-this)).
+With the dev container (see [Developing ilmek itself](development.md)): `make install`
+(which also stamps the version, see [Which version is this?](development.md#which-version-is-this)).
 
 (`-trimpath` and `-s -w` only make the file smaller and independent of the
 build directory; the same commit built the same way gives the same binary,
