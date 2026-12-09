@@ -1,0 +1,13 @@
+# Replace with the base image and language servers your project needs.
+# Pin tool versions here so rebuilds are reproducible.
+#
+# Example (Go):
+#   FROM docker.io/library/golang:1.24-bookworm
+#   RUN go install golang.org/x/tools/gopls@v0.18.1
+#
+# Example (Python):
+#   FROM docker.io/library/python:3.13-slim
+#   RUN pip install --no-cache-dir basedpyright ruff
+
+FROM docker.io/library/debian:bookworm-slim
+CMD ["sleep", "infinity"]

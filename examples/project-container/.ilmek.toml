@@ -1,0 +1,13 @@
+# Project-specific dev container routing.
+# "{name}" is replaced with the project directory's basename, matching
+# DEV_CONTAINER and DEV_DIR in the Makefile.
+[{name}-dev]
+mount = "/workspaces/{name}"
+lsps = [
+  # "gopls",
+  # "clangd",
+]
+
+# Optional: formatters run via `ilmek format-lsp` (see docs/formatting.md).
+# [{name}-dev.format]
+# "*.go" = ["goimports"]

@@ -1,0 +1,20 @@
+services:
+  dev:
+    image: ${DEV_IMAGE:?run it through make dev-up}
+    container_name: ${DEV_CONTAINER:?run it through make dev-up}
+    working_dir: ${DEV_DIR:?run it through make dev-up}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp/dev-home
+    volumes:
+      - .:${DEV_DIR}:Z
+      # Read-only over the project mount: files that control how the container
+      # starts, host-run build files, and .git stay protected from inside it.
+      - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,Z
+      - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,Z
+      - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,Z
+      - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,Z
+      - ./Makefile:${DEV_DIR}/Makefile:ro,Z
+      - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,Z
+      - ./.git:${DEV_DIR}/.git:ro,Z

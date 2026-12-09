@@ -94,6 +94,7 @@ learns that from the editor itself.
 ## Documentation
 
 - [Install](docs/install.md): docker, the compose tool, a static binary.
+- [Examples](examples/README.md): optional baseline templates for a project-specific dev container.
 - [Configuration](docs/configuration.md): the files, the three forms, what is checked.
 - [Projects](docs/projects.md): how the project is found, editors with several projects.
 - [Formatting](docs/formatting.md): formatting through a language server (`format-lsp`).
