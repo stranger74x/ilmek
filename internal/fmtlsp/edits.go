@@ -1,6 +1,10 @@
 package fmtlsp
 
-import "github.com/stranger74x/ilmek/internal/linediff"
+import (
+	"strings"
+
+	"github.com/stranger74x/ilmek/internal/linediff"
+)
 
 // The LSP's text edit, as it goes over the wire.
 type position struct {
@@ -41,6 +45,30 @@ func textEdits(old string, edits []linediff.Edit) []textEdit {
 		out = append(out, te)
 	}
 	return out
+}
+
+// preserveCRLF restores CRLF line endings on formatted when original used CRLF
+// consistently (at least one \r\n and no bare \n) and the Linux formatter
+// normalized output to LF. That keeps line diffs minimal and prevents Windows
+// buffers from silently flipping to LF on format.
+func preserveCRLF(original, formatted string) string {
+	if !isPureCRLF(original) || strings.Contains(formatted, "\r\n") || !strings.Contains(formatted, "\n") {
+		return formatted
+	}
+	return strings.ReplaceAll(formatted, "\n", "\r\n")
+}
+
+func isPureCRLF(s string) bool {
+	hasCRLF := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			if i == 0 || s[i-1] != '\r' {
+				return false
+			}
+			hasCRLF = true
+		}
+	}
+	return hasCRLF
 }
 
 // utf16Len is the length of s in UTF-16 code units, which is how the LSP

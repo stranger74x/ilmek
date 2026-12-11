@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -31,6 +30,7 @@ import (
 	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/hostpath"
 	"github.com/stranger74x/ilmek/internal/linediff"
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/trace"
@@ -503,7 +503,8 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		text = res.Stdout
 	}
 	diffStart := time.Now()
-	edits := linediff.Diff(doc.text, string(text))
+	formatted := preserveCRLF(doc.text, string(text))
+	edits := linediff.Diff(doc.text, formatted)
 	trace.Logf("formatted %s in %s (%d command(s) %s, diff %s): %d edits", base,
 		time.Since(start).Round(time.Millisecond), len(rule.Steps), took.Round(time.Millisecond),
 		time.Since(diffStart).Round(time.Microsecond), len(edits))
@@ -534,21 +535,36 @@ func excerpt(raw []byte, m pathmap.Mapper, file string) string {
 	return text
 }
 
-// fileURIPath is the path in a file: URI.
+// fileURIPath is the path in a file: URI, in internal slash form.
 func fileURIPath(uri string) (string, error) {
-	u, err := url.Parse(uri)
-	if err != nil {
-		return "", fmt.Errorf("%q is not a usable file address: %w", uri, err)
-	}
-	if u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || !strings.HasPrefix(u.Path, "/") {
-		return "", fmt.Errorf("%q is not a file on this machine, so this formatter cannot format it", uri)
-	}
-	return path.Clean(u.Path), nil
+	return fileURIPathWithFlavor(uri, hostpath.Native())
 }
 
-// within reports whether p is root or inside it, by whole path segments.
+func fileURIPathWithFlavor(uri string, f hostpath.Flavor) (string, error) {
+	p, err := f.ParseFileURI(uri)
+	if err != nil {
+		return "", fmt.Errorf("%q is not a file on this machine, so this formatter cannot format it", uri)
+	}
+	return p, nil
+}
+
+// within reports whether p (in slash form) is root or inside it, by whole path
+// segments, using the host OS's path flavor (handling Windows drive paths and
+// case-insensitive filesystems on Windows/macOS).
 func within(p, root string) bool {
-	return root != "" && (p == root || strings.HasPrefix(p, strings.TrimRight(root, "/")+"/"))
+	return withinWithFlavor(p, root, hostpath.Native())
+}
+
+func withinWithFlavor(p, root string, f hostpath.Flavor) bool {
+	if root == "" {
+		return false
+	}
+	if f.IsWindows() && f.LooksLikeNativeAbs(root) {
+		if slash, err := f.FromNative(root); err == nil {
+			root = slash
+		}
+	}
+	return f.HasPrefix(p, root)
 }
 
 // hasLoneCR reports whether text has a "\r" that is not followed by "\n".
