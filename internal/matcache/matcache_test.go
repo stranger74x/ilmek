@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/agent/server"
 )
 
 // The agent is this very binary run under another name; here that binary is
 // the test binary, so the agent tests exercise the real thing.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), agent.NamePrefix) {
-		os.Exit(agent.Main())
+		os.Exit(server.Main())
 	}
 	if os.Getenv("LSPA_TEST_ROLE") == "session" {
 		runTestSession() // stands in for a shim process; never returns

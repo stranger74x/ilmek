@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	agentserver "github.com/stranger74x/ilmek/internal/agent/server"
 	"github.com/stranger74x/ilmek/internal/config"
 )
 
@@ -25,7 +26,7 @@ import (
 // container") it is the agent, as main.go does it. Otherwise it runs the tests.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), agent.NamePrefix) {
-		os.Exit(agent.Main())
+		os.Exit(agentserver.Main())
 	}
 	if os.Getenv("LSPA_TEST_MODE") == "format-lsp" {
 		os.Exit(Main(os.Args[1:]))

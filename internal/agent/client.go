@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
 
 // FileError is a request the agent answered with an error: this file
@@ -228,12 +230,12 @@ func (c *Client) readLoop() {
 			c.fail(fmt.Errorf("agent: response %d to a request that is not waiting", id))
 			return
 		}
-		limit := int64(maxErrLen)
+		limit := int64(proto.MaxErrLen)
 		switch {
-		case status == statusErr:
-		case status == statusOK:
+		case status == proto.StatusErr:
+		case status == proto.StatusOK:
 			limit = cl.limit
-		case status == statusTimeout && cl.kind == kindRun:
+		case status == proto.StatusTimeout && cl.kind == proto.KindRun:
 			limit = cl.limit
 		default:
 			c.fail(fmt.Errorf("agent: unknown status %d", status))
@@ -308,10 +310,10 @@ func (c *Client) write(id uint32, kind byte, body []byte) error {
 // agent is broken (and from then on every request gets ErrDead): the
 // caller should stop using it.
 func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
-	if len(path) == 0 || len(path) > maxPathLen {
+	if len(path) == 0 || len(path) > proto.MaxPathLen {
 		return nil, &FileError{Msg: fmt.Sprintf("bad path length %d", len(path))}
 	}
-	_, cl, err := c.send(kindFetch, []byte(path), maxBytes, FetchTimeout)
+	_, cl, err := c.send(proto.KindFetch, []byte(path), maxBytes, FetchTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +321,7 @@ func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
 	switch {
 	case res.err != nil:
 		return nil, res.err
-	case res.status == statusErr:
+	case res.status == proto.StatusErr:
 		return nil, &FileError{Msg: string(res.payload)}
 	}
 	return res.payload, nil
@@ -359,11 +361,11 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 	switch {
 	case r.CopyOf != "" && r.CopyOf[0] != '/':
 		return RunResult{}, &CommandError{Msg: fmt.Sprintf("the file %q is not an absolute path", r.CopyOf)}
-	case r.CopyOf != "" && !anyArgHasFile(r.Argv[1:]):
-		return RunResult{}, &CommandError{Msg: "a run on a copy of a file needs " + filePlaceholder + " in an argument"}
+	case r.CopyOf != "" && !proto.AnyArgHasFile(r.Argv[1:]):
+		return RunResult{}, &CommandError{Msg: "a run on a copy of a file needs " + proto.FilePlaceholder + " in an argument"}
 	}
-	body := encodeRun(runSpec{Timeout: r.Timeout, Dir: r.Dir, CopyOf: r.CopyOf, Argv: r.Argv, Stdin: r.Stdin})
-	id, cl, err := c.send(kindRun, body, maxRunResult, r.Timeout+RunGrace)
+	body := proto.EncodeRun(proto.RunSpec{Timeout: r.Timeout, Dir: r.Dir, CopyOf: r.CopyOf, Argv: r.Argv, Stdin: r.Stdin})
+	id, cl, err := c.send(proto.KindRun, body, proto.MaxRunResult, r.Timeout+RunGrace)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -378,7 +380,7 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 		cancelID := c.nextID
 		c.nextID++
 		c.mu.Unlock()
-		_ = c.write(cancelID, kindCancel, cancelBody)
+		_ = c.write(cancelID, proto.KindCancel, cancelBody)
 		return RunResult{}, ctx.Err()
 	}
 }
@@ -387,15 +389,15 @@ func (c *Client) runResult(res callResult) (RunResult, error) {
 	switch {
 	case res.err != nil:
 		return RunResult{}, res.err
-	case res.status == statusErr:
+	case res.status == proto.StatusErr:
 		return RunResult{}, &CommandError{Msg: string(res.payload)}
 	}
-	exit, stdout, stderr, err := decodeRunResult(res.payload)
+	exit, stdout, stderr, err := proto.DecodeRunResult(res.payload)
 	if err != nil {
 		c.fail(fmt.Errorf("agent: %w", err))
 		return RunResult{}, c.deadErr()
 	}
-	return RunResult{Exit: exit, Stdout: stdout, Stderr: stderr, TimedOut: res.status == statusTimeout}, nil
+	return RunResult{Exit: exit, Stdout: stdout, Stderr: stderr, TimedOut: res.status == proto.StatusTimeout}, nil
 }
 
 // Close stops the agent: closing its stdin is the whole shutdown protocol

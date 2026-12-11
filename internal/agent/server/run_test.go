@@ -1,90 +1,22 @@
-package agent
+//go:build linux
+
+package server
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
-
-// --- the codec -------------------------------------------------------------
-
-func TestRunRequestRoundTrip(t *testing.T) {
-	for _, in := range []runSpec{
-		{Timeout: 5 * time.Second, Dir: "/ws/proj", Argv: []string{"goimports"}, Stdin: []byte("package main\n")},
-		{Timeout: 250 * time.Millisecond, Dir: "/", Argv: []string{"black", "-q", "--stdin-filename", "/ws/ünï cödé.py", "-"}},
-		{Timeout: time.Second, Dir: "/x", Argv: []string{"a", "", "b"}, Stdin: []byte{0, 1, 2, 0xff, '\n', 0}},
-		{Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/pkg/ünï.go", Argv: []string{"fmt", "-w", "{file}"}, Stdin: []byte("package x\n")},
-	} {
-		got, err := decodeRun(encodeRun(in))
-		if err != nil {
-			t.Fatalf("%+v: %v", in, err)
-		}
-		if got.Timeout != in.Timeout || got.Dir != in.Dir || got.CopyOf != in.CopyOf || !reflect.DeepEqual(got.Argv, in.Argv) || !bytes.Equal(got.Stdin, in.Stdin) {
-			t.Errorf("got %+v, want %+v", got, in)
-		}
-	}
-}
-
-func TestDecodeRunRejectsWhatIsWrong(t *testing.T) {
-	good := runSpec{Timeout: time.Second, Dir: "/ws", Argv: []string{"fmt"}, Stdin: []byte("x")}
-	for name, spec := range map[string]runSpec{
-		"no time":            {Timeout: 0, Dir: "/ws", Argv: []string{"fmt"}},
-		"too much time":      {Timeout: maxRunTimeout + time.Second, Dir: "/ws", Argv: []string{"fmt"}},
-		"a relative dir":     {Timeout: time.Second, Dir: "ws", Argv: []string{"fmt"}},
-		"no dir":             {Timeout: time.Second, Dir: "", Argv: []string{"fmt"}},
-		"no command":         {Timeout: time.Second, Dir: "/ws", Argv: nil},
-		"an empty command":   {Timeout: time.Second, Dir: "/ws", Argv: []string{"", "x"}},
-		"too many arguments": {Timeout: time.Second, Dir: "/ws", Argv: make([]string, maxArgs+1)},
-		"an argument too long": {Timeout: time.Second, Dir: "/ws",
-			Argv: []string{"fmt", strings.Repeat("a", maxArgLen+1)}},
-		"a dir too long":             {Timeout: time.Second, Dir: "/" + strings.Repeat("a", maxPathLen), Argv: []string{"fmt"}},
-		"a relative file to copy":    {Timeout: time.Second, Dir: "/ws", CopyOf: "pkg/a.go", Argv: []string{"fmt", "{file}"}},
-		"a copy with no {file}":      {Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/a.go", Argv: []string{"fmt", "-w"}},
-		"{file} only as the command": {Timeout: time.Second, Dir: "/ws", CopyOf: "/ws/a.go", Argv: []string{"{file}"}},
-		"a file path too long":       {Timeout: time.Second, Dir: "/ws", CopyOf: "/" + strings.Repeat("a", maxPathLen), Argv: []string{"fmt", "{file}"}},
-	} {
-		if spec.Argv != nil && spec.Argv[0] == "" && name == "too many arguments" {
-			spec.Argv[0] = "fmt"
-		}
-		if _, err := decodeRun(encodeRun(spec)); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	whole := encodeRun(good)
-	for n := 0; n < len(whole)-1; n++ { // every truncation that cuts into the command line
-		if _, err := decodeRun(whole[:n]); err == nil && n < len(whole)-len(good.Stdin) {
-			t.Fatalf("a body cut to %d of %d bytes was accepted", n, len(whole))
-		}
-	}
-}
-
-func TestRunResultRoundTrip(t *testing.T) {
-	for _, exit := range []int32{0, 1, 2, 137, -1} {
-		payload := encodeRunResult(exit, []byte("out\n"), []byte("err"))
-		gotExit, out, errOut, err := decodeRunResult(payload)
-		if err != nil || gotExit != int(exit) || string(out) != "out\n" || string(errOut) != "err" {
-			t.Errorf("exit %d: %d %q %q %v", exit, gotExit, out, errOut, err)
-		}
-	}
-	// the lengths are claims: they are checked
-	bad := encodeRunResult(0, []byte("abc"), nil)
-	binary.BigEndian.PutUint32(bad[4:8], 99)
-	for name, p := range map[string][]byte{"short": {1, 2, 3}, "a lying length": bad} {
-		if _, _, _, err := decodeRunResult(p); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-}
 
 // --- the helper, driven directly ---------------------------------------------
 
@@ -115,8 +47,8 @@ func startHelper(t *testing.T) *helper {
 		h.done <- err
 	}()
 	out := bufio.NewReader(outR)
-	if got := make([]byte, len(Hello)); true {
-		if _, err := io.ReadFull(out, got); err != nil || string(got) != Hello {
+	if got := make([]byte, len(proto.Hello)); true {
+		if _, err := io.ReadFull(out, got); err != nil || string(got) != proto.Hello {
 			t.Fatalf("greeting %q, %v", got, err)
 		}
 	}
@@ -145,7 +77,9 @@ func (h *helper) send(b []byte) {
 	}
 }
 
-func (h *helper) run(id uint32, spec runSpec) { h.send(frame(id, kindRun, encodeRun(spec))) }
+func (h *helper) run(id uint32, spec proto.RunSpec) {
+	h.send(frame(id, proto.KindRun, proto.EncodeRun(spec)))
+}
 
 // next returns the next response, failing if none comes in time.
 func (h *helper) next() (id uint32, status byte, payload []byte) {
@@ -176,8 +110,8 @@ func (h *helper) close() error {
 	}
 }
 
-func spec(timeout time.Duration, argv ...string) runSpec {
-	return runSpec{Timeout: timeout, Dir: "/", Argv: argv}
+func spec(timeout time.Duration, argv ...string) proto.RunSpec {
+	return proto.RunSpec{Timeout: timeout, Dir: "/", Argv: argv}
 }
 
 // alive reports whether the process is running (a zombie is not).
@@ -224,8 +158,8 @@ func TestRunCapturesOutputAndExitCode(t *testing.T) {
 	s.Stdin = []byte("hello\n")
 	h.run(1, s)
 	id, status, payload := h.next()
-	exit, out, errOut, err := decodeRunResult(payload)
-	if id != 1 || status != statusOK || err != nil || exit != 3 || string(out) != "hello\n" || string(errOut) != "to-stderr\n" {
+	exit, out, errOut, err := proto.DecodeRunResult(payload)
+	if id != 1 || status != proto.StatusOK || err != nil || exit != 3 || string(out) != "hello\n" || string(errOut) != "to-stderr\n" {
 		t.Errorf("(%d, %d): exit %d, stdout %q, stderr %q, %v", id, status, exit, out, errOut, err)
 	}
 	if err := h.close(); err != nil {
@@ -237,10 +171,10 @@ func TestRunUsesTheDirectoryAndNoShell(t *testing.T) {
 	dir := t.TempDir()
 	h := startHelper(t)
 	// no shell: the argument stays one argument, whatever is in it
-	h.run(1, runSpec{Timeout: 5 * time.Second, Dir: dir, Argv: []string{"sh", "-c", `pwd; printf '[%s]' "$1"`, "sh", "a b; $(touch pwned) *"}})
+	h.run(1, proto.RunSpec{Timeout: 5 * time.Second, Dir: dir, Argv: []string{"sh", "-c", `pwd; printf '[%s]' "$1"`, "sh", "a b; $(touch pwned) *"}})
 	_, status, payload := h.next()
-	_, out, _, _ := decodeRunResult(payload)
-	if status != statusOK || string(out) != dir+"\n[a b; $(touch pwned) *]" {
+	_, out, _, _ := proto.DecodeRunResult(payload)
+	if status != proto.StatusOK || string(out) != dir+"\n[a b; $(touch pwned) *]" {
 		t.Errorf("status %d, stdout %q", status, out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pwned")); err == nil {
@@ -252,7 +186,7 @@ func TestRunSignalExitIsSaidLikeAShell(t *testing.T) {
 	h := startHelper(t)
 	h.run(1, spec(5*time.Second, "sh", "-c", "kill -TERM $$"))
 	_, status, payload := h.next()
-	if exit, _, _, _ := decodeRunResult(payload); status != statusOK || exit != 128+int(syscall.SIGTERM) {
+	if exit, _, _, _ := proto.DecodeRunResult(payload); status != proto.StatusOK || exit != 128+int(syscall.SIGTERM) {
 		t.Errorf("status %d, exit %d, want %d", status, exit, 128+int(syscall.SIGTERM))
 	}
 }
@@ -260,7 +194,7 @@ func TestRunSignalExitIsSaidLikeAShell(t *testing.T) {
 func TestRunCommandThatCannotStart(t *testing.T) {
 	h := startHelper(t)
 	h.run(1, spec(5*time.Second, "no-such-formatter-anywhere"))
-	h.run(2, runSpec{Timeout: 5 * time.Second, Dir: "/no/such/dir", Argv: []string{"true"}})
+	h.run(2, proto.RunSpec{Timeout: 5 * time.Second, Dir: "/no/such/dir", Argv: []string{"true"}})
 	h.run(3, spec(5*time.Second, "true")) // and the helper carries on
 	// answers come in the order the commands finish, not the order they were asked
 	got := map[uint32]answer{}
@@ -272,9 +206,9 @@ func TestRunCommandThatCannotStart(t *testing.T) {
 		id     uint32
 		status byte
 		text   string
-	}{{1, statusErr, "not found"}, {2, statusErr, "no such file"}, {3, statusOK, ""}} {
+	}{{1, proto.StatusErr, "not found"}, {2, proto.StatusErr, "no such file"}, {3, proto.StatusOK, ""}} {
 		a := got[want.id]
-		if a.status != want.status || (want.status == statusErr && !strings.Contains(string(a.payload), want.text)) {
+		if a.status != want.status || (want.status == proto.StatusErr && !strings.Contains(string(a.payload), want.text)) {
 			t.Errorf("request %d: (%d, %q), want (%d, ...%s...)", want.id, a.status, a.payload, want.status, want.text)
 		}
 	}
@@ -285,8 +219,8 @@ func TestRunTimeout(t *testing.T) {
 	start := time.Now()
 	h.run(1, spec(200*time.Millisecond, "sh", "-c", "echo partial; echo why >&2; sleep 30"))
 	_, status, payload := h.next()
-	exit, out, errOut, _ := decodeRunResult(payload)
-	if status != statusTimeout || exit != -1 || len(out) != 0 || string(errOut) != "why\n" {
+	exit, out, errOut, _ := proto.DecodeRunResult(payload)
+	if status != proto.StatusTimeout || exit != -1 || len(out) != 0 || string(errOut) != "why\n" {
 		t.Errorf("status %d, exit %d, stdout %q, stderr %q", status, exit, out, errOut)
 	}
 	if d := time.Since(start); d > 3*time.Second {
@@ -299,7 +233,7 @@ func TestRunTimeoutKillsWhatTheCommandStarted(t *testing.T) {
 	pid := filepath.Join(t.TempDir(), "pid")
 	h := startHelper(t)
 	h.run(1, spec(300*time.Millisecond, "sh", "-c", "sleep 31.1 & echo $! > "+pid+"; wait"))
-	if _, status, _ := h.next(); status != statusTimeout {
+	if _, status, _ := h.next(); status != proto.StatusTimeout {
 		t.Fatalf("status %d", status)
 	}
 	waitGone(t, pid)
@@ -310,7 +244,7 @@ func TestRunNothingOutlivesTheCommand(t *testing.T) {
 	h := startHelper(t)
 	// the command exits at once and leaves a child behind, which does not hold the output
 	h.run(1, spec(5*time.Second, "sh", "-c", "sleep 31.2 >/dev/null 2>&1 & echo $! > "+pid))
-	if _, status, _ := h.next(); status != statusOK {
+	if _, status, _ := h.next(); status != proto.StatusOK {
 		t.Fatalf("status %d", status)
 	}
 	waitGone(t, pid)
@@ -323,7 +257,7 @@ func TestRunChildHoldingTheOutputOpen(t *testing.T) {
 	start := time.Now()
 	h.run(1, spec(10*time.Second, "sh", "-c", "sleep 31.3 & echo $! > "+pid))
 	_, status, payload := h.next()
-	if status != statusErr || !strings.Contains(string(payload), "kept its output open") {
+	if status != proto.StatusErr || !strings.Contains(string(payload), "kept its output open") {
 		t.Errorf("status %d, %q", status, payload)
 	}
 	if d := time.Since(start); d > 5*time.Second {
@@ -338,9 +272,9 @@ func TestRunCancel(t *testing.T) {
 	h.run(7, spec(30*time.Second, "sh", "-c", "echo $$ > "+pid+"; exec sleep 31.4"))
 	waitFor(t, func() bool { _, err := os.Stat(pid); return err == nil })
 	start := time.Now()
-	h.send(frame(8, kindCancel, binary.BigEndian.AppendUint32(nil, 7)))
+	h.send(frame(8, proto.KindCancel, binary.BigEndian.AppendUint32(nil, 7)))
 	id, status, payload := h.next()
-	if id != 7 || status != statusErr || string(payload) != "cancelled" {
+	if id != 7 || status != proto.StatusErr || string(payload) != "cancelled" {
 		t.Errorf("(%d, %d, %q)", id, status, payload)
 	}
 	if d := time.Since(start); d > 3*time.Second {
@@ -348,8 +282,8 @@ func TestRunCancel(t *testing.T) {
 	}
 	waitGone(t, pid)
 	// the cancel itself has no answer, nor has a cancel of something that is not running
-	h.send(frame(9, kindCancel, binary.BigEndian.AppendUint32(nil, 7)))
-	h.send(frame(10, kindCancel, binary.BigEndian.AppendUint32(nil, 12345)))
+	h.send(frame(9, proto.KindCancel, binary.BigEndian.AppendUint32(nil, 7)))
+	h.send(frame(10, proto.KindCancel, binary.BigEndian.AppendUint32(nil, 12345)))
 	h.send(request(11, "/"))
 	if id, _, _ := h.next(); id != 11 {
 		t.Errorf("the next answer is to request %d, want 11 (cancels have none)", id)
@@ -380,7 +314,7 @@ func TestRunOutputLimit(t *testing.T) {
 		start := time.Now()
 		h.run(1, spec(10*time.Second, argv...))
 		_, status, payload := h.next()
-		if status != statusErr || !strings.Contains(string(payload), "printed more than 4096 bytes") {
+		if status != proto.StatusErr || !strings.Contains(string(payload), "printed more than 4096 bytes") {
 			t.Errorf("%v: status %d, %q", argv, status, payload)
 		}
 		if d := time.Since(start); d > 5*time.Second {
@@ -393,8 +327,8 @@ func TestRunChattyStderrIsKeptShort(t *testing.T) {
 	h := startHelper(t)
 	h.run(1, spec(10*time.Second, "sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; echo done"))
 	_, status, payload := h.next()
-	exit, out, errOut, _ := decodeRunResult(payload)
-	if status != statusOK || exit != 0 || string(out) != "done\n" || len(errOut) != stderrKept {
+	exit, out, errOut, _ := proto.DecodeRunResult(payload)
+	if status != proto.StatusOK || exit != 0 || string(out) != "done\n" || len(errOut) != proto.StderrKept {
 		t.Errorf("status %d, exit %d, stdout %q, %d bytes of stderr", status, exit, out, len(errOut))
 	}
 }
@@ -439,7 +373,7 @@ func TestFetchDoesNotWaitForARunningCommand(t *testing.T) {
 	start := time.Now()
 	h.send(request(2, p))
 	id, status, payload := h.next()
-	if id != 2 || status != statusOK || string(payload) != "content" {
+	if id != 2 || status != proto.StatusOK || string(payload) != "content" {
 		t.Errorf("(%d, %d, %q)", id, status, payload)
 	}
 	if d := time.Since(start); d > 500*time.Millisecond {
@@ -471,38 +405,39 @@ func TestBadRequestsAreAnsweredAndTheHelperCarriesOn(t *testing.T) {
 	h := startHelper(t)
 	badArgs := []byte{}
 	badArgs = binary.BigEndian.AppendUint32(badArgs, 1000) // ms
-	badArgs = appendString(badArgs, "/")
+	badArgs = binary.BigEndian.AppendUint32(badArgs, 1)    // len("/")
+	badArgs = append(badArgs, '/')
+	badArgs = binary.BigEndian.AppendUint32(badArgs, 0) // copyOf len
 	badArgs = binary.BigEndian.AppendUint32(badArgs, 0) // no arguments
 	for i, req := range [][]byte{
-		frame(1, kindRun, []byte{0, 0, 0, 1}), // cut short
-		frame(2, kindRun, badArgs),            // no command
-		frame(3, kindRun, encodeRun(runSpec{Timeout: time.Second, Dir: "rel", Argv: []string{"true"}})),
-		frame(4, 9, []byte("x")),           // a kind nobody knows
-		frame(5, kindCancel, []byte{1, 2}), // a cancel without an id
+		frame(1, proto.KindRun, []byte{0, 0, 0, 1}), // cut short
+		frame(2, proto.KindRun, badArgs),            // no command
+		frame(3, proto.KindRun, proto.EncodeRun(proto.RunSpec{Timeout: time.Second, Dir: "rel", Argv: []string{"true"}})),
+		frame(4, 9, []byte("x")),                 // a kind nobody knows
+		frame(5, proto.KindCancel, []byte{1, 2}), // a cancel without an id
 	} {
 		h.send(req)
 		id, status, payload := h.next()
-		if id != uint32(i+1) || status != statusErr || len(payload) == 0 {
+		if id != uint32(i+1) || status != proto.StatusErr || len(payload) == 0 {
 			t.Errorf("request %d: (%d, %d, %q)", i+1, id, status, payload)
 		}
 	}
 	h.run(6, spec(5*time.Second, "true"))
-	if id, status, _ := h.next(); id != 6 || status != statusOK {
+	if id, status, _ := h.next(); id != 6 || status != proto.StatusOK {
 		t.Errorf("a good request after the bad ones: (%d, %d)", id, status)
 	}
 }
 
 func TestOversizedRequestBodyIsBrokenFraming(t *testing.T) {
 	var out bytes.Buffer
-	in := frame(1, kindRun, []byte{1})
-	binary.BigEndian.PutUint32(in[5:9], uint32(maxBody)+1)
+	in := frame(1, proto.KindRun, []byte{1})
+	binary.BigEndian.PutUint32(in[5:9], uint32(proto.MaxBody)+1)
 	if err := Serve(bytes.NewReader(in), &out); err == nil {
 		t.Error("Serve accepted a body over the limit")
 	}
-	if err := Serve(bytes.NewReader(frame(1, kindRun, nil)), &out); err == nil {
+	if err := Serve(bytes.NewReader(frame(1, proto.KindRun, nil)), &out); err == nil {
 		t.Error("Serve accepted an empty run body")
 	}
-	_ = fmt.Sprint
 }
 
 // A whole request with a file to copy, through the helper's real loop and over
@@ -512,11 +447,11 @@ func TestRunOnACopyOverTheWire(t *testing.T) {
 	useScratchList(t)
 	dir := t.TempDir()
 	h := startHelper(t)
-	h.run(7, runSpec{Timeout: 5 * time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"),
+	h.run(7, proto.RunSpec{Timeout: 5 * time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"),
 		Argv: []string{"sh", "-c", `printf '// edited\n' >>"$1"`, "sh", "{file}"}, Stdin: []byte("package main\n")})
 	id, status, payload := h.next()
-	exit, out, _, err := decodeRunResult(payload)
-	if id != 7 || status != statusOK || err != nil || exit != 0 || string(out) != "package main\n// edited\n" {
+	exit, out, _, err := proto.DecodeRunResult(payload)
+	if id != 7 || status != proto.StatusOK || err != nil || exit != 0 || string(out) != "package main\n// edited\n" {
 		t.Errorf("(%d, %d): exit %d, stdout %q, %v", id, status, exit, out, err)
 	}
 	if got := names(t, dir); len(got) != 0 {
@@ -524,8 +459,8 @@ func TestRunOnACopyOverTheWire(t *testing.T) {
 	}
 	// a request that asks for a copy without saying where it goes in the command
 	// is refused as malformed, and the helper carries on
-	h.send(frame(8, kindRun, encodeRun(runSpec{Timeout: time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"), Argv: []string{"true"}})))
-	if id, status, _ := h.next(); id != 8 || status != statusErr {
+	h.send(frame(8, proto.KindRun, proto.EncodeRun(proto.RunSpec{Timeout: time.Second, Dir: dir, CopyOf: filepath.Join(dir, "main.go"), Argv: []string{"true"}})))
+	if id, status, _ := h.next(); id != 8 || status != proto.StatusErr {
 		t.Errorf("(%d, %d): want a refusal", id, status)
 	}
 	if err := h.close(); err != nil {

@@ -1,4 +1,7 @@
-package agent
+// Package proto defines the wire protocol spoken between the host-side ilmek
+// process (internal/agent) and the in-container helper (cmd/ilmek-agent).
+// It has no OS-specific dependencies so both sides share one definition.
+package proto
 
 import (
 	"encoding/binary"
@@ -16,65 +19,72 @@ import (
 //
 // Request kinds and their bodies:
 //
-//	kindFetch   the absolute path of a file. The response is its content.
-//	kindRun     u32 timeoutMs | u32 dirLen | dir | u32 copyLen | copyOf | u32
+//	KindFetch   the absolute path of a file. The response is its content.
+//	KindRun     u32 timeoutMs | u32 dirLen | dir | u32 copyLen | copyOf | u32
 //	            nArgs | nArgs x (u32 len | arg) | the command's standard input
 //	            (the rest of the body). The response is the command's result
-//	            (see encodeRunResult). With a copyOf (the absolute path of a
+//	            (see EncodeRunResult). With a copyOf (the absolute path of a
 //	            file), the input is written to a temporary copy next to that
 //	            file, "{file}" in the arguments is the copy's path, the command
 //	            reads nothing, and the result's output is the copy as the
 //	            command left it (see scratch.go).
-//	kindCancel  u32 id of a run to stop. There is no response to it; the run it
+//	KindCancel  u32 id of a run to stop. There is no response to it; the run it
 //	            stops answers with status 1.
 //
-// Response statuses: statusOK, the work was done (a fetch: the n bytes are the
+// Response statuses: StatusOK, the work was done (a fetch: the n bytes are the
 // file; a run: the command ran and exited, and the n bytes are its result);
-// statusErr, the request failed and the agent is fine (the n bytes are a
-// message); statusTimeout, a run was stopped for running over its time (the n
+// StatusErr, the request failed and the agent is fine (the n bytes are a
+// message); StatusTimeout, a run was stopped for running over its time (the n
 // bytes are a result with no exit code).
 //
 // Responses carry the id of their request and may come in any order: a fetch
 // is answered at once, a command when it is done. Whatever is not understood is
-// answered with statusErr, except broken framing, which ends the agent.
+// answered with StatusErr, except broken framing, which ends the agent.
 const (
 	// Hello is the first thing the agent writes. It identifies the
 	// protocol, and its version: bump it with any wire change.
 	Hello = "ilmek-agent v3\n"
 
-	// NamePrefix is what the injected binary's file name starts with; main
-	// uses it to tell "run as the agent" from "run as a shim".
+	// NamePrefix is what the injected binary's file name starts with.
 	NamePrefix = "ilmek-agent-"
+
+	// ScratchPrefix starts the name of every temporary copy made for an
+	// in-place formatter command ("{file}"). The dash after "ilmek" matters:
+	// a .gitignore line ".ilmek-tmp-*" can never match a project's .ilmek.toml.
+	ScratchPrefix = ".ilmek-tmp-"
 
 	// MaxFileBytes is the largest file the agent will send (and the shim
 	// will accept), and the most a command may be given or may print.
 	MaxFileBytes int64 = 64 << 20
+
+	// FilePlaceholder is where a command that works on a file in place is given
+	// the path of its temporary copy.
+	FilePlaceholder = "{file}"
 )
 
 const (
-	kindFetch  = 1
-	kindRun    = 2
-	kindCancel = 3
+	KindFetch  = 1
+	KindRun    = 2
+	KindCancel = 3
 
-	statusOK      = 0
-	statusErr     = 1
-	statusTimeout = 2
+	StatusOK      = 0
+	StatusErr     = 1
+	StatusTimeout = 2
 
-	maxPathLen = 4096
-	maxErrLen  = 1024
+	MaxPathLen = 4096
+	MaxErrLen  = 1024
 
-	// What a run request may hold: a command line of at most maxArgs
-	// arguments, and a time limit of at most maxRunTimeout.
-	maxArgs       = 256
-	maxArgLen     = 64 << 10
-	maxRunTimeout = 10 * time.Minute
-	// maxBody is the largest request body: a command's input plus its command line.
-	maxBody = MaxFileBytes + 2<<20
+	// What a run request may hold: a command line of at most MaxArgs
+	// arguments, and a time limit of at most MaxRunTimeout.
+	MaxArgs   = 256
+	MaxArgLen = 64 << 10
+	// MaxBody is the largest request body: a command's input plus its command line.
+	MaxBody = MaxFileBytes + 2<<20
 
-	// stderrKept is how much of a command's standard error is kept.
-	stderrKept = 4 << 10
-	// maxRunResult is the largest run result: stdout, a kept stderr, the header.
-	maxRunResult = MaxFileBytes + stderrKept + 8
+	// StderrKept is how much of a command's standard error is kept.
+	StderrKept = 4 << 10
+	// MaxRunResult is the largest run result: stdout, a kept stderr, the header.
+	MaxRunResult = MaxFileBytes + StderrKept + 8
 )
 
 // The time a command may be given, for callers that want to check it before
@@ -82,13 +92,13 @@ const (
 // at all, and the agent refuses what is over MaxRunTimeout.
 const (
 	MinRunTimeout = time.Millisecond
-	MaxRunTimeout = maxRunTimeout
+	MaxRunTimeout = 10 * time.Minute
 )
 
 var errMalformed = errors.New("malformed request")
 
-// runSpec is a decoded run request.
-type runSpec struct {
+// RunSpec is a decoded run request.
+type RunSpec struct {
 	Timeout time.Duration
 	Dir     string
 	CopyOf  string // "": an ordinary run; else the file to make a temporary copy next to
@@ -101,8 +111,8 @@ func appendString(b []byte, s string) []byte {
 	return append(b, s...)
 }
 
-// encodeRun is the body of a run request.
-func encodeRun(r runSpec) []byte {
+// EncodeRun is the body of a run request.
+func EncodeRun(r RunSpec) []byte {
 	b := binary.BigEndian.AppendUint32(nil, uint32(r.Timeout.Milliseconds()))
 	b = appendString(b, r.Dir)
 	b = appendString(b, r.CopyOf)
@@ -141,51 +151,51 @@ func (c *cursor) str(max int) string {
 	return s
 }
 
-// decodeRun reads the body of a run request, checking every limit.
-func decodeRun(body []byte) (runSpec, error) {
+// DecodeRun reads the body of a run request, checking every limit.
+func DecodeRun(body []byte) (RunSpec, error) {
 	c := &cursor{b: body}
 	ms := c.u32()
-	dir := c.str(maxPathLen)
-	copyOf := c.str(maxPathLen)
+	dir := c.str(MaxPathLen)
+	copyOf := c.str(MaxPathLen)
 	n := c.u32()
-	if c.err == nil && (n == 0 || n > maxArgs) {
-		return runSpec{}, fmt.Errorf("%w: %d arguments (1 to %d are allowed)", errMalformed, n, maxArgs)
+	if c.err == nil && (n == 0 || n > MaxArgs) {
+		return RunSpec{}, fmt.Errorf("%w: %d arguments (1 to %d are allowed)", errMalformed, n, MaxArgs)
 	}
 	argv := make([]string, 0, n)
 	for i := uint32(0); i < n && c.err == nil; i++ {
-		argv = append(argv, c.str(maxArgLen))
+		argv = append(argv, c.str(MaxArgLen))
 	}
 	if c.err != nil {
-		return runSpec{}, fmt.Errorf("run request: %w", c.err)
+		return RunSpec{}, fmt.Errorf("run request: %w", c.err)
 	}
 	timeout := time.Duration(ms) * time.Millisecond
 	switch {
 	case timeout < MinRunTimeout || timeout > MaxRunTimeout:
-		return runSpec{}, fmt.Errorf("%w: a time limit of %v (from %v up to %v is allowed)", errMalformed, timeout, MinRunTimeout, MaxRunTimeout)
+		return RunSpec{}, fmt.Errorf("%w: a time limit of %v (from %v up to %v is allowed)", errMalformed, timeout, MinRunTimeout, MaxRunTimeout)
 	case dir == "" || dir[0] != '/':
-		return runSpec{}, fmt.Errorf("%w: the directory %q is not an absolute path", errMalformed, dir)
+		return RunSpec{}, fmt.Errorf("%w: the directory %q is not an absolute path", errMalformed, dir)
 	case argv[0] == "":
-		return runSpec{}, fmt.Errorf("%w: the command is empty", errMalformed)
+		return RunSpec{}, fmt.Errorf("%w: the command is empty", errMalformed)
 	case copyOf != "" && copyOf[0] != '/':
-		return runSpec{}, fmt.Errorf("%w: the file %q is not an absolute path", errMalformed, copyOf)
-	case copyOf != "" && !anyArgHasFile(argv[1:]):
-		return runSpec{}, fmt.Errorf("%w: a run on a copy of a file needs {file} in an argument", errMalformed)
+		return RunSpec{}, fmt.Errorf("%w: the file %q is not an absolute path", errMalformed, copyOf)
+	case copyOf != "" && !AnyArgHasFile(argv[1:]):
+		return RunSpec{}, fmt.Errorf("%w: a run on a copy of a file needs {file} in an argument", errMalformed)
 	}
-	return runSpec{Timeout: timeout, Dir: dir, CopyOf: copyOf, Argv: argv, Stdin: c.b}, nil
+	return RunSpec{Timeout: timeout, Dir: dir, CopyOf: copyOf, Argv: argv, Stdin: c.b}, nil
 }
 
-// encodeRunResult is the payload of a run response: i32 exit code | u32
+// EncodeRunResult is the payload of a run response: i32 exit code | u32
 // stdout length | stdout | stderr (the rest).
-func encodeRunResult(exit int32, stdout, stderr []byte) []byte {
+func EncodeRunResult(exit int32, stdout, stderr []byte) []byte {
 	b := binary.BigEndian.AppendUint32(make([]byte, 0, 8+len(stdout)+len(stderr)), uint32(exit))
 	b = binary.BigEndian.AppendUint32(b, uint32(len(stdout)))
 	b = append(b, stdout...)
 	return append(b, stderr...)
 }
 
-// decodeRunResult is the other way. The lengths are the agent's claims, and
+// DecodeRunResult is the other way. The lengths are the agent's claims, and
 // are checked against what arrived.
-func decodeRunResult(payload []byte) (exit int, stdout, stderr []byte, err error) {
+func DecodeRunResult(payload []byte) (exit int, stdout, stderr []byte, err error) {
 	if len(payload) < 8 {
 		return 0, nil, nil, fmt.Errorf("a run result of %d bytes", len(payload))
 	}
@@ -198,13 +208,10 @@ func decodeRunResult(payload []byte) (exit int, stdout, stderr []byte, err error
 	return exit, rest[:n], rest[n:], nil
 }
 
-// filePlaceholder is where a command that works on a file in place is given
-// the path of its temporary copy.
-const filePlaceholder = "{file}"
-
-func anyArgHasFile(args []string) bool {
+// AnyArgHasFile reports whether any argument contains FilePlaceholder.
+func AnyArgHasFile(args []string) bool {
 	for _, a := range args {
-		if strings.Contains(a, filePlaceholder) {
+		if strings.Contains(a, FilePlaceholder) {
 			return true
 		}
 	}

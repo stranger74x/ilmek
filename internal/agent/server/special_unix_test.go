@@ -1,6 +1,6 @@
-//go:build unix
+//go:build linux
 
-package agent
+package server
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
 
 func TestServeNeverBlocksOnSpecialFiles(t *testing.T) {
@@ -44,13 +46,13 @@ func TestServeNeverBlocksOnSpecialFiles(t *testing.T) {
 		t.Fatal("Serve blocked on a special file")
 	}
 
-	out.Next(len(Hello))
+	out.Next(len(proto.Hello))
 	for id := uint32(1); id <= 3; id++ {
-		if gotID, status, payload := readResponse(t, &out); gotID != id || status != statusErr {
+		if gotID, status, payload := readResponse(t, &out); gotID != id || status != proto.StatusErr {
 			t.Errorf("request %d: id %d status %d payload %q, want an error", id, gotID, status, payload)
 		}
 	}
-	if _, status, payload := readResponse(t, &out); status != statusOK || string(payload) != "still served" {
+	if _, status, payload := readResponse(t, &out); status != proto.StatusOK || string(payload) != "still served" {
 		t.Errorf("a regular file after the special ones: status %d payload %q", status, payload)
 	}
 }

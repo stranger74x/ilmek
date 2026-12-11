@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/agent/server"
 	"github.com/stranger74x/ilmek/internal/cli"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/shim"
@@ -34,7 +35,7 @@ func main() {
 	}
 
 	if strings.HasPrefix(invokedAs, agent.NamePrefix) {
-		os.Exit(agent.Main())
+		os.Exit(server.Main())
 	}
 
 	code, err := shim.Run(invokedAs, os.Args[1:])

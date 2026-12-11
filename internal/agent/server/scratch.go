@@ -1,4 +1,6 @@
-package agent
+//go:build linux
+
+package server
 
 import (
 	"crypto/rand"
@@ -12,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
 
 // A command that works on a file in place ("{file}") is given a temporary copy
@@ -32,11 +36,6 @@ import (
 // The copy is removed when the command is done, however it ended. If the
 // helper itself is killed in between, the copy is on a list (below), and the
 // next helper in that container removes it.
-
-// ScratchPrefix starts the name of every temporary copy. The dash after
-// "ilmek" matters: a .gitignore line ".ilmek-tmp-*" can never
-// match a project's .ilmek.toml.
-const ScratchPrefix = ".ilmek-tmp-"
 
 // maxFileName is what most file systems allow for one name.
 const maxFileName = 255
@@ -59,7 +58,7 @@ func createScratch(copyOf string, data []byte) (path string, release func(), err
 		return "", nil, fmt.Errorf("%q is not the path of a file", copyOf)
 	}
 	dir, base := filepath.Split(filepath.Clean(copyOf))
-	if len(ScratchPrefix)+32+1+len(base) > maxFileName {
+	if len(proto.ScratchPrefix)+32+1+len(base) > maxFileName {
 		return "", nil, fmt.Errorf("the file name %q is too long to make a temporary copy of", base)
 	}
 	for try := 0; try < 5; try++ {
@@ -68,7 +67,7 @@ func createScratch(copyOf string, data []byte) (path string, release func(), err
 			return "", nil, err
 		}
 		id := hex.EncodeToString(rnd[:])
-		path = filepath.Join(dir, ScratchPrefix+id+"-"+base)
+		path = filepath.Join(dir, proto.ScratchPrefix+id+"-"+base)
 		marker := listScratch(id, path)
 		// Readable by its owner only: the text may be an unsaved buffer, with
 		// something in it that is not on disk anywhere else.
@@ -125,20 +124,20 @@ func readScratch(path string) ([]byte, error) {
 		return nil, err
 	case !fi.Mode().IsRegular():
 		return nil, errors.New("the temporary copy is no longer a plain file")
-	case fi.Size() > MaxFileBytes:
-		return nil, fmt.Errorf("the command made the file %d bytes long, over the %d byte limit", fi.Size(), MaxFileBytes)
+	case fi.Size() > proto.MaxFileBytes:
+		return nil, fmt.Errorf("the command made the file %d bytes long, over the %d byte limit", fi.Size(), proto.MaxFileBytes)
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: the copy this helper made, checked to be a plain file just above
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, proto.MaxFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > MaxFileBytes {
-		return nil, fmt.Errorf("the command made the file longer than the %d byte limit", MaxFileBytes)
+	if int64(len(data)) > proto.MaxFileBytes {
+		return nil, fmt.Errorf("the command made the file longer than the %d byte limit", proto.MaxFileBytes)
 	}
 	return data, nil
 }
@@ -202,7 +201,7 @@ func sweepScratch() {
 // removeIfScratch removes path if it is one of ours: absolute, named with the
 // prefix, and a plain file.
 func removeIfScratch(path string) {
-	if !filepath.IsAbs(path) || !strings.HasPrefix(filepath.Base(path), ScratchPrefix) {
+	if !filepath.IsAbs(path) || !strings.HasPrefix(filepath.Base(path), proto.ScratchPrefix) {
 		return
 	}
 	// path comes from a note in /tmp, which the container can write: so only a

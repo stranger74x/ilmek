@@ -1,4 +1,6 @@
-package agent
+//go:build linux
+
+package server
 
 import (
 	"bytes"
@@ -13,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
 
 // --- helpers ---------------------------------------------------------------
@@ -30,13 +34,13 @@ func useScratchList(t *testing.T) string {
 // a request with a copyOf does, and returns what the helper answers.
 func runOnCopy(t *testing.T, realPath, in string, timeout time.Duration, argv ...string) (status byte, exit int, stdout, stderr []byte, msg string) {
 	t.Helper()
-	st, payload := runCommand(context.Background(), runSpec{
+	st, payload := runCommand(context.Background(), proto.RunSpec{
 		Timeout: timeout, Dir: filepath.Dir(realPath), CopyOf: realPath, Argv: argv, Stdin: []byte(in),
 	})
-	if st != statusOK && st != statusTimeout {
+	if st != proto.StatusOK && st != proto.StatusTimeout {
 		return st, 0, nil, nil, string(payload)
 	}
-	exit, stdout, stderr, err := decodeRunResult(payload)
+	exit, stdout, stderr, err := proto.DecodeRunResult(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +74,7 @@ func TestRunOnACopyGivesTheCopyBackAndLeavesTheFileAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, exit, out, _, msg := runOnCopy(t, real, "abc\n", 5*time.Second, "sh", "-c", upper, "sh", "{file}")
-	if st != statusOK || exit != 0 || string(out) != "ABC\n" {
+	if st != proto.StatusOK || exit != 0 || string(out) != "ABC\n" {
 		t.Fatalf("status %d, exit %d, stdout %q, %s", st, exit, out, msg)
 	}
 	if data, _ := os.ReadFile(real); string(data) != "the saved file\n" {
@@ -93,14 +97,14 @@ func TestTheCopyIsNextToTheFileWithAPredictableName(t *testing.T) {
 	}
 	// the command says where its copy is, by writing that into the copy itself
 	st, exit, out, _, msg := runOnCopy(t, real, "x", 5*time.Second, "sh", "-c", `printf %s "$1" >"$1"`, "sh", "{file}")
-	if st != statusOK || exit != 0 {
+	if st != proto.StatusOK || exit != 0 {
 		t.Fatalf("status %d, exit %d, %s", st, exit, msg)
 	}
 	got := string(out)
 	if filepath.Dir(got) != filepath.Dir(real) || !filepath.IsAbs(got) {
 		t.Errorf("the copy was at %q, want it in %q", got, filepath.Dir(real))
 	}
-	if !regexp.MustCompile(`^` + regexp.QuoteMeta(ScratchPrefix) + `[0-9a-f]{32}-Dockerfile\.dev$`).MatchString(filepath.Base(got)) {
+	if !regexp.MustCompile(`^` + regexp.QuoteMeta(proto.ScratchPrefix) + `[0-9a-f]{32}-Dockerfile\.dev$`).MatchString(filepath.Base(got)) {
 		t.Errorf("the copy's name is %q", filepath.Base(got))
 	}
 }
@@ -108,9 +112,9 @@ func TestTheCopyIsNextToTheFileWithAPredictableName(t *testing.T) {
 // The prefix is what a project lists in its .gitignore: it must match the
 // copies and never the project's own .ilmek.toml.
 func TestThePrefixCanBeIgnoredWithoutIgnoringTheProjectFile(t *testing.T) {
-	pattern := ScratchPrefix + "*"
+	pattern := proto.ScratchPrefix + "*"
 	for name, want := range map[string]bool{
-		ScratchPrefix + strings.Repeat("a", 32) + "-main.go": true,
+		proto.ScratchPrefix + strings.Repeat("a", 32) + "-main.go": true,
 		".ilmek.toml": false, ".ilmek": false, "main.go": false,
 	} {
 		if got, _ := path.Match(pattern, name); got != want {
@@ -124,7 +128,7 @@ func TestTheCopyIsReadableByItsOwnerOnly(t *testing.T) {
 	useScratchList(t)
 	dir := t.TempDir()
 	st, exit, out, _, msg := runOnCopy(t, filepath.Join(dir, "a.env"), "TOKEN=x\n", 5*time.Second, "sh", "-c", `stat -c %a "$1" >"$1"`, "sh", "{file}")
-	if st != statusOK || exit != 0 || string(out) != "600\n" {
+	if st != proto.StatusOK || exit != 0 || string(out) != "600\n" {
 		t.Errorf("status %d, exit %d, mode %q, %s", st, exit, out, msg)
 	}
 }
@@ -135,7 +139,7 @@ func TestTheCommandRunsInTheGivenDirectoryAndReadsNothing(t *testing.T) {
 	real := filepath.Join(dir, "a.txt")
 	// reading standard input would block forever if it were not empty
 	st, exit, out, _, msg := runOnCopy(t, real, "text", 5*time.Second, "sh", "-c", `pwd >"$1"; cat >>"$1"`, "sh", "{file}")
-	if st != statusOK || exit != 0 {
+	if st != proto.StatusOK || exit != 0 {
 		t.Fatalf("status %d, exit %d, %s", st, exit, msg)
 	}
 	wd, _ := filepath.EvalSymlinks(dir)
@@ -153,16 +157,16 @@ func TestTheCopyIsRemovedWhateverHappens(t *testing.T) {
 		wantStatus byte
 		wantExit   int
 	}{
-		"a command that fails":        {[]string{"sh", "-c", `echo broken >&2; exit 3`, "sh", "{file}"}, 5 * time.Second, statusOK, 3},
-		"a command that times out":    {[]string{"sh", "-c", `sleep 30`, "sh", "{file}"}, 150 * time.Millisecond, statusTimeout, 0},
-		"a command that is not there": {[]string{"no-such-formatter-xyz", "{file}"}, 5 * time.Second, statusErr, 0},
+		"a command that fails":        {[]string{"sh", "-c", `echo broken >&2; exit 3`, "sh", "{file}"}, 5 * time.Second, proto.StatusOK, 3},
+		"a command that times out":    {[]string{"sh", "-c", `sleep 30`, "sh", "{file}"}, 150 * time.Millisecond, proto.StatusTimeout, 0},
+		"a command that is not there": {[]string{"no-such-formatter-xyz", "{file}"}, 5 * time.Second, proto.StatusErr, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			useScratchList(t)
 			dir := t.TempDir()
 			real := filepath.Join(dir, "a.go")
 			st, exit, out, _, _ := runOnCopy(t, real, "x\n", tc.timeout, tc.argv...)
-			if st != tc.wantStatus || (st == statusOK && exit != tc.wantExit) {
+			if st != tc.wantStatus || (st == proto.StatusOK && exit != tc.wantExit) {
 				t.Errorf("status %d, exit %d, want %d, %d", st, exit, tc.wantStatus, tc.wantExit)
 			}
 			if len(out) != 0 {
@@ -184,7 +188,7 @@ func TestTheCopyIsRemovedWhenTheRunIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan byte)
 	go func() {
-		st, _ := runCommand(ctx, runSpec{Timeout: 30 * time.Second, Dir: dir, CopyOf: filepath.Join(dir, "a.go"),
+		st, _ := runCommand(ctx, proto.RunSpec{Timeout: 30 * time.Second, Dir: dir, CopyOf: filepath.Join(dir, "a.go"),
 			Argv: []string{"sh", "-c", `sleep 30`, "sh", "{file}"}, Stdin: []byte("x")})
 		done <- st
 	}()
@@ -192,8 +196,8 @@ func TestTheCopyIsRemovedWhenTheRunIsCancelled(t *testing.T) {
 	cancel()
 	select {
 	case st := <-done:
-		if st != statusErr {
-			t.Errorf("status %d, want %d (cancelled)", st, statusErr)
+		if st != proto.StatusErr {
+			t.Errorf("status %d, want %d (cancelled)", st, proto.StatusErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the run did not stop")
@@ -209,7 +213,7 @@ func TestACommandThatRemovesItsCopyIsToldSo(t *testing.T) {
 	useScratchList(t)
 	dir := t.TempDir()
 	st, _, _, _, msg := runOnCopy(t, filepath.Join(dir, "a.go"), "x\n", 5*time.Second, "sh", "-c", `rm "$1"`, "sh", "{file}")
-	if st != statusErr || !strings.Contains(msg, "removed the temporary copy") || !strings.Contains(msg, "sh") {
+	if st != proto.StatusErr || !strings.Contains(msg, "removed the temporary copy") || !strings.Contains(msg, "sh") {
 		t.Errorf("status %d: %q", st, msg)
 	}
 }
@@ -225,7 +229,7 @@ func TestALinkInPlaceOfTheCopyIsNotFollowed(t *testing.T) {
 	}
 	st, _, out, _, msg := runOnCopy(t, filepath.Join(dir, "a.go"), "x\n", 5*time.Second,
 		"sh", "-c", `rm "$1" && ln -s "$2" "$1"`, "sh", "{file}", secret)
-	if st != statusErr || !strings.Contains(msg, "no longer a plain file") || bytes.Contains(out, []byte("read me")) {
+	if st != proto.StatusErr || !strings.Contains(msg, "no longer a plain file") || bytes.Contains(out, []byte("read me")) {
 		t.Errorf("status %d, stdout %q: %q", st, out, msg)
 	}
 	if got := names(t, dir); len(got) != 0 {
@@ -243,7 +247,7 @@ func TestNoCopyWhereTheDirectoryIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "no", "such", "dir", "a.go")
 	st, _, _, _, msg := runOnCopy(t, missing, "x\n", 5*time.Second, "sh", "-c", upper, "sh", "{file}")
-	if st != statusErr || !strings.Contains(msg, "could not make a temporary copy next to "+missing) ||
+	if st != proto.StatusErr || !strings.Contains(msg, "could not make a temporary copy next to "+missing) ||
 		!strings.Contains(msg, "needs the directory to be writable") {
 		t.Errorf("status %d: %q", st, msg)
 	}
@@ -324,11 +328,11 @@ func TestTheListIsKeptWhileACopyExistsAndEmptiedAfter(t *testing.T) {
 func TestSweepRemovesWhatADeadHelperLeftAndNothingElse(t *testing.T) {
 	root := useScratchList(t)
 	dir := t.TempDir()
-	stale := filepath.Join(dir, ScratchPrefix+strings.Repeat("c", 32)+"-a.go")
+	stale := filepath.Join(dir, proto.ScratchPrefix+strings.Repeat("c", 32)+"-a.go")
 	important := filepath.Join(dir, "important.txt") // listed, but not one of ours
-	linked := filepath.Join(dir, ScratchPrefix+strings.Repeat("d", 32)+"-b.go")
+	linked := filepath.Join(dir, proto.ScratchPrefix+strings.Repeat("d", 32)+"-b.go")
 	target := filepath.Join(dir, "target.txt")
-	live := filepath.Join(dir, ScratchPrefix+strings.Repeat("e", 32)+"-c.go") // a helper that still runs
+	live := filepath.Join(dir, proto.ScratchPrefix+strings.Repeat("e", 32)+"-c.go") // a helper that still runs
 	for p, content := range map[string]string{stale: "x", important: "keep me", target: "keep me too", live: "in use"} {
 		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
@@ -351,7 +355,7 @@ func TestSweepRemovesWhatADeadHelperLeftAndNothingElse(t *testing.T) {
 	note(dead, "1", stale)
 	note(dead, "2", important)
 	note(dead, "3", linked)
-	note(dead, "4", "relative/"+ScratchPrefix+"x")
+	note(dead, "4", "relative/"+proto.ScratchPrefix+"x")
 	note(os.Getppid(), "1", live) // the parent process is alive
 
 	sweepScratch()

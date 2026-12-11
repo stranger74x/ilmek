@@ -38,7 +38,7 @@ linters:
       # what is over a limit, the decoders reject it; both are tested and
       # fuzzed), and two conversions reinterpret the sign of an exit code on
       # purpose.
-      - path: internal/agent/(client|protocol|run)\.go
+      - path: internal/agent/(client|proto/protocol|server/run)\.go
         linters: [gosec]
         text: "G115"
 
