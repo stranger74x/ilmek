@@ -53,13 +53,17 @@ ARG GOPLS_VERSION=v0.23.0
 ARG GOIMPORTS_VERSION=v0.49.0
 ARG GOLANGCI_LINT_LANGSERVER_VERSION=v0.0.12
 ARG GOVULNCHECK_VERSION=v1.9.0
+# GOPATH=/tmp/gopath keeps `go install` from creating /go/pkg/sumdb as root in
+# the image: otherwise Podman's volume copy-up initializes a fresh
+# global-go-pkg-cache volume owned by root:root (0755), making /go/pkg
+# unwritable under keep-id.
 RUN set -eu; \
-    export GOBIN=/usr/local/bin GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod; \
+    export GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod; \
     go install "golang.org/x/tools/gopls@${GOPLS_VERSION}"; \
     go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"; \
     go install "github.com/nametake/golangci-lint-langserver@${GOLANGCI_LINT_LANGSERVER_VERSION}"; \
     go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
-    rm -rf /tmp/gocache /tmp/gomod
+    rm -rf /tmp/gopath /tmp/gocache /tmp/gomod
 
 # keep-id (podman) and user: (docker) run the container as your own user id,
 # and that id has no /etc/passwd entry here, so HOME cannot resolve by itself.
