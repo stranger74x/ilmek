@@ -4,18 +4,41 @@ The short version is in the [README](../README.md). This page has the rest.
 
 ## Prebuilt binary
 
-Download the static Linux binary for your architecture (`ilmek-linux-amd64` or
-`ilmek-linux-arm64`) from the
+Download the binary for your host from the
 [Releases](https://github.com/stranger74x/ilmek/releases) page (SHA-256
-checksums are in `checksums.txt`), place it on your `PATH` (for example
-`~/.local/bin/ilmek`), and make it executable:
+checksums are in `checksums.txt`). No Go toolchain is needed to install or run
+ilmek.
+
+**Linux (`ilmek-linux-amd64`, `ilmek-linux-arm64`)**
+
+Place the static binary on your `PATH` (for example `~/.local/bin/ilmek`), make
+it executable, and initialize:
 
 ```sh
 chmod +x ~/.local/bin/ilmek
 ilmek init
 ```
 
-No Go toolchain is needed to install or run ilmek.
+**Windows (`ilmek-windows-amd64.exe`, `ilmek-windows-arm64.exe`) — experimental**
+
+Rename the binary to `ilmek.exe` and place it on your `PATH` (on the same NTFS
+volume as `%LOCALAPPDATA%` so `ilmek sync` can create hardlink shims instead of
+copies), then run `ilmek init`:
+
+- Config files live in `%APPDATA%\ilmek`.
+- Shims (`<lsp>.exe`) live in `%LOCALAPPDATA%\ilmek\shims` (non-roaming), and
+  the out-of-project file cache lives in `%TEMP%\ilmek-cache`.
+- Release binaries are currently unsigned, so Windows SmartScreen or Defender
+  may prompt on first run.
+- If your editor runs **inside WSL**, use the Linux binary instead.
+
+**macOS (`ilmek-darwin-arm64`, `ilmek-darwin-amd64`) — experimental**
+
+Place the binary on your `PATH` as `ilmek`, make it executable, and run
+`ilmek init`. Config and shims live in `~/.config/ilmek` (same as Linux).
+Because release binaries are not Apple-notarized, macOS Gatekeeper may
+quarantine a browser download; clear it with
+`xattr -d com.apple.quarantine /path/to/ilmek`.
 
 ## Building the binary
 

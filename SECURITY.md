@@ -30,10 +30,13 @@ the file contents, the protocol messages.
 - **Files fetched from the container cannot reach outside the cache.** The
   engine is never given a host path to write to, exactly one regular file is
   accepted, paths are checked so `..` cannot climb out, sizes are limited, and
-  the cache directory is private to you. See [Paths and messages](docs/paths.md) (the part about the container
+  the cache directory is private to you (mode `0700` + owner check on Unix;
+  per-user `%LOCALAPPDATA%\Temp` ACLs on Windows). See [Paths and messages](docs/paths.md) (the part about the container
   being untrusted).
-- **The in-container helper is not trusted either.** The container can replace
-  it, so the shim bounds every wait and checks every answer. See
+- **The in-container helper is not trusted either.** The helper (`cmd/ilmek-agent`)
+  is embedded in the host binary and streamed into the container on demand, but
+  once inside the container it can be replaced by container software, so the
+  shim bounds every wait and checks every answer. See
   [The agent and the cache](docs/agent.md).
 - **A project's `.ilmek.toml` is checked.** A repository you did not
   write may contain one. Program names in it become files in your shims

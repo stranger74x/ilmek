@@ -7,7 +7,8 @@ Not devcontainers, not SSH-based remote dev — it stitches containerized
 language servers to your host editor transparently via `podman exec` (or
 `docker exec`), without ever leaving the host and without requiring any
 editor-specific plugin. Works with any LSP-capable editor (Helix, Neovim,
-Emacs, Zed, VS Code, etc.) on Linux.
+Emacs, Zed, VS Code, etc.) on Linux, with experimental Windows and macOS host
+support (containers are always Linux, `amd64` or `arm64`).
 
 ## How it works
 
@@ -55,15 +56,29 @@ lsps = ["gopls", "golangci-lint-langserver"]
 
 ## Install
 
-Download the static Linux binary (`ilmek-linux-amd64` or `ilmek-linux-arm64`)
-from the [Releases](https://github.com/stranger74x/ilmek/releases) page, place
-it on your `PATH` (for example `~/.local/bin/ilmek`), make it executable, and
-initialize the config directory:
+Download the release binary for your host from the
+[Releases](https://github.com/stranger74x/ilmek/releases) page, place it on
+your `PATH` (for example `~/.local/bin/ilmek` on Linux/macOS, or `ilmek.exe`
+on Windows), make it executable on Unix, and initialize the config directory:
 
 ```sh
 chmod +x ~/.local/bin/ilmek
-ilmek init            # sets up ~/.config/ilmek + shims for definitions.toml
+ilmek init            # sets up config + shims for definitions.toml
 ```
+
+### Platforms
+
+Containers are always Linux (`amd64` or `arm64`).
+
+| Host | Architectures | Status |
+|---|---|---|
+| Linux | `amd64`, `arm64` | Supported, tested |
+| Windows | `amd64`, `arm64` | Experimental (built and unit-tested; needs real-machine smoke testing) |
+| macOS | `amd64`, `arm64` | Experimental (built and unit-tested; needs real-machine smoke testing) |
+
+Editors running **inside WSL** are Linux hosts: use the Linux binary with your
+engine's WSL integration. See [Install](docs/install.md) for Windows/macOS
+paths, SmartScreen/Gatekeeper notes, and building from source.
 
 Building from source uses the dev container (`make dev-up && make install`;
 see [Developing ilmek itself](docs/development.md) and [Install](docs/install.md)),

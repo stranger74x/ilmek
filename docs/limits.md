@@ -1,7 +1,13 @@
 # Not done / deliberately left out
 
-- **No Windows or macOS**, for now. The tool leans on Linux (`/tmp`, process
-  groups, a static binary copied into a Linux container).
+- **Windows and macOS hosts are experimental** (containers are always Linux,
+  `amd64` or `arm64`; Windows containers are out of scope). Both host targets
+  cross-compile and pass unit/flavor tests, but real-container behavior on
+  Docker Desktop / podman machine has not yet been smoke-tested on physical
+  Windows or macOS hardware. On Windows: `ilmek run` spawns the editor and
+  waits (Windows has no `execve`, so one `ilmek.exe` parent stays alive);
+  UNC (`\\server\share`), extended-length (`\\?\`), `\\wsl$`, drive-relative
+  (`C:foo`), and 8.3 short paths are unsupported.
 - **No diagnostics or linters** (`format-lsp` only formats), and no
   incremental sync or range formatting: a buffer is sent whole.
 - **No daemon, no long-lived broker - decided, not postponed.** Every

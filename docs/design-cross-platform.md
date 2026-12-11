@@ -1,7 +1,7 @@
 # Design note: Windows and macOS hosts
 
-Status: decided, not yet implemented. This records what was settled and why, so
-the work can be done as a series of small, separately reviewable changes.
+Status: implemented (Linux supported/tested; Windows and macOS experimental
+pending real-machine smoke tests). This records what was settled and why.
 
 ## Goal
 
@@ -140,10 +140,14 @@ Each step is a series of small changes; each builds and passes the tests alone.
 5. Release: build matrix, archives and checksums, platform table in the README,
    Gatekeeper and SmartScreen notes.
 
-## Not decided here
+## Not decided here / follow-up
 
 - Per-OS compose and ownership settings (needs an experiment matrix: podman
-  machine and Docker Desktop, on macOS and Windows).
+  machine and Docker Desktop, on macOS and Windows; the VM compose template is
+  marked experimental in the meantime).
+- `up` preflight checks (warning when a project is outside the engine's shared
+  paths, and detecting a stopped VM / podman machine — deferred until tested on
+  real Windows/macOS engine setups).
 - How to test with real containers on Windows and macOS (hosted runners cannot
   run Linux containers; nested virtualization is needed in a VM).
-- Release version number and the platform table's wording.
+- Release version number.
