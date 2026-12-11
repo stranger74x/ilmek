@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 
+	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/fmtlsp"
@@ -68,11 +69,20 @@ func Run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	}
+	if cmd != "version" && cmd != "-v" && cmd != "--version" {
+		warnIfNoEmbeddedAgents()
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ilmek: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func warnIfNoEmbeddedAgents() {
+	if !agent.HasEmbedded() {
+		fmt.Fprintf(os.Stderr, "ilmek: warning: %v\n", agent.ErrNoEmbeddedAgent)
+	}
 }
 
 func printUsage(w io.Writer) {
@@ -825,6 +835,7 @@ func cmdRun(args []string) error {
 		return fmt.Errorf("run: %q: %w", args[0], err)
 	}
 
+	warnIfNoEmbeddedAgents()
 	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir)) //nolint:gosec // G204: starting the editor the user asked for is what `run` does
 }
 
@@ -919,5 +930,9 @@ func versionString() string {
 	} else if version == "" || version == "(devel)" {
 		version = "dev"
 	}
-	return fmt.Sprintf("ilmek %s (%s)", version, info.GoVersion)
+	agentInfo := "NO embedded agents - unsupported build"
+	if agent.HasEmbedded() {
+		agentInfo = "agents: " + strings.Join(agent.EmbeddedArches(), ", ")
+	}
+	return fmt.Sprintf("ilmek %s (%s, %s)", version, info.GoVersion, agentInfo)
 }

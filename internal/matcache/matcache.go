@@ -60,7 +60,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -140,12 +139,13 @@ type Cache struct {
 	rootErr  error
 
 	// In-container agent (see StartAgent). agentDir is where, inside the
-	// container, the agent binary is put; selfPath says which binary that
-	// is. Both are fields so tests can point them elsewhere.
-	agentDir string
-	selfPath func() (string, error)
-	agent    atomic.Pointer[agent.Client]
-	closing  atomic.Bool
+	// container, the agent binary is put; agentBinary and agentArch override
+	// the embedded agent lookup and engine arch detection in tests.
+	agentDir    string
+	agentBinary func(arch string) ([]byte, error)
+	agentArch   func() (string, error)
+	agent       atomic.Pointer[agent.Client]
+	closing     atomic.Bool
 
 	// Starting the agent only when a fetch first needs it (AgentOnDemand).
 	// startOnce makes sure it is launched once; agentReady is closed when
@@ -172,7 +172,6 @@ func New(engineBin, container string) *Cache {
 		seen:      map[string]bool{},
 		failed:    map[string]failure{},
 		agentDir:  "/tmp",
-		selfPath:  os.Executable,
 
 		agentReady: make(chan struct{}),
 		agentWait:  defaultAgentWait,
@@ -536,7 +535,7 @@ func (c *Cache) launchAgent() {
 				// Fetching still works through the engine, just slower - but a
 				// feature whose point is speed must not turn itself off silently.
 				// stderr is the editor's log for this language server.
-				fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through %s cp instead (slower): %v%s\n", c.engineBin, err, cgoHint())
+				fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through %s cp instead (slower): %v\n", c.engineBin, err)
 				return
 			}
 			trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))
@@ -550,22 +549,19 @@ func (c *Cache) launchAgent() {
 	})
 }
 
-// cgoHint is added to the "agent unavailable" line when this binary was
-// built with cgo enabled: then it may be dynamically linked, which is the
-// likeliest reason a copy of it will not run inside a container.
-func cgoHint() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, kv := range info.Settings {
-			if kv.Key == "CGO_ENABLED" && kv.Value == "1" {
-				return " (this build was made with cgo enabled and may be dynamically linked; build with CGO_ENABLED=0)"
-			}
-		}
-	}
-	return ""
+// SetAgentBinary overrides the embedded agent binary lookup (for tests).
+func (c *Cache) SetAgentBinary(fn func(arch string) ([]byte, error)) {
+	c.agentBinary = fn
 }
 
 func (c *Cache) startAgent() (*agent.Client, error) {
-	return agent.Launcher{Engine: c.engineBin, Container: c.container, Dir: c.agentDir, Self: c.selfPath}.Start()
+	return agent.Launcher{
+		Engine:    c.engineBin,
+		Container: c.container,
+		Dir:       c.agentDir,
+		Binary:    c.agentBinary,
+		Arch:      c.agentArch,
+	}.Start()
 }
 
 // Close stops the agent, if one is running or still starting. Call it when

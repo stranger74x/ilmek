@@ -1,95 +1,159 @@
 package agent
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
-// DefaultCopyTimeout is how long putting the agent into a container may
-// take (the engine's copy command), unless the Launcher says otherwise.
+// DefaultCopyTimeout is how long putting the agent into a container (or
+// inspecting its architecture) may take, unless the Launcher says otherwise.
 const DefaultCopyTimeout = 10 * time.Second
 
-// Launcher starts the agent in a container: it runs this very binary
-// inside it, under the name ilmek-agent-<hash of the binary>, with
-// `<engine> exec -i`. The name is content-addressed, so "is it already
-// there" is just "does exec work": try it; if not, copy the binary in once
-// (`cp`, which needs nothing in the container) and try again. Different
-// versions never collide, and nothing has to be configured or cleaned up:
-// the file lives in the container's writable layer and goes away with the
-// container.
+// Launcher starts the agent in a container: it runs the static Linux agent
+// binary inside it, under the name ilmek-agent-<hash of the binary>, with
+// `<engine> exec -i`. The name is content-addressed, so "is it already there"
+// is just "does exec work": try it; if not, stream the binary in once as a tar
+// archive (`cp -`, which needs nothing in the container and sets mode 0755
+// regardless of the host OS) and try again. Different versions never collide,
+// and nothing has to be configured or cleaned up: the file lives in the
+// container's writable layer and goes away with the container.
 type Launcher struct {
 	Engine    string // the container engine's binary
 	Container string
 	// Dir is where, inside the container, the binary is put. Empty: /tmp.
 	Dir string
-	// Self says which binary that is. Empty: this process's own.
-	Self func() (string, error)
-	// CopyTimeout bounds the copy into the container. Zero: DefaultCopyTimeout.
+	// Binary returns the raw agent executable bytes for container arch
+	// (e.g. "amd64", "arm64"). Nil uses EmbeddedBinary.
+	Binary func(arch string) ([]byte, error)
+	// Arch detects the container's architecture. Nil queries the engine.
+	Arch func() (string, error)
+	// CopyTimeout bounds inspect and copy into the container. Zero: DefaultCopyTimeout.
 	CopyTimeout time.Duration
 }
 
 // Start launches the agent, putting the binary into the container first if
-// it is not there. Every failure says why: the copy was refused (a read-only
-// container), took too long, or the copied binary would not run (a noexec
-// directory, another architecture).
+// it is not there. Every failure says why: no embedded agent, unsupported
+// container architecture, copy refused (a read-only container), timeout, or
+// the copied binary would not run (a noexec directory).
 func (l Launcher) Start() (*Client, error) {
-	selfPath := l.Self
-	if selfPath == nil {
-		selfPath = os.Executable
+	binFn := l.Binary
+	if binFn == nil {
+		if !HasEmbedded() {
+			return nil, ErrNoEmbeddedAgent
+		}
+		binFn = EmbeddedBinary
 	}
-	self, err := selfPath()
+	archFn := l.Arch
+	if archFn == nil {
+		archFn = l.detectArch
+	}
+	arch, err := archFn()
 	if err != nil {
-		return nil, fmt.Errorf("locating this binary: %w", err)
+		return nil, fmt.Errorf("detecting container architecture: %w", err)
 	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
-	}
-	sum, err := fileHash(self)
+	bin, err := binFn(arch)
 	if err != nil {
-		return nil, fmt.Errorf("reading this binary: %w", err)
+		return nil, err
 	}
+
 	dir := l.Dir
 	if dir == "" {
 		dir = "/tmp"
 	}
-	remote := path.Join(dir, NamePrefix+sum)
+	name := NamePrefix + bytesHash(bin)
+	remote := path.Join(dir, name)
 
 	if cl, err := l.launch(remote); err == nil {
 		return cl, nil
 	}
-	// Not there yet (the first time in this container) - put it there.
-	if err := l.copyIn(self, remote); err != nil {
+	// Not there yet (the first time in this container) - stream it in.
+	if err := l.copyIn(bin, dir, name); err != nil {
 		return nil, err
 	}
 	cl, err := l.launch(remote)
+	if err != nil && strings.Contains(err.Error(), "text file busy") {
+		// Another session may have been extracting the exact same file at the
+		// same moment; one brief retry avoids a transient ETXTBSY.
+		time.Sleep(50 * time.Millisecond)
+		cl, err = l.launch(remote)
+	}
 	if err != nil {
-		// e.g. a noexec directory or another architecture
+		// e.g. a noexec directory
 		return nil, fmt.Errorf("running the copied agent: %w", err)
 	}
 	return cl, nil
+}
+
+func (l Launcher) timeout() time.Duration {
+	if l.CopyTimeout > 0 {
+		return l.CopyTimeout
+	}
+	return DefaultCopyTimeout
+}
+
+func (l Launcher) detectArch() (string, error) {
+	imgID, err := l.inspect("inspect", "--format", "{{.Image}}", l.Container)
+	if err != nil {
+		return "", err
+	}
+	if imgID == "" {
+		return "", fmt.Errorf("empty image id for container %s", l.Container)
+	}
+	arch, err := l.inspect("image", "inspect", "--format", "{{.Architecture}}", imgID)
+	if err != nil {
+		return "", err
+	}
+	arch = normalizeArch(arch)
+	if arch == "" {
+		return "", fmt.Errorf("empty architecture for container %s (image %s)", l.Container, imgID)
+	}
+	return arch, nil
+}
+
+func (l Launcher) inspect(args ...string) (string, error) {
+	timeout := l.timeout()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, l.Engine, args...) //nolint:gosec // G204: querying the user's own engine about their own container
+	cmd.WaitDelay = time.Second
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("%s %s: no answer within %v", l.Engine, strings.Join(args, " "), timeout)
+	}
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("%s %s: %w (%s)", l.Engine, strings.Join(args, " "), err, msg)
+		}
+		return "", fmt.Errorf("%s %s: %w", l.Engine, strings.Join(args, " "), err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (l Launcher) launch(remote string) (*Client, error) {
 	return Start(exec.Command(l.Engine, "exec", "-i", l.Container, remote)) //nolint:gosec // G204: the engine and container are the user's own config, remote is our own file name
 }
 
-func (l Launcher) copyIn(self, remote string) error {
-	timeout := l.CopyTimeout
-	if timeout <= 0 {
-		timeout = DefaultCopyTimeout
+func (l Launcher) copyIn(bin []byte, dir, name string) error {
+	archive, err := makeAgentTar(name, bin)
+	if err != nil {
+		return fmt.Errorf("packing the agent archive: %w", err)
 	}
+	remote := path.Join(dir, name)
+	timeout := l.timeout()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, l.Engine, "cp", self, l.Container+":"+remote) //nolint:gosec // G204: the user's own engine, copying this program into their own container
+	cmd := exec.CommandContext(ctx, l.Engine, "cp", "-", l.Container+":"+dir) //nolint:gosec // G204: the user's own engine, streaming the embedded agent into their own container
+	cmd.Stdin = bytes.NewReader(archive)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -101,16 +165,32 @@ func (l Launcher) copyIn(self, remote string) error {
 	return nil
 }
 
-// fileHash returns a short, stable name component for the binary at p.
-func fileHash(p string) (string, error) {
-	f, err := os.Open(p) //nolint:gosec // G304: p is this program's own file, named by os.Executable
-	if err != nil {
-		return "", err
+// makeAgentTar builds a single-entry tar archive containing name with mode 0755
+// and the current mtime (so pruneSuperseded can tell newer copies from older).
+func makeAgentTar(name string, bin []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	hdr := &tar.Header{
+		Name:     name,
+		Typeflag: tar.TypeReg,
+		Mode:     0o755,
+		Size:     int64(len(bin)),
+		ModTime:  time.Now(),
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	if err := tw.WriteHeader(hdr); err != nil {
+		return nil, err
 	}
-	return hex.EncodeToString(h.Sum(nil))[:12], nil
+	if _, err := tw.Write(bin); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// bytesHash returns a short, stable name component for the agent binary.
+func bytesHash(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:12]
 }

@@ -57,6 +57,7 @@ func TestAgentAndEngineAgreeOnEveryKindOfFile(t *testing.T) {
 	engineCache := New(f.bin, "ctr-engine")
 	agentCache := New(f.bin, "ctr-agent")
 	agentCache.agentDir = t.TempDir()
+	agentCache.agentBinary = selfAgentBinary
 
 	binary := make([]byte, 5000)
 	for i := range binary {
@@ -221,6 +222,7 @@ func TestCloseLeavesNoAgentProcess(t *testing.T) {
 func runTestSession() {
 	c := New(os.Getenv("LSPA_TEST_BIN"), "ctr")
 	c.agentDir = os.Getenv("LSPA_TEST_AGENTDIR")
+	c.agentBinary = selfAgentBinary
 	c.StartAgent()
 	for c.agent.Load() == nil {
 		time.Sleep(10 * time.Millisecond)

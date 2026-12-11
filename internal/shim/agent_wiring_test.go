@@ -25,6 +25,7 @@ const wiringPodmanScript = `#!/bin/sh
 echo "argv: $*" >> "$LOGFILE"
 case "$1" in
 inspect) echo 1; exit 0 ;;
+image) echo amd64; exit 0 ;;
 exec)
 	if [ "$3" = "-w" ]; then
 		[ -n "$SERVER_OUT" ] && printf '%s' "$SERVER_OUT" # what the stand-in server says, if the test wants it to say something
@@ -46,7 +47,9 @@ func wiringSetup(t *testing.T) (engine container.Engine, cache *matcache.Cache, 
 	}
 	logFile = filepath.Join(dir, "log")
 	t.Setenv("LOGFILE", logFile)
-	return container.New(bin), matcache.New(bin, "testcontainer"), logFile
+	cache = matcache.New(bin, "testcontainer")
+	cache.SetAgentBinary(func(string) ([]byte, error) { return []byte("fake-agent"), nil })
+	return container.New(bin), cache, logFile
 }
 
 func agentAttempts(logFile string) int {

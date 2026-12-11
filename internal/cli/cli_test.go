@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 )
 
@@ -376,6 +377,16 @@ func TestStampedVersionWins(t *testing.T) {
 	stampedVersion = "v1.2.3"
 	if v := versionString(); !strings.HasPrefix(v, "ilmek v1.2.3 (") {
 		t.Errorf("versionString() = %q", v)
+	}
+	v := versionString()
+	if agent.HasEmbedded() {
+		if !strings.Contains(v, "agents: amd64, arm64") {
+			t.Errorf("release versionString() = %q, want embedded agents listed", v)
+		}
+	} else {
+		if !strings.Contains(v, "NO embedded agents") {
+			t.Errorf("non-release versionString() = %q, want unsupported build notice", v)
+		}
 	}
 }
 

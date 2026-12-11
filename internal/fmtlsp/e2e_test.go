@@ -29,6 +29,13 @@ func TestMain(m *testing.M) {
 		os.Exit(agentserver.Main())
 	}
 	if os.Getenv("LSPA_TEST_MODE") == "format-lsp" {
+		agentBinary = func(string) ([]byte, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return nil, err
+			}
+			return os.ReadFile(exe)
+		}
 		os.Exit(Main(os.Args[1:]))
 	}
 	stderr = io.Discard // the tests read errors from the answers
@@ -46,8 +53,11 @@ case "$1" in
 inspect)
 	case "$*" in
 	*State.Pid*) [ "$FAKE_RUNNING" = false ] && echo 0 || echo 4242 ;;
+	*.Image*) [ "$FAKE_RUNNING" = false ] && { echo "Error: no such container" >&2; exit 125; } || echo "sha256:fakeimage" ;;
 	*) [ "$FAKE_RUNNING" = false ] && echo false || echo true ;;
 	esac ;;
+image)
+	echo "amd64" ;;
 exec)
 	[ "$FAKE_RUNNING" = false ] && { echo "Error: can only create exec sessions on running containers" >&2; exit 125; }
 	shift; [ "$1" = -i ] && shift
@@ -56,7 +66,7 @@ exec)
 	exec "$FAKE_ROOT$prog" "$@" ;;
 cp)
 	dst="${3#*:}"
-	mkdir -p "$FAKE_ROOT$(dirname "$dst")" && cp "$2" "$FAKE_ROOT$dst" && chmod 755 "$FAKE_ROOT$dst" ;;
+	mkdir -p "$FAKE_ROOT$dst" && tar -xf - -C "$FAKE_ROOT$dst" ;;
 esac
 `
 

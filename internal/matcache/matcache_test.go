@@ -46,6 +46,14 @@ func newFakeContainer(t *testing.T) fakeContainer {
 	}
 	script := `#!/bin/sh
 case "$1" in
+inspect)
+	echo "sha256:fakeimage"
+	exit 0
+	;;
+image)
+	echo "amd64"
+	exit 0
+	;;
 cp)
 	if [ "$3" = "-" ]; then
 		# cp <ctr>:<path> -  -> tar stream, like the real thing
@@ -60,14 +68,14 @@ cp)
 		fi
 		exec tar -C "$(dirname "$full")" -cf - "$(basename "$full")"
 	fi
-	# cp <host file> <ctr>:<dest>  -> the agent being injected
+	# cp - <ctr>:<dir>  -> tar stream of the agent being injected
 	echo "inject" >> "$LOGFILE"
 	if [ -n "$FAKE_NO_INJECT" ]; then
 		echo "Error: read-only file system" >&2
 		exit 1
 	fi
 	dest="$FAKE_ROOT${3#*:}"
-	mkdir -p "$(dirname "$dest")" && cp "$2" "$dest" && chmod 755 "$dest"
+	mkdir -p "$dest" && tar -xf - -C "$dest"
 	exit $?
 	;;
 exec)
@@ -395,6 +403,16 @@ func TestEnsureLocalRejectsOversizedFiles(t *testing.T) {
 
 // --- the in-container agent ------------------------------------------------
 
+// selfAgentBinary returns the running test binary's bytes so unit tests can
+// inject it as the agent (TestMain dispatches agent-prefixed argv[0] to server.Main).
+func selfAgentBinary(string) ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(exe)
+}
+
 // newAgentSetup is a fake container whose "container paths" are plain host
 // paths (the agent, being a real process, reads the real filesystem), with
 // agentDir standing in for the container's /tmp.
@@ -405,6 +423,7 @@ func newAgentSetup(t *testing.T) (f fakeContainer, files string, c *Cache) {
 	files = t.TempDir()
 	c = New(f.bin, "ctr")
 	c.agentDir = t.TempDir()
+	c.agentBinary = selfAgentBinary
 	return f, files, c
 }
 
@@ -463,6 +482,7 @@ func TestAgentIsInjectedOnceThenServesFetches(t *testing.T) {
 	// a second session finds it already there: no injection, one exec
 	c2 := New(f.bin, "ctr")
 	c2.agentDir = c.agentDir
+	c2.agentBinary = selfAgentBinary
 	c2.StartAgent()
 	waitForAgent(t, c2)
 	defer c2.Close()

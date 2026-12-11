@@ -57,12 +57,15 @@ func (r AgentRunner) Run(ctx context.Context, req Request) (Result, error) {
 	return Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.Exit}, nil
 }
 
+// agentBinary overrides the embedded agent lookup in tests. Nil in production.
+var agentBinary func(arch string) ([]byte, error)
+
 // NewAgentRunner makes the runner for one container. The helper is started
 // on the first command, not now; a start that fails for a container that is
 // not running says so, with what to do.
 func NewAgentRunner(engine container.Engine, name string) (AgentRunner, func()) {
 	sup := agent.NewSupervisor(func() (*agent.Client, error) {
-		c, err := agent.Launcher{Engine: engine.Bin, Container: name}.Start()
+		c, err := agent.Launcher{Engine: engine.Bin, Container: name, Binary: agentBinary}.Start()
 		if err != nil {
 			_, pidErr := engine.PID(name)
 			switch {

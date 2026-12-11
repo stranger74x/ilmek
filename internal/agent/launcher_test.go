@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"archive/tar"
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,11 +13,10 @@ import (
 )
 
 // fakeEngine is a stand-in for the container engine, with "the container" a
-// directory: `cp` puts a file under it, and `exec -i` runs a file from it. The
-// binary that gets copied is the test binary itself, started in agent mode.
-// Options by environment: FAKE_NO_INJECT (the copy is refused), FAKE_CP_HANG
-// (the copy never finishes), FAKE_NOEXEC (nothing can be run, like a noexec
-// directory). Every call is logged.
+// directory: `cp - <ctr>:<dir>` extracts a tar stream into it, `exec -i` runs a
+// file from it, and `inspect` / `image inspect` return the container's image
+// and architecture. Options by environment: FAKE_NO_INJECT, FAKE_CP_HANG,
+// FAKE_NOEXEC, FAKE_ARCH. Every call is logged.
 type fakeEngine struct {
 	bin, root, log string
 }
@@ -22,6 +24,11 @@ type fakeEngine struct {
 const fakeEngineScript = `#!/bin/bash
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
+inspect)
+	[ -n "$FAKE_EMPTY_IMAGE" ] && exit 0
+	echo "sha256:fakeimage" ;;
+image)
+	echo "${FAKE_ARCH:-amd64}" ;;
 exec)
 	shift; [ "$1" = -i ] && shift; shift # the container's name
 	prog="$1"; shift
@@ -31,7 +38,7 @@ cp)
 	[ -n "$FAKE_NO_INJECT" ] && { echo "Error: read-only file system" >&2; exit 1; }
 	[ -n "$FAKE_CP_HANG" ] && exec sleep 30
 	dst="${3#*:}"
-	mkdir -p "$FAKE_ROOT$(dirname "$dst")" && cp "$2" "$FAKE_ROOT$dst" && chmod 755 "$FAKE_ROOT$dst" ;;
+	mkdir -p "$FAKE_ROOT$dst" && tar -xf - -C "$FAKE_ROOT$dst" ;;
 esac
 `
 
@@ -59,15 +66,35 @@ func (e *fakeEngine) count(verb string) int {
 	return n
 }
 
-func (e *fakeEngine) launcher() Launcher {
-	return Launcher{Engine: e.bin, Container: "box", Dir: "/agents", CopyTimeout: 2 * time.Second}
+func selfBytes(t *testing.T) func(string) ([]byte, error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(string) ([]byte, error) { return data, nil }
+}
+
+func (e *fakeEngine) launcher(t *testing.T) Launcher {
+	t.Helper()
+	return Launcher{
+		Engine:      e.bin,
+		Container:   "box",
+		Dir:         "/agents",
+		Binary:      selfBytes(t),
+		CopyTimeout: 2 * time.Second,
+	}
 }
 
 // The first start puts the binary in and runs it; later ones find it there.
 func TestLauncherPlantsOnceAndThenJustRuns(t *testing.T) {
 	quickTimeouts(t)
 	e := newFakeEngine(t)
-	l := e.launcher()
+	l := e.launcher(t)
 
 	c, err := l.Start()
 	if err != nil {
@@ -80,6 +107,9 @@ func TestLauncherPlantsOnceAndThenJustRuns(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(e.root, "agents"))
 	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), NamePrefix) || len(entries[0].Name()) != len(NamePrefix)+12 {
 		t.Fatalf("the container holds %v", entries)
+	}
+	if info, err := entries[0].Info(); err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("copied agent mode = %v, %v; want executable", info.Mode(), err)
 	}
 	if n := e.count("cp"); n != 1 {
 		t.Errorf("%d copies", n)
@@ -99,7 +129,7 @@ func TestLauncherSaysWhyTheCopyFailed(t *testing.T) {
 	quickTimeouts(t)
 	e := newFakeEngine(t)
 	t.Setenv("FAKE_NO_INJECT", "1")
-	_, err := e.launcher().Start()
+	_, err := e.launcher(t).Start()
 	if err == nil || !strings.Contains(err.Error(), "copying the agent into box:/agents/"+NamePrefix) || !strings.Contains(err.Error(), "read-only file system") {
 		t.Errorf("err %v", err)
 	}
@@ -110,7 +140,7 @@ func TestLauncherBoundsTheCopy(t *testing.T) {
 	quickTimeouts(t)
 	e := newFakeEngine(t)
 	t.Setenv("FAKE_CP_HANG", "1")
-	l := e.launcher()
+	l := e.launcher(t)
 	l.CopyTimeout = 300 * time.Millisecond
 	start := time.Now()
 	_, err := l.Start()
@@ -122,12 +152,12 @@ func TestLauncherBoundsTheCopy(t *testing.T) {
 	}
 }
 
-// Copied, but it cannot run (a noexec directory, another architecture).
+// Copied, but it cannot run (a noexec directory).
 func TestLauncherSaysWhyTheCopiedAgentWillNotRun(t *testing.T) {
 	quickTimeouts(t)
 	e := newFakeEngine(t)
 	t.Setenv("FAKE_NOEXEC", "1")
-	_, err := e.launcher().Start()
+	_, err := e.launcher(t).Start()
 	if err == nil || !strings.Contains(err.Error(), "running the copied agent") || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("err %v", err)
 	}
@@ -136,29 +166,53 @@ func TestLauncherSaysWhyTheCopiedAgentWillNotRun(t *testing.T) {
 	}
 }
 
-func TestLauncherWhenItCannotFindItself(t *testing.T) {
+func TestLauncherDetectsArchAndReportsErrors(t *testing.T) {
 	e := newFakeEngine(t)
-	l := e.launcher()
-	l.Self = func() (string, error) { return "", errors.New("no executable") }
-	if _, err := l.Start(); err == nil || !strings.Contains(err.Error(), "locating this binary") {
-		t.Errorf("err %v", err)
+	t.Setenv("FAKE_ARCH", "aarch64")
+	var gotArch string
+	l := e.launcher(t)
+	l.Binary = func(arch string) ([]byte, error) {
+		gotArch = arch
+		return nil, &UnsupportedArchError{Arch: arch}
 	}
-	l.Self = func() (string, error) { return "/no/such/binary", nil }
-	if _, err := l.Start(); err == nil || !strings.Contains(err.Error(), "reading this binary") {
-		t.Errorf("err %v", err)
+	_, err := l.Start()
+	var ua *UnsupportedArchError
+	if !errors.As(err, &ua) || gotArch != "arm64" {
+		t.Errorf("gotArch=%q, err=%v; want arm64 and UnsupportedArchError", gotArch, err)
+	}
+
+	t.Setenv("FAKE_EMPTY_IMAGE", "1")
+	if _, err := e.launcher(t).Start(); err == nil || !strings.Contains(err.Error(), "empty image id") {
+		t.Errorf("empty image id: err=%v", err)
+	}
+}
+
+func TestMakeAgentTarSetsMode0755(t *testing.T) {
+	payload := []byte("fake-elf-bytes")
+	raw, err := makeAgentTar(NamePrefix+"0123456789ab", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(bytes.NewReader(raw))
+	hdr, err := tr.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hdr.Name != NamePrefix+"0123456789ab" || hdr.Mode != 0o755 || hdr.Typeflag != tar.TypeReg || hdr.ModTime.IsZero() {
+		t.Errorf("unexpected tar header: %+v", hdr)
+	}
+	got, err := io.ReadAll(tr)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Errorf("payload = %q, %v", got, err)
 	}
 }
 
 // The name is the binary's content: another binary is another file, so
 // versions never collide.
 func TestLauncherNamesTheFileByItsContent(t *testing.T) {
-	dir := t.TempDir()
-	a := writeFile(t, dir, "a", "one")
-	b := writeFile(t, dir, "b", "two")
-	a2 := writeFile(t, dir, "a2", "one")
-	ha, _ := fileHash(a)
-	hb, _ := fileHash(b)
-	ha2, _ := fileHash(a2)
+	ha := bytesHash([]byte("one"))
+	hb := bytesHash([]byte("two"))
+	ha2 := bytesHash([]byte("one"))
 	if ha == hb || ha != ha2 || len(ha) != 12 {
 		t.Errorf("hashes %q %q %q", ha, hb, ha2)
 	}

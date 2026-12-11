@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/naming"
@@ -75,5 +76,18 @@ func TestBuildOptionsNamePlaceholderInContainer(t *testing.T) {
 		rule("{name}-dev", "/workspaces/{name}", "*.go"),
 	}, engine); err == nil || !strings.Contains(err.Error(), "not a valid container name") {
 		t.Errorf("expected invalid container name error, got %v", err)
+	}
+}
+
+func TestMainRefusesWithoutEmbeddedAgents(t *testing.T) {
+	if agent.HasEmbedded() {
+		t.Skip("only applies to non-release builds without embedded agents")
+	}
+	old := agentBinary
+	agentBinary = nil
+	t.Cleanup(func() { agentBinary = old })
+
+	if code := Main(nil); code != 1 {
+		t.Errorf("Main(nil) without embedded agents = %d, want 1", code)
 	}
 }

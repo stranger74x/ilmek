@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/rewrite"
 )
@@ -180,14 +181,15 @@ func agentVisibleInTop(engine, ctr string) bool {
 }
 
 func TestLiveAgent(t *testing.T) {
+	if !agent.HasEmbedded() {
+		t.Skip("built without -tags release (run via `make test-live`)")
+	}
 	l := newLive(t)
-	bin := shippedBinary(t)
 
 	// engine baseline on a fresh cache
 	engineTime := l.fetchAll(t, New(l.engine, l.ctr), "engine")
 
 	c := New(l.engine, l.ctr)
-	c.selfPath = func() (string, error) { return bin, nil }
 	start := time.Now()
 	cl, err := c.startAgent() // like StartAgent, but synchronous and with the reason when it fails
 	if err != nil {

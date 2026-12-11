@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/naming"
@@ -27,6 +28,10 @@ func Main(args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "ilmek format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
 		return 2
+	}
+	if agentBinary == nil && !agent.HasEmbedded() {
+		fmt.Fprintf(os.Stderr, "ilmek format-lsp: %v\n", agent.ErrNoEmbeddedAgent)
+		return 1
 	}
 	trace.SetName("format-lsp")
 	// Where the project is is for the editor to say in its initialize
