@@ -80,6 +80,29 @@ func TestInitFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	}
 }
 
+func TestUniversalComposeLongSyntaxAndVMFlavour(t *testing.T) {
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		for _, eng := range []string{"podman", "docker"} {
+			c := universalComposeForOS(eng, goos)
+			for _, want := range []string{"type: bind", "source: ${ILMEK_PROJECT_ROOT}", "target: /workspaces/${ILMEK_PROJECT_NAME}"} {
+				if !strings.Contains(c, want) {
+					t.Errorf("%s/%s compose lacks %q", goos, eng, want)
+				}
+			}
+			if goos != "linux" {
+				for _, forbid := range []string{"userns_mode:", "    user:", "x-podman:"} {
+					if strings.Contains(c, forbid) {
+						t.Errorf("%s/%s compose must not contain %q", goos, eng, forbid)
+					}
+				}
+			}
+		}
+	}
+	if !strings.Contains(universalComposeGit, "read_only: true") || !strings.Contains(universalComposeGit, "type: bind") {
+		t.Error("universalComposeGit must use long-syntax bind mount with read_only: true")
+	}
+}
+
 func TestInitEngineThatDisagreesWithTheConfigIsAnError(t *testing.T) {
 	cfg := isolated(t)
 	if code, _, errOut := runCLI(t, "init"); code != 0 {

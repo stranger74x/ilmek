@@ -1,5 +1,7 @@
 package cli
 
+import "runtime"
+
 // rootConfig is the config.toml that init writes for engine ("podman" or "docker").
 func rootConfig(engine string) string {
 	return "# ilmek root config - ~/.config/ilmek/config.toml\n\noci_engine = \"" + engine + "\"\n"
@@ -53,8 +55,15 @@ lsps = [
 `
 
 // universalCompose is the universal-compose.yaml that init writes for engine
-// ("podman" or "docker"): the same head, then the engine's own flavour.
+// ("podman" or "docker") on the current host OS.
 func universalCompose(engine string) string {
+	return universalComposeForOS(engine, runtime.GOOS)
+}
+
+func universalComposeForOS(engine, goos string) string {
+	if goos != "linux" {
+		return universalComposeHead + universalComposeVM
+	}
 	if engine == "docker" {
 		return universalComposeHead + universalComposeDocker
 	}
@@ -114,16 +123,17 @@ services:
       HOME: /tmp
     working_dir: /workspaces/${ILMEK_PROJECT_NAME}
     volumes:
-      - ${ILMEK_PROJECT_ROOT}:/workspaces/${ILMEK_PROJECT_NAME}
+      - type: bind
+        source: ${ILMEK_PROJECT_ROOT}
+        target: /workspaces/${ILMEK_PROJECT_NAME}
     command: ["sleep", "infinity"]
 `
 
 const universalComposeDocker = `#
 # This is the docker flavour. docker has no keep-id, so the container is run
 # as your own user and group id instead (ilmek injects them as
-# ILMEK_UID and ILMEK_GID). Your user id has no entry in the
-# image's /etc/passwd, so HOME is pinned to /tmp instead of being left
-# unresolved.
+# ILMEK_UID and ILMEK_GID). Your user id has no entry in the image's /etc/passwd,
+# so HOME is pinned to /tmp instead of being left unresolved.
 
 services:
   universal:
@@ -135,7 +145,31 @@ services:
       HOME: /tmp
     working_dir: /workspaces/${ILMEK_PROJECT_NAME}
     volumes:
-      - ${ILMEK_PROJECT_ROOT}:/workspaces/${ILMEK_PROJECT_NAME}
+      - type: bind
+        source: ${ILMEK_PROJECT_ROOT}
+        target: /workspaces/${ILMEK_PROJECT_NAME}
+    command: ["sleep", "infinity"]
+`
+
+const universalComposeVM = `#
+# This is the Windows/macOS flavour (VM-backed engines such as Docker Desktop
+# and podman machine). File ownership across the bind mount is handled by the
+# engine's VM layer, so neither keep-id nor host UID/GID mapping is set here.
+# Experimental: verify bind-mount permissions and .git read-only behavior on
+# your engine setup.
+
+services:
+  universal:
+    image: node:22-slim
+    container_name: ${ILMEK_CONTAINER_NAME}
+    init: true
+    environment:
+      HOME: /tmp
+    working_dir: /workspaces/${ILMEK_PROJECT_NAME}
+    volumes:
+      - type: bind
+        source: ${ILMEK_PROJECT_ROOT}
+        target: /workspaces/${ILMEK_PROJECT_NAME}
     command: ["sleep", "infinity"]
 `
 
@@ -159,7 +193,10 @@ const universalComposeGit = `# ilmek: the read-only .git of the universal contai
 services:
   universal:
     volumes:
-      - ${ILMEK_PROJECT_ROOT}/.git:/workspaces/${ILMEK_PROJECT_NAME}/.git:ro
+      - type: bind
+        source: ${ILMEK_PROJECT_ROOT}/.git
+        target: /workspaces/${ILMEK_PROJECT_NAME}/.git
+        read_only: true
 `
 
 // plantedProjectFile is what `ilmek up` writes as .ilmek.toml in a

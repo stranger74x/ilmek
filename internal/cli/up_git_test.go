@@ -107,7 +107,10 @@ func TestInitWritesTheGitComposeFileForBothEngines(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{
-			"${ILMEK_PROJECT_ROOT}/.git:/workspaces/${ILMEK_PROJECT_NAME}/.git:ro",
+			"type: bind",
+			"source: ${ILMEK_PROJECT_ROOT}/.git",
+			"target: /workspaces/${ILMEK_PROJECT_NAME}/.git",
+			"read_only: true",
 			"services:\n  universal:\n    volumes:",
 		} {
 			if !strings.Contains(string(data), want) {
