@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -117,11 +116,8 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 		"ILMEK_CONTAINER_NAME="+containerName,
 		"ILMEK_PROJECT_ROOT="+projectRoot,
 		"ILMEK_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
-		// For compose files that run the container as the caller (docker has
-		// no keep-id): user: "${ILMEK_UID}:${ILMEK_GID}".
-		"ILMEK_UID="+strconv.Itoa(os.Getuid()),
-		"ILMEK_GID="+strconv.Itoa(os.Getgid()),
 	)
+	cmd.Env = append(cmd.Env, composeUserEnv()...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := e.missing(cmd.Run())

@@ -9,19 +9,32 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
-	"github.com/stranger74x/ilmek/internal/agent/server"
 )
 
 // The agent is this very binary run under another name; here that binary is
 // the test binary, so the agent tests exercise the real thing.
 func TestMain(m *testing.M) {
 	if strings.HasPrefix(filepath.Base(os.Args[0]), agent.NamePrefix) {
-		os.Exit(server.Main())
+		os.Exit(serveAgentForTest())
 	}
 	if os.Getenv("LSPA_TEST_ROLE") == "session" {
 		runTestSession() // stands in for a shim process; never returns
 	}
 	os.Exit(m.Run())
+}
+
+// runTestSession is the body of the helper process that stands in for a shim
+// in agent_behavior_test.go: it starts a Cache with an agent and waits to be killed.
+func runTestSession() {
+	c := New(os.Getenv("LSPA_TEST_BIN"), "ctr")
+	c.agentDir = os.Getenv("LSPA_TEST_AGENTDIR")
+	c.agentBinary = selfAgentBinary
+	c.StartAgent()
+	for c.agent.Load() == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	fmt.Println("READY")
+	select {}
 }
 
 // fakeContainer is a stand-in for `podman`: `cp <ctr>:<path> -` serves

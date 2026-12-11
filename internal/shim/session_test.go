@@ -1,3 +1,5 @@
+//go:build unix
+
 package shim
 
 import (
@@ -14,8 +16,6 @@ import (
 
 // Tests for how a session ends: exit codes come through, and a process that
 // ignores everything is still stopped when we are told to stop.
-
-const lspFrame = "Content-Length: 2\r\n\r\n{}"
 
 // podmanRunning returns a fake engine whose `exec -i` runs body (shell).
 func podmanRunning(t *testing.T, body string) container.Engine {

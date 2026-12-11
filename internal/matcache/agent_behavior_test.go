@@ -1,3 +1,5 @@
+//go:build unix
+
 package matcache
 
 import (
@@ -214,21 +216,6 @@ func TestCloseLeavesNoAgentProcess(t *testing.T) {
 	if !waitProcessGone(pid, 3*time.Second) {
 		t.Errorf("agent process %d still runs after Close", pid)
 	}
-}
-
-// runTestSession is the body of the helper process that stands in for a shim
-// in the test below: it starts a Cache with an agent and then just waits to
-// be killed.
-func runTestSession() {
-	c := New(os.Getenv("LSPA_TEST_BIN"), "ctr")
-	c.agentDir = os.Getenv("LSPA_TEST_AGENTDIR")
-	c.agentBinary = selfAgentBinary
-	c.StartAgent()
-	for c.agent.Load() == nil {
-		time.Sleep(10 * time.Millisecond)
-	}
-	fmt.Println("READY")
-	select {}
 }
 
 // The shared-fate rule: if the shim goes away - even killed outright, with no

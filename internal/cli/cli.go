@@ -16,10 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 
 	"github.com/stranger74x/ilmek/internal/agent"
@@ -836,7 +836,14 @@ func cmdRun(args []string) error {
 	}
 
 	warnIfNoEmbeddedAgents()
-	return syscall.Exec(editorPath, args, editorEnv(os.Environ(), shimsDir)) //nolint:gosec // G204: starting the editor the user asked for is what `run` does
+	return execEditor(editorPath, args, editorEnv(os.Environ(), shimsDir))
+}
+
+func isPathEnvKey(k string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(k, "PATH")
+	}
+	return k == "PATH"
 }
 
 // editorEnv returns env as the editor should see it: the shims dir at the
@@ -846,13 +853,13 @@ func editorEnv(env []string, shimsDir string) []string {
 	pathSet := false
 	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
+		if k, rest, ok := strings.Cut(kv, "="); ok && isPathEnvKey(k) {
 			if !pathSet {
 				pathSet = true
-				if rest := kv[len("PATH="):]; rest == shimsDir || strings.HasPrefix(rest, front) {
+				if rest == shimsDir || strings.HasPrefix(rest, front) {
 					out = append(out, kv) // already there
 				} else {
-					out = append(out, "PATH="+front+rest)
+					out = append(out, k+"="+front+rest)
 				}
 			}
 			continue

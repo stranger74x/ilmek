@@ -12,6 +12,8 @@ import (
 	"github.com/stranger74x/ilmek/internal/pathmap"
 )
 
+const lspFrame = "Content-Length: 2\r\n\r\n{}"
+
 // fakePodmanScript emulates just enough of `podman exec` to exercise the
 // escalation path: the primary "-i <container> <binary>" invocation spawns
 // a process that (a) never reacts to its stdin closing and (b) ignores

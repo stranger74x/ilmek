@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/config"
@@ -239,9 +238,9 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		args = append(args, rewriteArg(a, mapper))
 	}
 	trace.Logf("running %s %s", engine.Bin, strings.Join(args, " "))
-	cmd := exec.Command(engine.Bin, args...)              //nolint:gosec // G204: running the user's own engine, to start their language server in their container
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so one signal reaches the whole subtree
-	cmd.Stderr = os.Stderr                                // server logs pass through untouched
+	cmd := exec.Command(engine.Bin, args...) //nolint:gosec // G204: running the user's own engine, to start their language server in their container
+	prepareCmd(cmd)                          // Unix: own process group so one signal reaches the subtree
+	cmd.Stderr = os.Stderr                   // server logs pass through untouched
 
 	// stdin goes through a pipe the pump feeds, not through cmd.Stdin: with a
 	// reader that is not an *os.File, cmd.Wait would wait for os/exec's own
@@ -267,11 +266,8 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		cache.AgentOnDemand()
 		defer cache.Close()
 	}
-	s := newSession(binaryName, cmd.Process.Pid, shutdownGrace)
-	// An editor that is gone must show up as a failed write to it, not kill
-	// us on the spot (the default for a broken pipe on stdout) before the
-	// cleanup below. Notify, not Ignore: a child would inherit "ignored".
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	s := newSession(binaryName, cmd.Process, shutdownGrace)
+	ignoreBrokenPipe()
 	pumpLSP(s, stdin, toTool, fromTool, mapper)
 	// Wait first, then finish: a pump can end while the server is still
 	// alive (the editor's pipe broke), and the countdown it armed is what
@@ -355,7 +351,7 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 // the case for the plain pipe of an editor.)
 type session struct {
 	name  string // the tool's name, for messages
-	pgid  int
+	proc  *os.Process
 	grace time.Duration
 
 	armed   chan struct{}
@@ -365,14 +361,14 @@ type session struct {
 	wg      sync.WaitGroup // the watching goroutines
 }
 
-func newSession(name string, pid int, grace time.Duration) *session {
+func newSession(name string, proc *os.Process, grace time.Duration) *session {
 	s := &session{
-		name: name, pgid: pid, grace: grace,
+		name: name, proc: proc, grace: grace,
 		armed: make(chan struct{}),
 		done:  make(chan struct{}),
 		sigCh: make(chan os.Signal, 1),
 	}
-	signal.Notify(s.sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(s.sigCh, shutdownSignals()...)
 	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()
@@ -413,11 +409,11 @@ func (s *session) finish() {
 
 func (s *session) escalate() {
 	fmt.Fprintf(os.Stderr, "ilmek: %s did not exit within grace period, terminating\n", s.name)
-	_ = syscall.Kill(-s.pgid, syscall.SIGTERM)
+	terminateChild(s.proc)
 	select {
 	case <-s.done:
 		return
 	case <-time.After(killGrace):
 	}
-	_ = syscall.Kill(-s.pgid, syscall.SIGKILL)
+	killChild(s.proc)
 }

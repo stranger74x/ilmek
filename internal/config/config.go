@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -201,19 +200,7 @@ type Root struct {
 	OCIEngine string // "podman" (default) or "docker"
 }
 
-// Dir returns ~/.config/ilmek (respecting XDG_CONFIG_HOME).
-func Dir() (string, error) {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "ilmek"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".config", "ilmek"), nil
-}
-
-// inDir is the path of name inside ~/.config/ilmek.
+// inDir is the path of name inside Dir().
 func inDir(name string) (string, error) {
 	d, err := Dir()
 	if err != nil {
@@ -221,9 +208,6 @@ func inDir(name string) (string, error) {
 	}
 	return filepath.Join(d, name), nil
 }
-
-// ShimsDir returns ~/.config/ilmek/shims.
-func ShimsDir() (string, error) { return inDir("shims") }
 
 // RootConfigPath returns ~/.config/ilmek/config.toml.
 func RootConfigPath() (string, error) { return inDir("config.toml") }
