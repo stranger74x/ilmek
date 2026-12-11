@@ -10,12 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 // Result is the project and, for messages and the trace, how it was found.
@@ -68,10 +68,12 @@ func FromInitializeParams(params []byte) ([]string, error) {
 	case p.RootURI != nil && *p.RootURI != "":
 		uris = []string{*p.RootURI}
 	case p.RootPath != nil && *p.RootPath != "":
-		if !filepath.IsAbs(*p.RootPath) {
+		f := hostpath.Native()
+		slash, err := f.FromNative(*p.RootPath)
+		if err != nil {
 			return nil, fmt.Errorf("the editor's root path %q is not absolute", *p.RootPath)
 		}
-		return []string{filepath.Clean(*p.RootPath)}, nil
+		return []string{f.ToNative(slash)}, nil
 	}
 	var roots []string
 	seen := map[string]bool{}
@@ -90,11 +92,15 @@ func FromInitializeParams(params []byte) ([]string, error) {
 
 // folderPath is the local directory a file: URI names.
 func folderPath(uri string) (string, error) {
-	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || !strings.HasPrefix(u.Path, "/") {
+	return folderPathWithFlavor(uri, hostpath.Native())
+}
+
+func folderPathWithFlavor(uri string, f hostpath.Flavor) (string, error) {
+	slash, err := f.ParseFileURI(uri)
+	if err != nil {
 		return "", fmt.Errorf("the editor's folder %q is not a folder on this machine", uri)
 	}
-	return filepath.Clean(u.Path), nil
+	return f.ToNative(slash), nil
 }
 
 // Find decides the project for the folders an editor opened. Each folder is
@@ -114,7 +120,7 @@ func Find(folders []string) (Result, error) {
 	var found Result
 	for i, f := range folders {
 		r := lookup(f)
-		if i > 0 && r.Root != found.Root {
+		if i > 0 && !samePath(r.Root, found.Root) {
 			return Result{}, fmt.Errorf("the editor opened folders of different projects (%s and %s): "+
 				"one language server runs in one container, so open them in separate editor sessions",
 				found.Root, r.Root)
@@ -180,5 +186,12 @@ func isHomeOrRoot(d, home string) bool {
 	if errA == nil && errB == nil {
 		return os.SameFile(a, b)
 	}
-	return filepath.Clean(d) == filepath.Clean(home)
+	return samePath(filepath.Clean(d), filepath.Clean(home))
+}
+
+func samePath(a, b string) bool {
+	if hostpath.Native().CaseInsensitive() {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

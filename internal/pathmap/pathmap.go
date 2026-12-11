@@ -1,7 +1,7 @@
 // Package pathmap implements the bidirectional H/C/R path translation that
 // makes the host editor believe it is talking to a locally-installed LSP.
 //
-//	H = host project root       (e.g. /home/user/proj)
+//	H = host project root       (e.g. /home/user/proj or /C:/Users/user/proj)
 //	C = in-container project root, i.e. what the project dir is bind-mounted
 //	    to inside the container (e.g. /workspace)
 //	R = the local cache root for files outside the project (e.g.
@@ -10,8 +10,9 @@
 // Outgoing (editor -> LSP, i.e. paths the host editor sends into the
 // container):
 //   - a path rooted at R is a cached copy of a foreign (outside-project)
-//     file the editor was previously handed by ToHost -> strip R, use the
-//     remainder as the container-native path it was copied from
+//     file the editor was previously handed by ToHost -> strip R (and reverse
+//     any Windows cache-name escaping), use the remainder as the
+//     container-native path it was copied from
 //   - a path rooted at H -> rewrite to C
 //   - anything else is left untouched (rare; shouldn't normally occur)
 //
@@ -23,19 +24,23 @@
 //     so the host editor can open it directly like any other local file
 //
 // All prefix checks are path-segment aware: "/workspace" must not match
-// "/workspace2".
+// "/workspace2". Host-side matching follows Flavor (case-sensitive on POSIX,
+// case-insensitive on Darwin and Windows); container paths are always POSIX.
 package pathmap
 
 import (
 	"path"
 	"strings"
+
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 // Mapper holds one resolved H/C/R triple for a single shim invocation.
 type Mapper struct {
-	H string // host project root, no trailing slash
-	C string // in-container project root, no trailing slash
-	R string // local cache root for paths outside the project
+	H      string          // host project root in slash form, no trailing slash
+	C      string          // in-container project root, no trailing slash
+	R      string          // local cache root in slash form, no trailing slash
+	Flavor hostpath.Flavor // host path flavor (defaults to hostpath.Native())
 
 	// Materialize, if set, is called for any container path that falls
 	// outside the project mount (i.e. would otherwise just become R+path)
@@ -47,41 +52,57 @@ type Mapper struct {
 	Materialize func(containerPath string) (hostPath string, err error)
 }
 
+// New creates a Mapper using the current host's native path flavor.
 func New(host, container, cacheRoot string) Mapper {
+	return NewWithFlavor(host, container, cacheRoot, hostpath.Native())
+}
+
+// NewWithFlavor creates a Mapper using an explicit hostpath.Flavor (used by
+// tests to exercise Windows and macOS path translation on any host OS).
+func NewWithFlavor(host, container, cacheRoot string, f hostpath.Flavor) Mapper {
 	return Mapper{
-		H: strings.TrimRight(host, "/"),
-		C: strings.TrimRight(container, "/"),
-		R: strings.TrimRight(cacheRoot, "/"),
+		H:      normalizeHostRoot(host, f),
+		C:      strings.TrimRight(container, "/"),
+		R:      normalizeHostRoot(cacheRoot, f),
+		Flavor: f,
 	}
 }
 
-// hasPrefixSegment reports whether p is prefix or is prefix followed by a
-// "/", i.e. prefix is a real path-segment ancestor of p (or equal to it).
-func hasPrefixSegment(p, prefix string) bool {
-	if prefix == "" {
-		return false
+func normalizeHostRoot(p string, f hostpath.Flavor) string {
+	if f.IsWindows() && f.LooksLikeNativeAbs(p) {
+		if slash, err := f.FromNative(p); err == nil {
+			p = slash
+		}
 	}
-	if p == prefix {
-		return true
-	}
-	return strings.HasPrefix(p, prefix+"/")
+	return strings.TrimRight(p, "/")
 }
 
 // ToContainer rewrites a path the editor is sending inward (outgoing),
 // producing the path as it should be seen from inside the container.
 func (m Mapper) ToContainer(p string) string {
-	switch {
-	case hasPrefixSegment(p, m.R):
-		return p[len(m.R):]
-	case hasPrefixSegment(p, m.H):
-		return m.C + p[len(m.H):]
-	default:
-		return p
+	in := p
+	if m.Flavor.IsWindows() && m.Flavor.LooksLikeNativeAbs(in) {
+		if slash, err := m.Flavor.FromNative(in); err == nil {
+			in = slash
+		}
 	}
+	if rest, ok := m.Flavor.TrimPrefix(in, m.R); ok {
+		if rest == "" {
+			return ""
+		}
+		if dec, ok := m.Flavor.CacheDecode(rest); ok {
+			return dec
+		}
+		return rest
+	}
+	if rest, ok := m.Flavor.TrimPrefix(in, m.H); ok {
+		return m.C + rest
+	}
+	return p
 }
 
 // ToHost rewrites a path the container LSP is sending outward (incoming),
-// producing the path as the host editor should see it.
+// producing the path as the host editor should see it (in slash form).
 func (m Mapper) ToHost(p string) string {
 	// The path comes from the container, i.e. from software that is not
 	// trusted: resolve "." and ".." lexically first, so that
@@ -95,21 +116,24 @@ func (m Mapper) ToHost(p string) string {
 		// authority part of file://server/share): nothing to map or fetch.
 		return p
 	}
-	switch {
-	case hasPrefixSegment(p, m.C):
-		return m.H + p[len(m.C):]
-	default:
-		// outside the project mount entirely (system headers, other
-		// packages inside the container)
-		if m.Materialize != nil {
-			if hostPath, err := m.Materialize(p); err == nil {
-				return hostPath
-			}
-			// materialization failed - fall through to the best-effort
-			// R+path form below rather than losing the reference entirely
-		}
-		return m.R + p
+	if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok {
+		return m.H + rest
 	}
+	// outside the project mount entirely (system headers, other
+	// packages inside the container)
+	if m.Materialize != nil {
+		if hostPath, err := m.Materialize(p); err == nil {
+			if m.Flavor.IsWindows() && m.Flavor.LooksLikeNativeAbs(hostPath) {
+				if slash, err := m.Flavor.FromNative(hostPath); err == nil {
+					return slash
+				}
+			}
+			return hostPath
+		}
+		// materialization failed - fall through to the best-effort
+		// R+path form below rather than losing the reference entirely
+	}
+	return m.R + m.Flavor.CacheEncode(p)
 }
 
 // cleanAbs lexically cleans an absolute path (collapsing ".", ".." and
