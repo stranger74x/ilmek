@@ -108,6 +108,7 @@ learns that from the editor itself.
 - [Limits](docs/limits.md): what is not done, and why.
 - [SECURITY.md](SECURITY.md): what ilmek protects and what it does not.
 - [Design note](docs/design-formatter-lsp.md): how the formatter support was designed.
+- [Design note: Windows and macOS](docs/design-cross-platform.md): the plan for hosts other than Linux.
 
 Version 0.x: anything may change from one version to the next.
 
