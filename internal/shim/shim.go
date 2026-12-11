@@ -257,6 +257,7 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("starting %s exec: %w", engine.Bin, err)
 	}
+	defer attachChild(cmd.Process)()
 
 	// LSP sessions that fetch out-of-project files get the in-container
 	// agent. It starts with the first such fetch, not with the session: many
