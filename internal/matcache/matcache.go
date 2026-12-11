@@ -66,6 +66,7 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/hostpath"
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/trace"
 )
@@ -128,6 +129,7 @@ type Cache struct {
 	engineBin string
 	container string
 	root      string
+	flavor    hostpath.Flavor
 	failTTL   time.Duration
 
 	mu      sync.Mutex
@@ -168,6 +170,7 @@ func New(engineBin, container string) *Cache {
 		engineBin: engineBin,
 		container: container,
 		root:      Root(container),
+		flavor:    hostpath.Native(),
 		failTTL:   defaultFailTTL,
 		seen:      map[string]bool{},
 		failed:    map[string]failure{},
@@ -189,7 +192,8 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	local := filepath.Join(c.root, filepath.FromSlash(clean))
+	encoded := c.flavor.CacheEncode(clean)
+	local := filepath.Join(c.root, filepath.FromSlash(encoded))
 	if !within(c.root, local) { // cannot happen after cleaning; kept as a tripwire
 		return "", fmt.Errorf("refusing to materialize %q: outside the cache root", containerPath)
 	}
@@ -205,6 +209,12 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	}
 	if f, ok := c.failed[clean]; ok && time.Since(f.at) < c.failTTL {
 		return "", f.err
+	}
+	if c.flavor.CaseInsensitive() {
+		if err := checkCaseCollision(c.root, local); err != nil {
+			c.failed[clean] = failure{err: err, at: time.Now()}
+			return "", err
+		}
 	}
 
 	if err := c.fetch(clean, local); err != nil {
@@ -241,6 +251,31 @@ func within(root, p string) bool {
 		return false
 	}
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkCaseCollision checks whether any segment of local under root already
+// exists on disk with different casing. On case-insensitive filesystems
+// (Windows, default macOS), silently reusing that path would serve the wrong
+// container file; failing loudly prevents silent corruption.
+func checkCaseCollision(root, local string) error {
+	rel, err := filepath.Rel(root, local)
+	if err != nil {
+		return nil //nolint:nilerr // local was already verified within(root, local)
+	}
+	cur := root
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return nil //nolint:nilerr // directory does not exist yet: no collision possible below it
+		}
+		for _, e := range entries {
+			if e.Name() != seg && strings.EqualFold(e.Name(), seg) {
+				return fmt.Errorf("cache case collision: %q collides with existing %q on this case-insensitive filesystem", seg, e.Name())
+			}
+		}
+		cur = filepath.Join(cur, seg)
+	}
+	return nil
 }
 
 // fetch gets src (already clean) into local: through the agent when there
