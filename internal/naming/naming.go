@@ -10,9 +10,12 @@ package naming
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 const prefix = "ilmek-universal-"
@@ -39,16 +42,61 @@ const prefix = "ilmek-universal-"
 // output, not a correctness issue, precisely because the hash suffix is
 // what actually distinguishes the names.
 func UniversalContainer(projectRoot string) (string, error) {
+	return UniversalContainerWithFlavor(projectRoot, hostpath.Native())
+}
+
+// UniversalContainerWithFlavor is UniversalContainer parameterized by host path
+// flavor. On POSIX (Linux) it hashes the cleaned absolute path unchanged so
+// existing container names never shift. On case-insensitive hosts (Darwin and
+// Windows) it resolves symlinks when possible and hashes the case-folded
+// canonical path so C:\Proj, c:/proj, and /var/... vs /private/var/... derive
+// the exact same container name.
+func UniversalContainerWithFlavor(projectRoot string, f hostpath.Flavor) (string, error) {
+	var hashInput, base string
+	if f.IsWindows() {
+		native := projectRoot
+		if strings.HasPrefix(native, "/") {
+			native = f.ToNative(native)
+		}
+		if f.LooksLikeNativeAbs(native) {
+			slash, err := f.FromNative(native)
+			if err != nil {
+				return "", err
+			}
+			// Resolve symlinks only when running natively on Windows.
+			if hostpath.Native().IsWindows() {
+				if resolved, err := filepath.EvalSymlinks(f.ToNative(slash)); err == nil {
+					if s, err := f.FromNative(resolved); err == nil {
+						slash = s
+					}
+				}
+			}
+			hashInput = strings.ToLower(slash)
+			base = path.Base(slash)
+			sum := sha256.Sum256([]byte(hashInput))
+			short := hex.EncodeToString(sum[:])[:8]
+			return prefix + slugify(base) + "-" + short, nil
+		}
+	}
 	abs, err := filepath.Abs(projectRoot)
 	if err != nil {
 		return "", err
 	}
 	abs = filepath.Clean(abs)
+	if f.CaseInsensitive() {
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = filepath.Clean(resolved)
+		}
+		hashInput = strings.ToLower(abs)
+	} else {
+		hashInput = abs
+	}
+	base = filepath.Base(abs)
 
-	sum := sha256.Sum256([]byte(abs))
+	sum := sha256.Sum256([]byte(hashInput))
 	short := hex.EncodeToString(sum[:])[:8]
 
-	slug := slugify(filepath.Base(abs))
+	slug := slugify(base)
 
 	return prefix + slug + "-" + short, nil
 }

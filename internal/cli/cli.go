@@ -483,13 +483,15 @@ func removePlantedProjectFile(project string) error {
 	if err != nil {
 		return nil //nolint:nilerr // none, or not readable: nothing of ours to remove
 	}
+	text := strings.TrimPrefix(string(data), "\xef\xbb\xbf")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	switch {
-	case string(data) == plantedProjectFile:
+	case text == plantedProjectFile:
 		if err := os.Remove(path); err != nil {
 			return err
 		}
 		fmt.Printf("removed %s (`ilmek up` had created it)\n", path)
-	case strings.HasPrefix(string(data), plantedProjectFileMarker):
+	case strings.HasPrefix(text, plantedProjectFileMarker):
 		fmt.Printf("left %s in place: it was changed after `ilmek up` created it\n", path)
 	}
 	return nil

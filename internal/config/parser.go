@@ -58,7 +58,14 @@ func Parse(r io.Reader) (Doc, error) {
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		line := stripComment(strings.TrimSpace(scanner.Text()))
+		raw := scanner.Text()
+		if lineNo == 1 {
+			raw = strings.TrimPrefix(raw, "\xef\xbb\xbf") // UTF-8 BOM (e.g. Notepad)
+		}
+		if strings.ContainsRune(raw, '\r') {
+			return nil, fmt.Errorf("line %d: unexpected carriage return", lineNo)
+		}
+		line := stripComment(strings.TrimSpace(raw))
 		if line == "" {
 			continue
 		}

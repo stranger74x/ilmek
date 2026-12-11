@@ -90,3 +90,28 @@ func TestEnsureHardlinkShimCopyFallback(t *testing.T) {
 		t.Errorf("second sync after copy: changed=%v copied=%v err=%v; want no-op", changed, copied, err)
 	}
 }
+
+func TestRemovePlantedProjectFileToleratesBOMAndCRLF(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, ".ilmek.toml")
+	crlf := "\xef\xbb\xbf" + string([]byte(plantedProjectFile))
+	crlf = filepath.ToSlash(crlf) // keep intact
+	// Replace LF with CRLF
+	var withCRLF []byte
+	for i := 0; i < len(crlf); i++ {
+		if crlf[i] == '\n' {
+			withCRLF = append(withCRLF, '\r', '\n')
+		} else {
+			withCRLF = append(withCRLF, crlf[i])
+		}
+	}
+	if err := os.WriteFile(p, withCRLF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removePlantedProjectFile(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("planted file with BOM+CRLF was not removed: %v", err)
+	}
+}
