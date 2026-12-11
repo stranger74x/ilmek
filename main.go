@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/stranger74x/ilmek/internal/agent"
@@ -26,13 +27,13 @@ import (
 )
 
 func main() {
-	invokedAs := filepath.Base(os.Args[0])
+	invokedAs := stripExeSuffix(filepath.Base(os.Args[0]))
 
-	if invokedAs == config.SelfName {
+	if invokedAs == config.SelfName || (runtime.GOOS == "windows" && strings.EqualFold(invokedAs, config.SelfName)) {
 		os.Exit(cli.Run(os.Args[1:]))
 	}
 
-	if strings.HasPrefix(invokedAs, agent.NamePrefix) {
+	if strings.HasPrefix(invokedAs, agent.NamePrefix) || (runtime.GOOS == "windows" && strings.HasPrefix(strings.ToLower(invokedAs), agent.NamePrefix)) {
 		fmt.Fprintf(os.Stderr, "ilmek: %s is a reserved name for the embedded in-container agent\n", invokedAs)
 		os.Exit(1)
 	}
@@ -42,4 +43,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "ilmek (as %s): %v\n", invokedAs, err)
 	}
 	os.Exit(code)
+}
+
+func stripExeSuffix(name string) string {
+	if len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+		return name[:len(name)-4]
+	}
+	return name
 }

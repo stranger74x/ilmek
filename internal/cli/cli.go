@@ -311,16 +311,19 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 	// program without a shim, and say nothing about them.
 	var blocked []string
 	for _, name := range names {
-		changed, err := ensureShim(shimsDir, self, name)
+		changed, note, err := ensureShim(shimsDir, self, name)
 		switch {
 		case errors.Is(err, fs.ErrExist):
 			fmt.Fprintf(os.Stderr, "ilmek: %s is not a link to ilmek, so it is left alone: move or delete it, then run `ilmek sync`\n",
-				filepath.Join(shimsDir, name))
+				filepath.Join(shimsDir, shimFileName(name)))
 			blocked = append(blocked, name)
 		case err != nil:
 			return "", 0, fmt.Errorf("shimming %q: %w", name, err)
 		case changed:
-			fmt.Printf("shimmed %s\n", filepath.Join(shimsDir, name))
+			if note != "" {
+				fmt.Fprintf(os.Stderr, "ilmek: warning: %s: %s\n", filepath.Join(shimsDir, shimFileName(name)), note)
+			}
+			fmt.Printf("shimmed %s\n", filepath.Join(shimsDir, shimFileName(name)))
 			added++
 		}
 	}
@@ -386,21 +389,6 @@ func cmdSync(args []string) error {
 		fmt.Printf("added %d shim(s), %d already up to date\n", added, len(names)-added)
 	}
 	return nil
-}
-
-// ensureShim makes shimsDir/name a symlink to target, and reports whether
-// it had to create or fix it.
-func ensureShim(shimsDir, target, name string) (changed bool, err error) {
-	link := filepath.Join(shimsDir, name)
-	if existing, err := os.Readlink(link); err == nil {
-		if existing == target {
-			return false, nil
-		}
-		if err := os.Remove(link); err != nil {
-			return false, err
-		}
-	}
-	return true, os.Symlink(target, link)
 }
 
 func loadEngine() (container.Engine, error) {
@@ -782,19 +770,10 @@ func commandLine(argv []string) string {
 	return strings.Join(parts, " ")
 }
 
-// shimState says whether the shims-dir symlink for name exists and points
-// at this very binary - a link left over from an older install location
-// would still "exist" but run the wrong ilmek.
+// shimState says whether the shim for name exists and matches this very binary
+// (a symlink on Unix, or a hardlink on Windows).
 func shimState(in statusInput, name string) string {
-	target, err := in.Readlink(filepath.Join(in.ShimsDir, name))
-	switch {
-	case err != nil:
-		return "missing (run `ilmek sync`)"
-	case target != in.Self:
-		return "stale (run `ilmek sync`)"
-	default:
-		return "ok"
-	}
+	return defaultShimState(in, name)
 }
 
 // cmdRun execs the given editor command with PATH prefixed by the shims
