@@ -15,7 +15,8 @@ time it needs a file from outside the project (a session that stays inside
 the project, a linter for example, never starts one), and fetches files
 through it: a round trip over a pipe instead of a
 process per file (45 files: a few milliseconds of work, plus one pipe
-hop each). The agent is this same static binary, started as
+hop each). The agent is a small static Linux binary (`cmd/ilmek-agent`)
+embedded inside `ilmek` for both `amd64` and `arm64`, started as
 `podman exec -i <container> /tmp/ilmek-agent-<hash>`, and it keeps
 to the project's principles:
 
@@ -31,13 +32,15 @@ to the project's principles:
   the agent reads EOF and exits. One agent per session; nothing is shared
   between sessions, so there is nothing to discover, to go stale, or to
   clean up.
-- **Nothing to install in the container.** It is a static binary: no
+- **Nothing to install in the container.** It is a static Linux binary: no
   shell, `cat` or `tar` needed, so it works in a distroless image too.
-  The first session in a container copies the binary in (`podman cp`, which
-  needs nothing there) to `/tmp/ilmek-agent-<first 12 hex digits of
+  The first session in a container inspects the container image's architecture
+  (`amd64` or `arm64`), unpacks the matching embedded agent, and streams it in
+  as a mode-`0755` tar archive (`podman cp - <container>:/tmp`, which needs
+  nothing in the container) as `/tmp/ilmek-agent-<first 12 hex digits of
   the binary's SHA-256>`; every later session just runs it. The name is
   content-addressed, so versions never collide and "is it already
-  there?" is simply "does exec work?". That file (3-5 MB, depending on build flags) sits in the
+  there?" is simply "does exec work?". That file (~2.1 MB) sits in the
   container's writable layer and goes away with the container. Every
   rebuild would add another one, so an agent removes the copies of older
   builds next to it when it starts (only files named exactly like an
@@ -59,7 +62,7 @@ to the project's principles:
   and sizes are checked, and the shim only ever writes to cache paths it
   computed itself, under the same rules as the engine path (see [Paths and messages](paths.md)).
 
-The protocol is small (`internal/agent/protocol.go`): a request is
+The protocol is small (`internal/agent/proto/protocol.go`): a request is
 `id | kind | length | body`, a response `id | status | length | bytes`.
 The agent does two kinds of work: it serves a file, and it runs a command (a
 command line, a directory, a time limit and the input go in; the exit code,

@@ -1,3 +1,4 @@
 /ilmek
 /live.test
+/internal/agent/embedded/*.gz
 .ilmek-tmp-*

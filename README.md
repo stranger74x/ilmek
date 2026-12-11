@@ -1,6 +1,7 @@
 # ilmek
 
-*ilmek* (Turkish for a stitch or a loop) is a single static Go binary (~3 MB).
+*ilmek* (Turkish for a stitch or a loop) is a single static Go binary (~5.6 MB,
+including the embedded Linux in-container agents for amd64 and arm64).
 Your editor stays on the host; LSP servers and formatters run in containers.
 Not devcontainers, not SSH-based remote dev — it stitches containerized
 language servers to your host editor transparently via `podman exec` (or
@@ -10,8 +11,9 @@ Emacs, Zed, VS Code, etc.) on Linux.
 
 ## How it works
 
-One binary behaves as three different things depending on the name it's
-invoked under (BusyBox-style argv[0] dispatch):
+One binary behaves as two different things on the host depending on the name
+it's invoked under (BusyBox-style argv[0] dispatch), and carries the small
+in-container agent embedded inside it:
 
 - Invoked as **`ilmek`**: the management commands (`init`, `sync`,
   `up`, `down`, `status`, `run`, `clean`, `version`, `format-lsp`).
@@ -20,10 +22,11 @@ invoked under (BusyBox-style argv[0] dispatch):
   starts the real language server inside the target container via
   `podman exec` / `docker exec`, and bridges its LSP messages to the editor,
   translating paths both ways (see [Paths and messages](docs/paths.md)).
-- Invoked as **`ilmek-agent-<hash>`**: the in-container file and command agent
-  (see [the agent](docs/agent.md)). You never run this
-  yourself; a shim copies the binary into the container under that name
-  and starts it.
+- **Embedded in-container agent** (`ilmek-agent-<hash>`): a small static Linux
+  helper (`cmd/ilmek-agent`, built for `amd64` and `arm64`) embedded inside
+  `ilmek` (see [the agent](docs/agent.md)). You never run or install it
+  yourself; a shim or `format-lsp` streams the matching architecture into the
+  container on demand.
 
 You tell ilmek which language server lives in which container, in a small
 file (`~/.config/ilmek/definitions.toml` for everything, `.ilmek.toml` for one
@@ -62,15 +65,12 @@ chmod +x ~/.local/bin/ilmek
 ilmek init            # sets up ~/.config/ilmek + shims for definitions.toml
 ```
 
-Building from source (requires Go 1.24 or newer):
-
-```sh
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .
-```
-
-Or build inside the repo's own dev container (`make dev-up && make install`;
-see [Developing ilmek itself](docs/development.md)). Docker instead of podman,
-the compose tool, and why the binary must be static: [Install](docs/install.md).
+Building from source uses the dev container (`make dev-up && make install`;
+see [Developing ilmek itself](docs/development.md) and [Install](docs/install.md)),
+which compiles and embeds the Linux in-container agents first. Plain `go install`
+or `go build` without `-tags release` is unsupported (it omits the embedded
+agents; see [Install](docs/install.md)). Docker instead of podman and the compose
+tool are covered in [Install](docs/install.md).
 
 ## Day to day
 

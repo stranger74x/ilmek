@@ -31,7 +31,7 @@ EXEC           = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 # use = so that only the commands that build run git, never `make help`.
 MODULE  = $(shell sed -n 's/^module //p' go.mod)
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null)
-GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
+GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -tags release -trimpath -buildvcs=false -ldflags='-s -w -X $(MODULE)/internal/cli.stampedVersion=$(VERSION)'
 
 # Test output: a line per package, every failure with its messages, a race report
 # whole. --line-buffered: results appear as they come, not all at the end (there
@@ -39,11 +39,18 @@ GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags=
 FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\\)$$|\\.go:[0-9]+ \\+0x'
 
 .DEFAULT_GOAL := help
-.PHONY: help version install clean build fmt lint test vuln fuzz test-live \
+.PHONY: help version install clean agents build fmt lint test vuln fuzz test-live \
         require-dev-container dev-build dev-up dev-down dev-shell dev-rebuild
 
 ##@ Build and check (they run in the dev container, which must be running)
-build: require-dev-container ## build ./ilmek, the way a release is built
+agents: require-dev-container ## build and compress the embedded Linux agents (amd64, arm64)
+	$(EXEC) sh -ec 'mkdir -p internal/agent/embedded; for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /tmp/ilmek-agent-$$arch ./cmd/ilmek-agent; \
+	  gzip -n -9 -c /tmp/ilmek-agent-$$arch > internal/agent/embedded/ilmek-agent-linux-$$arch.gz; \
+	  rm -f /tmp/ilmek-agent-$$arch; \
+	done'
+
+build: agents ## build ./ilmek, the way a release is built
 	$(GOBUILD) -o ilmek .
 
 install: build ## build, then put the binary in PREFIX
@@ -88,8 +95,8 @@ fuzz: require-dev-container ## fuzz every Fuzz* test for FUZZTIME each (default 
 
 # The tests are compiled in the container, with the binary they inject into it,
 # and run on the host against that container.
-test-live: require-dev-container ## tests against a real container: TARGET=<name> (default: dev)
-	$(EXEC) env CGO_ENABLED=0 go test -c -o live.test ./internal/matcache
+test-live: agents ## tests against a real container: TARGET=<name> (default: dev)
+	$(EXEC) env CGO_ENABLED=0 go test -tags release -c -o live.test ./internal/matcache
 	$(GOBUILD) -o ilmek .
 	@ILMEK_LIVE_CONTAINER=$(TARGET) ILMEK_LIVE_ENGINE=$(CONTAINER_ENGINE) ILMEK_LIVE_BIN=$(CURDIR)/ilmek \
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
@@ -145,7 +152,7 @@ version: ## version of this checkout and of the installed ilmek
 	fi
 
 clean: ## remove the built files
-	rm -f ilmek live.test
+	rm -rf ilmek live.test internal/agent/embedded
 
 help: ## show this list
 	@echo "engine: $(CONTAINER_ENGINE)"

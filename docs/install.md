@@ -19,34 +19,46 @@ No Go toolchain is needed to install or run ilmek.
 
 ## Building the binary
 
-With a Go of your own (1.24 or newer):
+ilmek embeds compressed static Linux builds of its in-container agent
+(`cmd/ilmek-agent`, for `amd64` and `arm64`), so building a full binary is a
+two-stage build enabled by `-tags release`.
+
+With the dev container (recommended; see [Developing ilmek itself](development.md)):
 
 ```sh
-CGO_ENABLED=0 go install -trimpath -ldflags="-s -w" github.com/stranger74x/ilmek@latest
+make dev-up
+make install
 ```
 
-or from a local checkout:
-`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .`
-With the dev container (see [Developing ilmek itself](development.md)): `make install`
-(which also stamps the version, see [Which version is this?](development.md#which-version-is-this)).
+(`make build` builds the embedded agents and `./ilmek`; `make install` also
+copies it to `~/.local/bin/ilmek` and stamps the version, see
+[Which version is this?](development.md#which-version-is-this).)
 
-(`-trimpath` and `-s -w` only make the file smaller and independent of the
-build directory; the same commit built the same way gives the same binary,
-which matters because the agent copy inside a container is named after the
-binary's content.)
+With a Go of your own (1.24 or newer) and `gzip`, from a local checkout:
+
+```sh
+mkdir -p internal/agent/embedded
+for arch in amd64 arm64; do
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -buildid=" -o "/tmp/ilmek-agent-$arch" ./cmd/ilmek-agent
+  gzip -n -9 -c "/tmp/ilmek-agent-$arch" > "internal/agent/embedded/ilmek-agent-linux-$arch.gz"
+  rm -f "/tmp/ilmek-agent-$arch"
+done
+CGO_ENABLED=0 go build -tags release -trimpath -ldflags="-s -w" -o ~/.local/bin/ilmek .
+```
+
+Plain `go install github.com/stranger74x/ilmek@latest` or `go build` without
+`-tags release` is **unsupported**: `go install` cannot run the agent build
+stage, so the resulting binary has no embedded agents, warns on stderr, refuses
+`format-lsp`, and falls back to slower `cp` for out-of-project fetches.
 
 `~/.local/bin` needs to be on PATH (no wrappers - the one binary just
 lives there).
 
-The binary has to be **static** (no libc dependency): the very same file is
-copied into containers to run as the agent (see [the agent](agent.md)), and
-an image may have a different libc or none at all. That is what
-`CGO_ENABLED=0` in the command above is for. Built with cgo enabled, the
-binary can come out dynamically linked (the standard library's
-`archive/tar` and `os/user` use cgo when it is on); the agent then cannot
-start in such a container, and files are fetched with `podman cp` instead -
-slower, with one line about it in the editor's log. `ldd
-~/.local/bin/ilmek` should say "not a dynamic executable".
+The embedded agent binaries are always built **static** (`CGO_ENABLED=0`, no
+libc dependency) so they run inside any Linux container image, including
+distroless images. Building the host binary with `CGO_ENABLED=0` keeps it
+self-contained as well.
 
 ## The engine, and the compose tool
 

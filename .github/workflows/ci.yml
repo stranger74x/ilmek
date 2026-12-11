@@ -23,5 +23,27 @@ jobs:
         with:
           version: v2.15.0
 
-      - name: Test
+      - name: Test (non-release build)
         run: go test -count=1 -race ./...
+
+      - name: Build embedded Linux agents
+        run: |
+          mkdir -p internal/agent/embedded
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build \
+              -trimpath -buildvcs=false -ldflags="-s -w -buildid=" \
+              -o "/tmp/ilmek-agent-${arch}" ./cmd/ilmek-agent
+            gzip -n -9 -c "/tmp/ilmek-agent-${arch}" > "internal/agent/embedded/ilmek-agent-linux-${arch}.gz"
+            rm -f "/tmp/ilmek-agent-${arch}"
+          done
+
+      - name: Lint (release build)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          args: --build-tags release
+
+      - name: Test and build (release build)
+        run: |
+          go test -tags release -count=1 -race ./internal/agent ./internal/cli ./internal/fmtlsp
+          CGO_ENABLED=0 go build -tags release -trimpath -buildvcs=false -ldflags="-s -w" -o /tmp/ilmek .
