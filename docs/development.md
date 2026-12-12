@@ -36,7 +36,7 @@ one is left without a name, so `dev-build` removes it by the id it had before
 the build (a prune would take other untagged images with it). One that a running
 container still uses stays until the next `make dev-rebuild`, which removes the
 container first. What the fingerprint does not see is the base image: its tag
-(`golang:1.27.4-trixie`) is rebuilt upstream now and then; to pick that up,
+(`golang:1.27.5-trixie`) is rebuilt upstream now and then; to pick that up,
 `podman build --pull=newer --no-cache -f dev/Containerfile dev` by hand, once
 in a while.
 

@@ -21,7 +21,7 @@
 # in /usr/local/bin, owned by root, and this file is mounted read-only in the
 # container, so a process in it can change neither the tools nor their pins.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 FROM docker.io/library/golang:${GO_VERSION}-trixie
 
 # --- golangci-lint: a release tarball, not `go install`, as its own docs
