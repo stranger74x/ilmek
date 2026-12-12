@@ -30,6 +30,7 @@ import (
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/framing"
+	"github.com/stranger74x/ilmek/internal/hostpath"
 	"github.com/stranger74x/ilmek/internal/matcache"
 	"github.com/stranger74x/ilmek/internal/naming"
 	"github.com/stranger74x/ilmek/internal/pathmap"
@@ -69,8 +70,28 @@ var killGrace = 2 * time.Second
 type Target struct {
 	Engine      container.Engine
 	Container   string // the container's real name (not the "universal" keyword)
+	Binary      string // canonical binary name from config (for exec inside the Linux container)
 	ProjectRoot string // the project's directory on the host, absolute
 	Mapper      pathmap.Mapper
+}
+
+// lookupRoute finds binaryName in routes. Exact match always wins; on Windows
+// (where editors may invoke a shim with different casing, e.g. GOPLS.EXE), a
+// case-insensitive fallback returns the canonical route key so the Linux
+// container receives the exact binary name configured in definitions.toml.
+func lookupRoute(routes map[string]config.Route, binaryName string, f hostpath.Flavor) (string, config.Route, bool) {
+	if r, ok := routes[binaryName]; ok {
+		return binaryName, r, true
+	}
+	if !f.IsWindows() {
+		return "", config.Route{}, false
+	}
+	for name, r := range routes {
+		if strings.EqualFold(name, binaryName) {
+			return name, r, true
+		}
+	}
+	return "", config.Route{}, false
 }
 
 // Resolve finds the route for binaryName in the project at projectRoot (see
@@ -91,7 +112,7 @@ func Resolve(binaryName, projectRoot string) (Target, error) {
 	if err != nil {
 		return Target{}, fmt.Errorf("loading routing: %w", err)
 	}
-	route, ok := routes[binaryName]
+	canonicalName, route, ok := lookupRoute(routes, binaryName, hostpath.Native())
 	if !ok {
 		return Target{}, fmt.Errorf(
 			"no route defined for %q (checked %s and universal definitions.toml)",
@@ -113,6 +134,7 @@ func Resolve(binaryName, projectRoot string) (Target, error) {
 	return Target{
 		Engine:      container.New(root.OCIEngine),
 		Container:   containerName,
+		Binary:      canonicalName,
 		ProjectRoot: projectRoot,
 		Mapper:      pathmap.New(projectRoot, route.ResolveMount(projectRoot), matcache.Root(containerName)),
 	}, nil
@@ -176,7 +198,7 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	mapper.Materialize = cache.EnsureLocal
 	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
 
-	return proxyExec(stdin, t.Engine, t.Container, binaryName, extraArgs, mapper, cache)
+	return proxyExec(stdin, t.Engine, t.Container, t.Binary, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).

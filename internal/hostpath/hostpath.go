@@ -156,10 +156,21 @@ func cleanWindowsSlash(p string) string {
 // When matched, rest is the untouched suffix of p ("" or starting with "/"),
 // preserving p's original casing.
 func (f Flavor) TrimPrefix(p, prefix string) (rest string, ok bool) {
-	prefix = strings.TrimRight(prefix, "/")
 	if prefix == "" {
 		return "", false
 	}
+	trimmed := strings.TrimRight(prefix, "/")
+	if trimmed == "" {
+		// prefix was "/" (or "///"): root matches every absolute path on POSIX/Darwin.
+		if f == Windows || !strings.HasPrefix(p, "/") {
+			return "", false
+		}
+		if p == "/" {
+			return "", true
+		}
+		return p, true
+	}
+	prefix = trimmed
 	if !f.CaseInsensitive() {
 		if p == prefix {
 			return "", true

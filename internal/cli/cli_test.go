@@ -99,10 +99,10 @@ func TestNoArgs(t *testing.T) {
 
 func statusFixture() statusInput {
 	const self = "/bin/ilmek"
-	links := map[string]string{
-		"/shims/gopls": self,
-		"/shims/bash":  "/old/place/ilmek",
-		// no link for taplo
+	states := map[string]string{
+		"gopls": "ok",
+		"bash":  "stale (run `ilmek sync`)",
+		// no shim for taplo
 	}
 	return statusInput{
 		Project:   "/home/u/proj",
@@ -120,11 +120,11 @@ func statusFixture() statusInput {
 			}
 			return "stopped"
 		},
-		Readlink: func(p string) (string, error) {
-			if v, ok := links[p]; ok {
-				return v, nil
+		ShimState: func(name string) string {
+			if s, ok := states[name]; ok {
+				return s
 			}
-			return "", os.ErrNotExist
+			return "missing (run `ilmek sync`)"
 		},
 	}
 }
@@ -211,7 +211,7 @@ func TestPrintStatusAllListsEveryRoute(t *testing.T) {
 
 func TestPrintStatusSummaryHasNoSyncHintWhenHealthy(t *testing.T) {
 	in := statusFixture()
-	in.Readlink = func(string) (string, error) { return in.Self, nil }
+	in.ShimState = func(string) string { return "ok" }
 	var buf bytes.Buffer
 	if err := printStatus(&buf, in); err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestPrintStatusSummaryHasNoSyncHintWhenHealthy(t *testing.T) {
 func TestPrintStatusNoProjectRoutes(t *testing.T) {
 	in := statusFixture()
 	in.Routes = in.Routes[:1] // only the universal "bash" route
-	in.Readlink = func(string) (string, error) { return in.Self, nil }
+	in.ShimState = func(string) string { return "ok" }
 	var buf bytes.Buffer
 	if err := printStatus(&buf, in); err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestPrintStatusNoRoutesAtAll(t *testing.T) {
 	var buf bytes.Buffer
 	err := printStatus(&buf, statusInput{
 		Project: "/p", Universal: "u", State: func(string) string { return "stopped" },
-		Readlink: func(string) (string, error) { return "", errors.New("unused") },
+		ShimState: func(string) string { return "missing (run `ilmek sync`)" },
 	})
 	if err != nil {
 		t.Fatal(err)

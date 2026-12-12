@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stranger74x/ilmek/internal/config"
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 // projectWith makes a project directory whose own config routes gopls to the
@@ -75,5 +78,18 @@ func TestResolveNamePlaceholderInContainer(t *testing.T) {
 	}
 	if _, err := Resolve("gopls", bad); err == nil || !strings.Contains(err.Error(), "not a valid container name") {
 		t.Errorf("expected invalid container name error, got %v", err)
+	}
+}
+
+func TestLookupRouteWindowsCaseInsensitive(t *testing.T) {
+	routes := map[string]config.Route{
+		"gopls": {Container: "box", Mount: "/ws"},
+	}
+	name, r, ok := lookupRoute(routes, "GOPLS", hostpath.Windows)
+	if !ok || name != "gopls" || r.Container != "box" {
+		t.Errorf("Windows lookup(GOPLS) = (%q, %+v, %v), want (gopls, box, true)", name, r, ok)
+	}
+	if _, _, ok := lookupRoute(routes, "GOPLS", hostpath.POSIX); ok {
+		t.Error("POSIX lookup(GOPLS) must stay case-sensitive")
 	}
 }

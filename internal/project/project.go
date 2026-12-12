@@ -71,7 +71,7 @@ func FromInitializeParams(params []byte) ([]string, error) {
 		f := hostpath.Native()
 		slash, err := f.FromNative(*p.RootPath)
 		if err != nil {
-			return nil, fmt.Errorf("the editor's root path %q is not absolute", *p.RootPath)
+			return nil, fmt.Errorf("the editor's root path %q is not absolute: %w", *p.RootPath, err)
 		}
 		return []string{f.ToNative(slash)}, nil
 	}

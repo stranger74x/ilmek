@@ -101,14 +101,21 @@ func TestTrimPrefix(t *testing.T) {
 		{POSIX, "/home/u/proj", "/home/u/proj", "", true},
 		{POSIX, "/home/u/proj2/a.go", "/home/u/proj", "", false},
 		{POSIX, "/home/u/Proj/a.go", "/home/u/proj", "", false},
+		{POSIX, "/a/b", "/", "/a/b", true},
+		{POSIX, "/", "/", "", true},
+		{POSIX, "rel/path", "/", "", false},
+		{POSIX, "/a/b", "", "", false},
 		// Darwin: case-insensitive, preserves suffix casing
 		{Darwin, "/Users/Rick/Proj/Src/Main.go", "/users/rick/proj", "/Src/Main.go", true},
 		{Darwin, "/Users/Rick/Proj2/a.go", "/users/rick/proj", "", false},
+		{Darwin, "/Users/Rick", "/", "/Users/Rick", true},
+		{Darwin, "/", "/", "", true},
 		// Windows: case-insensitive drive and segments, preserves suffix casing
 		{Windows, "/c:/Users/Rick/Proj/src/Main.go", "/C:/Users/rick/proj", "/src/Main.go", true},
 		{Windows, "/C:/Users/Rick/Proj", "/c:/users/rick/proj/", "", true},
 		{Windows, "/C:/Users/Rick/Proj2/a.go", "/C:/Users/Rick/Proj", "", false},
 		{Windows, "/D:/Users/Rick/Proj/a.go", "/C:/Users/Rick/Proj", "", false},
+		{Windows, "/C:/Users/Rick", "/", "", false},
 	} {
 		rest, ok := tc.f.TrimPrefix(tc.p, tc.prefix)
 		if ok != tc.wantOK || rest != tc.wantRest {

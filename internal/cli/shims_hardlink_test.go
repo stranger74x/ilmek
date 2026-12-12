@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,5 +114,24 @@ func TestRemovePlantedProjectFileToleratesBOMAndCRLF(t *testing.T) {
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Errorf("planted file with BOM+CRLF was not removed: %v", err)
+	}
+}
+
+func TestEnsureHardlinkShimLeavesDirectoryAlone(t *testing.T) {
+	dir := t.TempDir()
+	shims := filepath.Join(dir, "shims")
+	dstDir := filepath.Join(shims, "gopls.exe")
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "ilmek.exe")
+	if err := os.WriteFile(bin, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ensureHardlinkShim(shims, bin, "gopls.exe", os.Link); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("directory at shim path: err = %v, want fs.ErrExist", err)
+	}
+	if info, err := os.Stat(dstDir); err != nil || !info.IsDir() {
+		t.Errorf("directory at shim path was modified: %v, %v", info, err)
 	}
 }

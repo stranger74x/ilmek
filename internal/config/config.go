@@ -101,10 +101,12 @@ func editDistance(a, b string) int {
 // reached by its plain file name, and two names are taken by the binary
 // itself (the CLI and the in-container agent).
 func checkBinaryName(name string) error {
+	lower := strings.ToLower(name)
+	stem := strings.TrimSuffix(lower, ".exe")
 	switch {
-	case name == "" || name == "." || name == "..", strings.ContainsAny(name, "/\x00"):
-		return fmt.Errorf("%q is not a usable program name (no empty names, no \"/\")", name)
-	case name == SelfName, strings.HasPrefix(name, agent.NamePrefix):
+	case name == "" || name == "." || name == "..", strings.ContainsAny(name, "/\\:\x00"):
+		return fmt.Errorf("%q is not a usable program name (no empty names, no path separators or \":\")", name)
+	case stem == SelfName, strings.HasPrefix(lower, agent.NamePrefix):
 		return fmt.Errorf("%q is reserved for ilmek itself", name)
 	}
 	return nil

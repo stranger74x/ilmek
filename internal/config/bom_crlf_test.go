@@ -25,3 +25,20 @@ func TestParseRejectsStrayCarriageReturn(t *testing.T) {
 		t.Error("Parse accepted bare carriage return inside a line")
 	}
 }
+
+func TestCheckBinaryNameRejectsWindowsTraversalAndReserved(t *testing.T) {
+	for _, bad := range []string{
+		`..\..\evil`,
+		`foo\bar`,
+		`C:evil`,
+		`foo:stream`,
+		`ILMEK`,
+		`ilmek.exe`,
+		`ILMEK.EXE`,
+		`ILMEK-AGENT-0123456789ab`,
+	} {
+		if err := checkBinaryName(bad); err == nil {
+			t.Errorf("checkBinaryName(%q) = nil, want error", bad)
+		}
+	}
+}

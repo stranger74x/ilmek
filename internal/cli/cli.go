@@ -69,7 +69,7 @@ func Run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	}
-	if cmd != "version" && cmd != "-v" && cmd != "--version" {
+	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" {
 		warnIfNoEmbeddedAgents()
 	}
 	if err != nil {
@@ -620,6 +620,7 @@ type statusInput struct {
 	Self      string                            // path this binary's shims should point at
 	State     func(container string) string     // "running (pid N)" / "stopped"
 	Readlink  func(path string) (string, error) // os.Readlink
+	ShimState func(name string) string          // optional override for tests (OS-independent)
 }
 
 func printStatus(w io.Writer, in statusInput) error {
@@ -775,6 +776,9 @@ func commandLine(argv []string) string {
 // shimState says whether the shim for name exists and matches this very binary
 // (a symlink on Unix, or a hardlink on Windows).
 func shimState(in statusInput, name string) string {
+	if in.ShimState != nil {
+		return in.ShimState(name)
+	}
 	return defaultShimState(in, name)
 }
 
@@ -827,6 +831,13 @@ func isPathEnvKey(k string) bool {
 	return k == "PATH"
 }
 
+func hasPathPrefix(rest, shimsDir, front string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(rest, shimsDir) || (len(rest) >= len(front) && strings.EqualFold(rest[:len(front)], front))
+	}
+	return rest == shimsDir || strings.HasPrefix(rest, front)
+}
+
 // editorEnv returns env as the editor should see it: the shims dir at the
 // front of PATH, once, however deeply `run` is nested.
 func editorEnv(env []string, shimsDir string) []string {
@@ -837,7 +848,7 @@ func editorEnv(env []string, shimsDir string) []string {
 		if k, rest, ok := strings.Cut(kv, "="); ok && isPathEnvKey(k) {
 			if !pathSet {
 				pathSet = true
-				if rest == shimsDir || strings.HasPrefix(rest, front) {
+				if hasPathPrefix(rest, shimsDir, front) {
 					out = append(out, kv) // already there
 				} else {
 					out = append(out, k+"="+front+rest)

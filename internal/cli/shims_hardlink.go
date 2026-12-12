@@ -27,6 +27,9 @@ func ensureHardlinkShim(shimsDir, target, fileName string, linkFn func(oldname, 
 		return false, false, err
 	}
 	if existingInfo, err := os.Stat(dst); err == nil {
+		if existingInfo.IsDir() {
+			return false, false, fs.ErrExist
+		}
 		if sameFileOrContent(dst, target, existingInfo, targetInfo) {
 			return false, false, nil
 		}

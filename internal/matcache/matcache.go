@@ -212,6 +212,7 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	}
 	if c.flavor.CaseInsensitive() {
 		if err := checkCaseCollision(c.root, local); err != nil {
+			fmt.Fprintf(os.Stderr, "ilmek: %v\n", err)
 			c.failed[clean] = failure{err: err, at: time.Now()}
 			return "", err
 		}

@@ -58,6 +58,13 @@ func UniversalContainerWithFlavor(projectRoot string, f hostpath.Flavor) (string
 		if strings.HasPrefix(native, "/") {
 			native = f.ToNative(native)
 		}
+		// Resolve relative paths on native Windows hosts so they hash the exact
+		// same canonical slash form as absolute Windows paths.
+		if !f.LooksLikeNativeAbs(native) && hostpath.Native().IsWindows() {
+			if abs, err := filepath.Abs(native); err == nil {
+				native = abs
+			}
+		}
 		if f.LooksLikeNativeAbs(native) {
 			slash, err := f.FromNative(native)
 			if err != nil {

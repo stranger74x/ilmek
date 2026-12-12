@@ -71,15 +71,24 @@ func (l Launcher) Start() (*Client, error) {
 	name := NamePrefix + bytesHash(bin)
 	remote := path.Join(dir, name)
 
-	if cl, err := l.launch(remote); err == nil {
+	cl, err := l.launch(remote)
+	if err == nil {
 		return cl, nil
+	}
+	if isTextFileBusy(err) {
+		// Another session may be extracting the exact same file right now;
+		// retry once before attempting a concurrent copyIn.
+		time.Sleep(50 * time.Millisecond)
+		if cl, err = l.launch(remote); err == nil {
+			return cl, nil
+		}
 	}
 	// Not there yet (the first time in this container) - stream it in.
 	if err := l.copyIn(bin, dir, name); err != nil {
 		return nil, err
 	}
-	cl, err := l.launch(remote)
-	if err != nil && strings.Contains(err.Error(), "text file busy") {
+	cl, err = l.launch(remote)
+	if err != nil && isTextFileBusy(err) {
 		// Another session may have been extracting the exact same file at the
 		// same moment; one brief retry avoids a transient ETXTBSY.
 		time.Sleep(50 * time.Millisecond)
@@ -90,6 +99,10 @@ func (l Launcher) Start() (*Client, error) {
 		return nil, fmt.Errorf("running the copied agent: %w", err)
 	}
 	return cl, nil
+}
+
+func isTextFileBusy(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "text file busy")
 }
 
 func (l Launcher) timeout() time.Duration {

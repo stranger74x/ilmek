@@ -27,7 +27,10 @@ import (
 )
 
 func main() {
-	invokedAs := stripExeSuffix(filepath.Base(os.Args[0]))
+	invokedAs := filepath.Base(os.Args[0])
+	if runtime.GOOS == "windows" {
+		invokedAs = stripExeSuffix(invokedAs)
+	}
 
 	if invokedAs == config.SelfName || (runtime.GOOS == "windows" && strings.EqualFold(invokedAs, config.SelfName)) {
 		os.Exit(cli.Run(os.Args[1:]))

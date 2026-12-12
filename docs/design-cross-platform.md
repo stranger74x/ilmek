@@ -11,7 +11,7 @@ changes is the host the editor and the `ilmek` binary run on. Targets:
 | Host | amd64 | arm64 | Status |
 |---|---|---|---|
 | Linux | yes | yes | supported, tested |
-| Windows | yes | yes | amd64 tested; arm64 built and unit-tested only (experimental) |
+| Windows | yes | yes | built and unit-tested only (experimental) |
 | macOS | yes | yes | built and unit-tested only (experimental) |
 
 Containers: Linux, amd64 or arm64. Windows containers are out of scope.
