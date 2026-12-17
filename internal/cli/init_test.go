@@ -269,9 +269,11 @@ esac
 		t.Fatalf("expected rebuild + rmi sha256:univ1:\n%s", data)
 	}
 
-	// 4. Switching universal-compose.yaml to a custom image skips auto-build even if Containerfile changes.
+	// 4. Switching universal-compose.yaml to a custom image skips auto-build even if
+	// header comments still mention ILMEK_UNIVERSAL_IMAGE and Containerfile changes.
 	composePath := filepath.Join(cfg, "ilmek", "universal-compose.yaml")
-	if err := os.WriteFile(composePath, []byte("services:\n  universal:\n    image: custom/img:1\n"), 0o644); err != nil {
+	customCompose := "# ILMEK_UNIVERSAL_IMAGE - localhost/ilmek-universal:local\nservices:\n  universal:\n    image: custom/img:1\n"
+	if err := os.WriteFile(composePath, []byte(customCompose), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cf, []byte("FROM scratch\n"), 0o644); err != nil {

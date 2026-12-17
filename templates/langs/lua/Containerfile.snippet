@@ -6,7 +6,7 @@ RUN set -eu; \
       *) echo "lua-language-server: unsupported arch $(uname -m)" >&2; exit 1 ;; \
     esac; \
     url="$(curl -sSfL https://api.github.com/repos/LuaLS/lua-language-server/releases/latest \
-      | jq -r --arg a "linux-${arch}.tar.gz" '.assets[] | select(.name | endswith($a)) | .browser_download_url')"; \
+      | jq -r --arg a "linux-${arch}.tar.gz" 'first(.assets[] | select(.name | endswith($a)) | .browser_download_url)')"; \
     mkdir -p /opt/lua-language-server; \
     curl -sSfL "$url" | tar -xz -C /opt/lua-language-server; \
     ln -sf /opt/lua-language-server/bin/lua-language-server /usr/local/bin/lua-language-server

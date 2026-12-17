@@ -230,9 +230,11 @@ func cmdInit(args []string) error {
 			return err
 		}
 		dest := filepath.Join(targetDir, rel)
-		if _, err := os.Stat(dest); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(dest); err == nil {
 			fmt.Printf("skipped %s (already exists)\n", rel)
 			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 		data, err := os.ReadFile(path) //nolint:gosec // G304: reading user's own project template from config dir
 		if err != nil {
@@ -286,9 +288,24 @@ func ensureUniversalImage(engine container.Engine, composePath string) error {
 	if err != nil {
 		return err
 	}
-	text := string(composeData)
-	if !strings.Contains(text, "ILMEK_UNIVERSAL_IMAGE") && !strings.Contains(text, container.DefaultUniversalImage) {
+	if !composeReferencesUniversalImage(string(composeData)) {
 		return nil
 	}
 	return engine.EnsureImage(container.DefaultUniversalImage, container.UniversalRecipeLabel, cfPath)
+}
+
+// composeReferencesUniversalImage reports whether any non-comment line in
+// universal-compose.yaml references ILMEK_UNIVERSAL_IMAGE or DefaultUniversalImage.
+// Ignoring comments ensures that editing `image:` to a custom image skips
+// auto-build even when the default header comments are left intact.
+func composeReferencesUniversalImage(composeText string) bool {
+	for _, line := range strings.Split(composeText, "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		if strings.Contains(line, "ILMEK_UNIVERSAL_IMAGE") || strings.Contains(line, container.DefaultUniversalImage) {
+			return true
+		}
+	}
+	return false
 }
