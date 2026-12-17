@@ -5,6 +5,8 @@ package container
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +15,14 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+// DefaultUniversalImage is the local tag built from ~/.config/ilmek/universal/Containerfile
+// and injected as ILMEK_UNIVERSAL_IMAGE into universal-compose.yaml.
+const DefaultUniversalImage = "localhost/ilmek-universal:local"
+
+// UniversalRecipeLabel is the OCI image label storing the truncated sha256 of
+// universal/Containerfile so `ilmek up` only rebuilds when it changes.
+const UniversalRecipeLabel = "ilmek.recipe"
 
 // ErrEngineMissing is what an error is (errors.Is) when the container engine
 // program itself cannot be run: not installed, or not in the PATH of this
@@ -68,6 +78,60 @@ func (e Engine) IsRunning(containerName string) bool {
 	return err == nil
 }
 
+// EnsureImage builds image from containerfile (using its parent directory as
+// build context) if no local image with labelKey=<sha256[:16]> exists yet.
+// Build output is shown only on failure, and a replaced image is removed by ID.
+func (e Engine) EnsureImage(image, labelKey, containerfile string) error {
+	data, err := os.ReadFile(containerfile) //nolint:gosec // G304: caller passes the user's own universal Containerfile
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(data)
+	want := hex.EncodeToString(sum[:])[:16]
+
+	labelFmt := fmt.Sprintf("{{index .Config.Labels %q}}", labelKey)
+	out, err := exec.Command(e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204: running the user's own container engine
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return m
+		}
+	} else if strings.TrimSpace(string(out)) == want {
+		return nil
+	}
+
+	var oldID string
+	if idOut, err := exec.Command(e.Bin, "image", "inspect", "-f", "{{.Id}}", image).Output(); err == nil { //nolint:gosec // G204
+		oldID = strings.TrimSpace(string(idOut))
+	}
+
+	fmt.Printf("building %s (%s)...\n", image, want)
+	buildCmd := exec.Command(e.Bin, "build", //nolint:gosec // G204
+		"--label", labelKey+"="+want,
+		"-t", image,
+		"-f", containerfile,
+		filepath.Dir(containerfile),
+	)
+	buildOut, err := buildCmd.CombinedOutput()
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return m
+		}
+		if len(buildOut) > 0 {
+			_, _ = os.Stderr.Write(buildOut)
+		}
+		return fmt.Errorf("%s build %s failed (%w)", e.Bin, image, err)
+	}
+
+	if newIDOut, err := exec.Command(e.Bin, "image", "inspect", "-f", "{{.Id}}", image).Output(); err == nil { //nolint:gosec // G204
+		newID := strings.TrimSpace(string(newIDOut))
+		if oldID != "" && oldID != newID {
+			_ = exec.Command(e.Bin, "rmi", oldID).Run() //nolint:gosec // G204: best-effort cleanup of replaced image
+		}
+	}
+	fmt.Printf("built %s\n", image)
+	return nil
+}
+
 // composeBin returns the argv prefix for a compose invocation, preferring the
 // engine's own built-in compose subcommand ("podman compose") which is
 // what modern podman ships; callers needing podman-compose specifically can
@@ -116,6 +180,7 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 		"ILMEK_CONTAINER_NAME="+containerName,
 		"ILMEK_PROJECT_ROOT="+projectRoot,
 		"ILMEK_PROJECT_NAME="+filepath.Base(filepath.Clean(projectRoot)),
+		"ILMEK_UNIVERSAL_IMAGE="+DefaultUniversalImage,
 	)
 	cmd.Env = append(cmd.Env, composeUserEnv()...)
 	cmd.Stdout = os.Stdout

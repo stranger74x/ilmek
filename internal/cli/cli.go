@@ -1,4 +1,4 @@
-// Package cli implements ilmek's own command surface (init, sync,
+// Package cli implements ilmek's own command surface (setup, init, sync,
 // up, down, status, run, clean, version) - everything that happens when
 // the binary is invoked as "ilmek" rather than under one of its
 // symlinked LSP names. On purpose this package never automatically starts
@@ -39,6 +39,8 @@ func Run(args []string) int {
 	cmd, rest := args[0], args[1:]
 	var err error
 	switch cmd {
+	case "setup":
+		err = cmdSetup(rest)
 	case "init":
 		err = cmdInit(rest)
 	case "sync":
@@ -89,8 +91,11 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `ilmek - transparent container-exec LSP bridge
 
 Usage:
-  ilmek init    [--engine podman|docker]
-                                      create ~/.config/ilmek, default config and shims
+  ilmek setup   [--engine podman|docker]
+                                      create ~/.config/ilmek, default config, templates and shims
+  ilmek init    [--project DIR] [LANG...]
+                                      initialize a project from ~/.config/ilmek/templates
+                                      and sync shims (e.g. "ilmek init go python")
   ilmek sync    [--project DIR]       create any shim missing for the declared LSPs
                                       (run after editing definitions.toml or .ilmek.toml)
   ilmek up      [--project DIR]       start the universal container for a project
@@ -202,17 +207,17 @@ func noArgs(cmd string, args []string) error {
 	return nil
 }
 
-func cmdInit(args []string) error {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+func cmdSetup(args []string) error {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // errors are reported once, by Run
 	engineFlag := fs.String("engine", "", "")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("init: %w (see `ilmek help`)", err)
+		return fmt.Errorf("setup: %w (see `ilmek help`)", err)
 	}
-	if err := noArgs("init", fs.Args()); err != nil {
+	if err := noArgs("setup", fs.Args()); err != nil {
 		return err
 	}
-	engine, err := initEngine(*engineFlag)
+	engine, err := setupEngine(*engineFlag)
 	if err != nil {
 		return err
 	}
@@ -250,6 +255,9 @@ func cmdInit(args []string) error {
 			return err
 		}
 	}
+	if err := extractEmbeddedTemplates(dir); err != nil {
+		return err
+	}
 
 	names, err := config.AllKnownBinaryNames("")
 	if err != nil {
@@ -260,16 +268,20 @@ func cmdInit(args []string) error {
 		return err
 	}
 	fmt.Printf("%s ready (%d shim(s) in %s)\n", dir, len(names), shimsDir)
+	fmt.Printf("  universal image recipe: %s (auto-built on `ilmek up`)\n", filepath.Join(dir, "universal", "Containerfile"))
+	fmt.Printf("  project templates:      %s (used by `ilmek init`; customize freely)\n", filepath.Join(dir, "templates"))
+	fmt.Println("  note: templates/project/ ships both Makefile and justfile, both mounted :ro in compose.yaml;")
+	fmt.Println("        if you remove one, remove its mount line in compose.yaml too.")
 	return nil
 }
 
-// initEngine is the engine init writes its files for: --engine if given,
+// setupEngine is the engine setup writes its files for: --engine if given,
 // otherwise the one an existing config.toml already names, otherwise podman.
-// init never overwrites a file, so --engine against a config.toml that names
+// setup never overwrites a file, so --engine against a config.toml that names
 // the other engine is an error and not a quiet half-change.
-func initEngine(flagValue string) (string, error) {
+func setupEngine(flagValue string) (string, error) {
 	if flagValue != "" && flagValue != "podman" && flagValue != "docker" {
-		return "", fmt.Errorf("init: --engine must be podman or docker, not %q", flagValue)
+		return "", fmt.Errorf("setup: --engine must be podman or docker, not %q", flagValue)
 	}
 	rootPath, err := config.RootConfigPath()
 	if err != nil {
@@ -286,7 +298,7 @@ func initEngine(flagValue string) (string, error) {
 		return "", err
 	}
 	if flagValue != "" && flagValue != root.OCIEngine {
-		return "", fmt.Errorf("init: %s already says oci_engine = %q and init never overwrites a file; edit it (and universal-compose.yaml) yourself, or remove the files and run init again", rootPath, root.OCIEngine)
+		return "", fmt.Errorf("setup: %s already says oci_engine = %q and setup never overwrites a file; edit it (and universal-compose.yaml) yourself, or remove the files and run setup again", rootPath, root.OCIEngine)
 	}
 	return root.OCIEngine, nil
 }
@@ -352,16 +364,16 @@ func writeIfMissing(path, content string) error {
 // starting the editor. Existing shims that already point at this binary
 // are left untouched and not reported; only what actually changed is
 // printed.
-// requireInit says what to do when ilmek has not been set up on this machine
+// requireSetup says what to do when ilmek has not been set up on this machine
 // yet. Without it `sync` reports "up to date, 0 programs" and `up` hands the
 // compose tool a file that is not there.
-func requireInit() error {
+func requireSetup() error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s does not exist yet: run `ilmek init` first", dir)
+		return fmt.Errorf("%s does not exist yet: run `ilmek setup` first", dir)
 	}
 	return nil
 }
@@ -371,7 +383,7 @@ func cmdSync(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireInit(); err != nil {
+	if err := requireSetup(); err != nil {
 		return err
 	}
 	names, err := config.AllKnownBinaryNames(found.Root)
@@ -409,7 +421,7 @@ func cmdCompose(verb string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := requireInit(); err != nil {
+	if err := requireSetup(); err != nil {
 		return err
 	}
 	root := found.Root
@@ -434,6 +446,9 @@ func cmdCompose(verb string, args []string) error {
 		return err
 	}
 	if verb == "up" {
+		if err := ensureUniversalImage(engine, files[0]); err != nil {
+			return err
+		}
 		fmt.Printf("starting universal container %q for %s\n", name, root)
 		fmt.Printf("project: %s (%s)\n", root, found.Why)
 		fmt.Println(gitNote)
@@ -512,7 +527,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return nil, "", err
 	}
 	if _, err := os.Stat(composePath); errors.Is(err, fs.ErrNotExist) {
-		return nil, "", fmt.Errorf("%s does not exist: `ilmek init` writes it", composePath)
+		return nil, "", fmt.Errorf("%s does not exist: `ilmek setup` writes it", composePath)
 	}
 	files = []string{composePath}
 	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
@@ -522,7 +537,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return files, fmt.Sprintf(".git: cannot be read (%v), so it is not made read-only", err), nil
 	}
 	if _, err := os.Stat(gitComposePath); err != nil {
-		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (ilmek init writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
+		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (ilmek setup writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
 	}
 	return append(files, gitComposePath), ".git: read-only in the container", nil
 }
@@ -548,7 +563,7 @@ func cmdStatus(args []string) error {
 	if f.NArg() > 0 {
 		return fmt.Errorf("status: unexpected argument %q (see `ilmek help`)", f.Arg(0))
 	}
-	if err := requireInit(); err != nil {
+	if err := requireSetup(); err != nil {
 		return err
 	}
 	universal, err := naming.UniversalContainer(project)
@@ -804,7 +819,7 @@ func cmdRun(args []string) error {
 		return errors.New("usage: ilmek run [--] <editor> [args...]")
 	}
 
-	if err := requireInit(); err != nil {
+	if err := requireSetup(); err != nil {
 		return err
 	}
 	shimsDir, err := config.ShimsDir()

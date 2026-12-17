@@ -53,20 +53,20 @@ func shimPath(t *testing.T, name string) string {
 	return filepath.Join(dir, name)
 }
 
-// init writes the defaults and a shim for every known program; each shim is a
+// setup writes the defaults and a shim for every known program; each shim is a
 // link to the binary that ran the command, and a second sync changes nothing.
-func TestInitThenSync(t *testing.T) {
+func TestSetupThenSync(t *testing.T) {
 	isolated(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
 	}
 	names, err := config.AllKnownBinaryNames("")
 	if err != nil || len(names) == 0 {
-		t.Fatalf("no programs after init: %v %v", names, err)
+		t.Fatalf("no programs after setup: %v %v", names, err)
 	}
 	for _, n := range names {
 		if got, err := os.Readlink(shimPath(t, n)); err != nil || got != self {
@@ -80,6 +80,7 @@ func TestInitThenSync(t *testing.T) {
 
 func TestSubcommandHelpExitsZeroOnStdout(t *testing.T) {
 	for _, args := range [][]string{
+		{"setup", "--help"},
 		{"init", "--help"},
 		{"sync", "-h"},
 		{"up", "--help"},
@@ -99,7 +100,7 @@ func TestSubcommandHelpExitsZeroOnStdout(t *testing.T) {
 // A link left by an older install is repaired; a real file is never replaced.
 func TestSyncRepairsLinksButNeverFiles(t *testing.T) {
 	isolated(t)
-	runCLI(t, "init")
+	runCLI(t, "setup")
 	names, _ := config.AllKnownBinaryNames("")
 	stale, file := shimPath(t, names[0]), shimPath(t, names[1])
 	self, _ := os.Executable()
@@ -132,7 +133,7 @@ func TestSyncRepairsLinksButNeverFiles(t *testing.T) {
 // made: every program after it would be left without one, silently.
 func TestSyncMakesTheOtherShimsAroundAFileInTheWay(t *testing.T) {
 	isolated(t)
-	runCLI(t, "init")
+	runCLI(t, "setup")
 	names, _ := config.AllKnownBinaryNames("")
 	if len(names) < 3 {
 		t.Fatalf("need at least three default programs for this test, have %v", names)
@@ -172,7 +173,7 @@ func TestSyncMakesTheOtherShimsAroundAFileInTheWay(t *testing.T) {
 // `sync` before it creates anything.
 func TestSyncRefusesNamesThatEscapeTheShimsDir(t *testing.T) {
 	cfg := isolated(t)
-	runCLI(t, "init")
+	runCLI(t, "setup")
 	project := t.TempDir()
 	toml := "[universal]\nmount = \"/w\"\nlsps = [\"../../escaped\"]\n"
 	if err := os.WriteFile(filepath.Join(project, config.ProjectConfigFile), []byte(toml), 0o644); err != nil {
@@ -217,8 +218,8 @@ func TestRunRefusals(t *testing.T) {
 	if code, _, errOut := runCLI(t, "run"); code != 1 || !strings.Contains(errOut, "usage") {
 		t.Errorf("run without a command: code %d, %q", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: %s", errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: %s", errOut)
 	}
 	if code, _, errOut := runCLI(t, "run", "no-such-editor-xyz"); code != 1 || !strings.Contains(errOut, "no-such-editor-xyz") {
 		t.Errorf("run with an unknown editor: code %d, %q", code, errOut)

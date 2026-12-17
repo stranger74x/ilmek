@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// What init wrote, read back from the isolated config directory.
-func initFiles(t *testing.T, cfg string) (rootCfg, compose string) {
+// What setup wrote, read back from the isolated config directory.
+func setupFiles(t *testing.T, cfg string) (rootCfg, compose string) {
 	t.Helper()
 	dir := filepath.Join(cfg, "ilmek")
 	r, err := os.ReadFile(filepath.Join(dir, "config.toml"))
@@ -22,12 +22,12 @@ func initFiles(t *testing.T, cfg string) (rootCfg, compose string) {
 	return string(r), string(c)
 }
 
-func TestInitWritesThePodmanFilesByDefault(t *testing.T) {
+func TestSetupWritesThePodmanFilesByDefault(t *testing.T) {
 	cfg := isolated(t)
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
 	}
-	rootCfg, compose := initFiles(t, cfg)
+	rootCfg, compose := setupFiles(t, cfg)
 	if !strings.Contains(rootCfg, `oci_engine = "podman"`) {
 		t.Errorf("config.toml: %q", rootCfg)
 	}
@@ -41,12 +41,12 @@ func TestInitWritesThePodmanFilesByDefault(t *testing.T) {
 	}
 }
 
-func TestInitEngineDockerWritesTheDockerFiles(t *testing.T) {
+func TestSetupEngineDockerWritesTheDockerFiles(t *testing.T) {
 	cfg := isolated(t)
-	if code, _, errOut := runCLI(t, "init", "--engine", "docker"); code != 0 {
-		t.Fatalf("init --engine docker: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup", "--engine", "docker"); code != 0 {
+		t.Fatalf("setup --engine docker: code %d: %s", code, errOut)
 	}
-	rootCfg, compose := initFiles(t, cfg)
+	rootCfg, compose := setupFiles(t, cfg)
 	if !strings.Contains(rootCfg, `oci_engine = "docker"`) {
 		t.Errorf("config.toml: %q", rootCfg)
 	}
@@ -61,9 +61,9 @@ func TestInitEngineDockerWritesTheDockerFiles(t *testing.T) {
 	}
 }
 
-// With no flag, init follows the engine the config already names: a missing
+// With no flag, setup follows the engine the config already names: a missing
 // compose file is written for that engine.
-func TestInitFollowsTheEngineInAnExistingConfig(t *testing.T) {
+func TestSetupFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	cfg := isolated(t)
 	dir := filepath.Join(cfg, "ilmek")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -72,10 +72,10 @@ func TestInitFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("oci_engine = \"docker\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
 	}
-	if _, compose := initFiles(t, cfg); !strings.Contains(compose, "ILMEK_UID") {
+	if _, compose := setupFiles(t, cfg); !strings.Contains(compose, "ILMEK_UID") {
 		t.Error("the compose file is not the docker one")
 	}
 }
@@ -103,29 +103,29 @@ func TestUniversalComposeLongSyntaxAndVMFlavour(t *testing.T) {
 	}
 }
 
-func TestInitEngineThatDisagreesWithTheConfigIsAnError(t *testing.T) {
+func TestSetupEngineThatDisagreesWithTheConfigIsAnError(t *testing.T) {
 	cfg := isolated(t)
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
 	}
-	before, compose := initFiles(t, cfg)
-	code, _, errOut := runCLI(t, "init", "--engine", "docker")
+	before, compose := setupFiles(t, cfg)
+	code, _, errOut := runCLI(t, "setup", "--engine", "docker")
 	if code == 0 || !strings.Contains(errOut, "never overwrites") {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
-	after, composeAfter := initFiles(t, cfg)
+	after, composeAfter := setupFiles(t, cfg)
 	if before != after || compose != composeAfter {
-		t.Error("init changed files it should have left alone")
+		t.Error("setup changed files it should have left alone")
 	}
 }
 
-func TestInitRefusesWhatItDoesNotKnow(t *testing.T) {
+func TestSetupRefusesWhatItDoesNotKnow(t *testing.T) {
 	isolated(t)
 	for _, args := range [][]string{
-		{"init", "--engine", "lxc"},
-		{"init", "--engine"},
-		{"init", "--nope"},
-		{"init", "extra"},
+		{"setup", "--engine", "lxc"},
+		{"setup", "--engine"},
+		{"setup", "--nope"},
+		{"setup", "extra"},
 	} {
 		if code, _, errOut := runCLI(t, args...); code == 0 || errOut == "" {
 			t.Errorf("%v: code %d, stderr %q", args, code, errOut)

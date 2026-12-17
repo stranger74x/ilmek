@@ -14,7 +14,7 @@ func fakeEngine(t *testing.T, cfg string) (logFile string) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "podman")
 	logFile = filepath.Join(dir, "calls.log")
-	script := "#!/bin/sh\necho \"$*\" >> \"" + logFile + "\"\n[ -z \"$FAKE_ENGINE_FAIL\" ] || exit 1\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"image\" ] || [ \"$1\" = \"build\" ] || [ \"$1\" = \"rmi\" ]; then\n  [ -z \"$FAKE_ENGINE_FAIL\" ] || exit 1\n  exit 0\nfi\necho \"$*\" >> \"" + logFile + "\"\n[ -z \"$FAKE_ENGINE_FAIL\" ] || exit 1\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +54,8 @@ func TestUpAndDownMountGitReadOnlyOnlyWhenTheProjectHasOne(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := isolated(t)
-			if code, _, errOut := runCLI(t, "init"); code != 0 {
-				t.Fatalf("init: code %d: %s", code, errOut)
+			if code, _, errOut := runCLI(t, "setup"); code != 0 {
+				t.Fatalf("setup: code %d: %s", code, errOut)
 			}
 			logFile := fakeEngine(t, cfg)
 			project := t.TempDir()
@@ -96,11 +96,11 @@ func TestUpAndDownMountGitReadOnlyOnlyWhenTheProjectHasOne(t *testing.T) {
 	}
 }
 
-func TestInitWritesTheGitComposeFileForBothEngines(t *testing.T) {
+func TestSetupWritesTheGitComposeFileForBothEngines(t *testing.T) {
 	for _, engine := range []string{"podman", "docker"} {
 		cfg := isolated(t)
-		if code, _, errOut := runCLI(t, "init", "--engine", engine); code != 0 {
-			t.Fatalf("init: code %d: %s", code, errOut)
+		if code, _, errOut := runCLI(t, "setup", "--engine", engine); code != 0 {
+			t.Fatalf("setup: code %d: %s", code, errOut)
 		}
 		data, err := os.ReadFile(filepath.Join(cfg, "ilmek", "universal-compose.git.yaml"))
 		if err != nil {

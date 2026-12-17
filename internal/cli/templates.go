@@ -78,6 +78,7 @@ const universalComposeHead = `# ilmek universal environment.
 #   ILMEK_CONTAINER_NAME  - the deterministic per-project container name
 #   ILMEK_PROJECT_ROOT    - the host project root to bind-mount
 #   ILMEK_PROJECT_NAME    - the project root's own basename
+#   ILMEK_UNIVERSAL_IMAGE - the locally built universal image (localhost/ilmek-universal:local)
 #   ILMEK_UID, _GID       - your user and group id
 #
 # ILMEK_PROJECT_NAME must land at the same place definitions.toml's
@@ -97,10 +98,9 @@ const universalComposeHead = `# ilmek universal environment.
 # docs/shutdown.md in the ilmek repository) can pile up as zombies. A real
 # init process as PID 1 reaps them.
 #
-# Ships as a plain, professional off-the-shelf image with no bespoke layer -
-# swap the image for whatever bundles the LSPs listed in definitions.toml;
-# ilmek itself has no opinion on it beyond what's needed to make the
-# mounts above line up.
+# Built automatically by 'ilmek up' from ~/.config/ilmek/universal/Containerfile
+# whenever that file changes. To use your own prebuilt image instead, replace
+# the image line below (and remove universal/Containerfile if you want).
 `
 
 const universalComposePodman = `#
@@ -115,7 +115,7 @@ x-podman:
 
 services:
   universal:
-    image: node:22-slim
+    image: ${ILMEK_UNIVERSAL_IMAGE:-localhost/ilmek-universal:local}
     container_name: ${ILMEK_CONTAINER_NAME}
     init: true
     userns_mode: "keep-id"
@@ -137,7 +137,7 @@ const universalComposeDocker = `#
 
 services:
   universal:
-    image: node:22-slim
+    image: ${ILMEK_UNIVERSAL_IMAGE:-localhost/ilmek-universal:local}
     container_name: ${ILMEK_CONTAINER_NAME}
     init: true
     user: "${ILMEK_UID}:${ILMEK_GID}"
@@ -160,7 +160,7 @@ const universalComposeVM = `#
 
 services:
   universal:
-    image: node:22-slim
+    image: ${ILMEK_UNIVERSAL_IMAGE:-localhost/ilmek-universal:local}
     container_name: ${ILMEK_CONTAINER_NAME}
     init: true
     environment:

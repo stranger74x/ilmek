@@ -17,8 +17,8 @@ func projectUnderTempHome(t *testing.T) (home, cfg string) {
 	cfg = isolated(t)
 	home = t.TempDir()
 	t.Setenv("HOME", home)
-	if code, _, errOut := runCLI(t, "init"); code != 0 {
-		t.Fatalf("init: code %d: %s", code, errOut)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
 	}
 	fakeEngine(t, cfg)
 	return home, cfg

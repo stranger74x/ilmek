@@ -226,6 +226,28 @@ func UniversalComposePath() (string, error) { return inDir("universal-compose.ya
 // a .git.
 func UniversalGitComposePath() (string, error) { return inDir("universal-compose.git.yaml") }
 
+// UniversalDir returns ~/.config/ilmek/universal (the build context for the
+// default universal Containerfile).
+func UniversalDir() (string, error) { return inDir("universal") }
+
+// UniversalContainerfilePath returns ~/.config/ilmek/universal/Containerfile.
+func UniversalContainerfilePath() (string, error) {
+	return inDir(filepath.Join("universal", "Containerfile"))
+}
+
+// TemplatesDir returns ~/.config/ilmek/templates.
+func TemplatesDir() (string, error) { return inDir("templates") }
+
+// ProjectTemplatesDir returns ~/.config/ilmek/templates/project.
+func ProjectTemplatesDir() (string, error) {
+	return inDir(filepath.Join("templates", "project"))
+}
+
+// LangTemplatesDir returns ~/.config/ilmek/templates/langs.
+func LangTemplatesDir() (string, error) {
+	return inDir(filepath.Join("templates", "langs"))
+}
+
 // LoadRoot loads the top-level engine settings.
 func LoadRoot() (Root, error) {
 	path, err := RootConfigPath()
