@@ -62,12 +62,15 @@ func TestComposeFilesTakeTheirNamesFromTheMakefile(t *testing.T) {
 		}
 	}
 	// the project's own routing file names the same container and mount
+	// (using {name} matching Makefile's $(NAME))
 	routes := readRepoFile(t, ".ilmek.toml")
-	if got := firstMatch(t, `(?m)^\[([^\]]+)\]`, routes, "a table in .ilmek.toml"); got != container {
-		t.Errorf(".ilmek.toml routes to %q, but the dev container is %q", got, container)
+	wantContainer := strings.ReplaceAll(container, "$(NAME)", "{name}")
+	wantDir := strings.ReplaceAll(dir, "$(NAME)", "{name}")
+	if got := firstMatch(t, `(?m)^\[([^\]]+)\]`, routes, "a table in .ilmek.toml"); got != wantContainer {
+		t.Errorf(".ilmek.toml routes to %q, but the dev container is %q", got, wantContainer)
 	}
-	if got := firstMatch(t, `(?m)^mount\s*=\s*"([^"]+)"`, routes, "mount in .ilmek.toml"); got != dir {
-		t.Errorf(".ilmek.toml mounts %q, but the project is at %q in the container", got, dir)
+	if got := firstMatch(t, `(?m)^mount\s*=\s*"([^"]+)"`, routes, "mount in .ilmek.toml"); got != wantDir {
+		t.Errorf(".ilmek.toml mounts %q, but the project is at %q in the container", got, wantDir)
 	}
 }
 
@@ -142,20 +145,24 @@ func TestComposeFilesMergeWithTheRealTools(t *testing.T) {
 	})
 }
 
-// Every tool in the Containerfile is pinned to a version, and golangci-lint also
-// to a checksum per architecture (its tarball is checked before it is unpacked).
+// Every tool in the Containerfile is pinned to a version.
 func TestContainerfilePins(t *testing.T) {
 	cf := readRepoFile(t, "dev/Containerfile")
-	for _, arg := range []string{"GOLANGCI_LINT_SHA256_AMD64", "GOLANGCI_LINT_SHA256_ARM64"} {
-		sum := firstMatch(t, `(?m)^ARG `+arg+`=(\S+)`, cf, arg)
-		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(sum) {
-			t.Errorf("%s is not a sha256: %q", arg, sum)
-		}
-	}
 	version := regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 	for _, arg := range []string{"GOLANGCI_LINT_VERSION", "GOPLS_VERSION", "GOIMPORTS_VERSION", "GOLANGCI_LINT_LANGSERVER_VERSION", "GOVULNCHECK_VERSION"} {
 		if v := firstMatch(t, `(?m)^ARG `+arg+`=(\S+)`, cf, arg); !version.MatchString(v) {
 			t.Errorf("%s is not a release version (vX.Y.Z): %q", arg, v)
+		}
+	}
+	if !strings.Contains(cf, "FROM docker.io/golangci/golangci-lint:${GOLANGCI_LINT_VERSION} AS golangci-lint") {
+		t.Error("the Containerfile must pull golangci-lint from the pinned official image")
+	}
+	// Every ARG referenced in a FROM line must be declared before the first FROM
+	// (an ARG after a FROM is scoped to that stage, not later FROMs).
+	firstFrom := strings.Index(cf, "\nFROM ")
+	for _, arg := range []string{"GO_VERSION", "GOLANGCI_LINT_VERSION"} {
+		if idx := strings.Index(cf, "\nARG "+arg+"="); idx < 0 || idx > firstFrom {
+			t.Errorf("ARG %s must be declared before the first FROM", arg)
 		}
 	}
 	// each `go install` uses a pinned version, never @latest or a branch
@@ -316,8 +323,9 @@ esac
 		return strings.Count(string(data), text)
 	}
 
+	wantImage := "localhost/" + filepath.Base(dir) + "-dev:local"
 	out, err := run()
-	if err != nil || calledWith("build --label ilmek.recipe=") != 1 || !strings.Contains(out, "built localhost/ilmek-dev:local") || strings.Contains(out, "STEP 1") {
+	if err != nil || calledWith("build --label ilmek.recipe=") != 1 || !strings.Contains(out, "built "+wantImage) || strings.Contains(out, "STEP 1") {
 		t.Fatalf("first build: err=%v (want one build, with the build's output hidden):\n%s", err, out)
 	}
 	if !strings.Contains(out+"", "building") || calledWith("-f dev/Containerfile dev") != 1 {

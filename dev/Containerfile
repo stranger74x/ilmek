@@ -22,30 +22,14 @@
 # container, so a process in it can change neither the tools nor their pins.
 
 ARG GO_VERSION=1.27.5
+ARG GOLANGCI_LINT_VERSION=v2.15.0
+
+FROM docker.io/golangci/golangci-lint:${GOLANGCI_LINT_VERSION} AS golangci-lint
 FROM docker.io/library/golang:${GO_VERSION}-trixie
 
-# --- golangci-lint: a release tarball, not `go install`, as its own docs
-# recommend (building it from source pulls every analyzer's dependencies in just
-# to compile one binary). The tarball is checked against the sha256 pinned here
-# before anything is unpacked. To bump: change the version and copy the two
-# linux lines from golangci-lint-<version>-checksums.txt of the release.
-ARG GOLANGCI_LINT_VERSION=v2.15.0
-ARG GOLANGCI_LINT_SHA256_AMD64=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-ARG GOLANGCI_LINT_SHA256_ARM64=b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
-RUN set -eu; \
-    case "$(uname -m)" in \
-      x86_64)  arch=amd64; sha="$GOLANGCI_LINT_SHA256_AMD64" ;; \
-      aarch64) arch=arm64; sha="$GOLANGCI_LINT_SHA256_ARM64" ;; \
-      *) echo "golangci-lint: no pinned download for $(uname -m)" >&2; exit 1 ;; \
-    esac; \
-    ver="${GOLANGCI_LINT_VERSION#v}"; \
-    curl -sSfL --retry 3 --connect-timeout 10 --max-time 300 -o /tmp/gl.tar.gz \
-      "https://github.com/golangci/golangci-lint/releases/download/${GOLANGCI_LINT_VERSION}/golangci-lint-${ver}-linux-${arch}.tar.gz"; \
-    echo "$sha  /tmp/gl.tar.gz" > /tmp/gl.sha256; \
-    sha256sum -c /tmp/gl.sha256; \
-    tar xzf /tmp/gl.tar.gz -C /tmp --strip-components=1 "golangci-lint-${ver}-linux-${arch}/golangci-lint"; \
-    install -m 0755 /tmp/golangci-lint /usr/local/bin/golangci-lint; \
-    rm -f /tmp/gl.tar.gz /tmp/gl.sha256 /tmp/golangci-lint
+# --- golangci-lint: copied from the official multi-arch release image rather
+# than building from source. To bump: change GOLANGCI_LINT_VERSION above.
+COPY --from=golangci-lint /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 
 # --- the Go tools. goimports is part of golang.org/x/tools, so its version is
 # the version of x/tools; gopls has its own release tags in the same repository.

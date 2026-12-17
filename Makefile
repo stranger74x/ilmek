@@ -19,9 +19,10 @@ FUZZTIME         ?= 30s
 TARGET           ?= $(DEV_CONTAINER)
 
 # compose reads these names from here (see COMPOSE), so each is written once.
-DEV_CONTAINER := ilmek-dev
-DEV_IMAGE     := localhost/ilmek-dev:local
-CONTAINER_DIR := /workspaces/ilmek
+NAME          := $(notdir $(CURDIR))
+DEV_CONTAINER := $(NAME)-dev
+DEV_IMAGE     := localhost/$(NAME)-dev:local
+CONTAINER_DIR := /workspaces/$(NAME)
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(CONTAINER_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
                  $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
 EXEC           = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
@@ -69,7 +70,7 @@ lint: require-dev-container ## static analysis and format check (.golangci.yml)
 	if [ $$code -ne 0 ] && grep -qE 'export data version|could not load export data' <<<"$$out"; then \
 		echo; \
 		echo "lint: golangci-lint $$($(EXEC) golangci-lint --version | cut -d' ' -f4) is too old for the Go in this container ($$($(EXEC) go version | cut -d' ' -f3)): it cannot read its standard library."; \
-		echo "lint: bump GOLANGCI_LINT_VERSION and the two checksums in dev/Containerfile (from the release's checksums.txt), then run make dev-rebuild."; \
+		echo "lint: bump GOLANGCI_LINT_VERSION in dev/Containerfile, then run make dev-rebuild."; \
 	fi; \
 	exit $$code
 
