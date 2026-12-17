@@ -12,11 +12,9 @@
 #   @microsoft/compose-language-service
 #   @tombi-toml/tombi   # modern alternative to @taplo/cli (binary: tombi)
 
-FROM docker.io/library/node:22-slim
+FROM docker.io/library/node:lts-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    shellcheck \
-    && rm -rf /var/lib/apt/lists/*
+COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/shellcheck
 
 RUN npm install -g \
     yaml-language-server \

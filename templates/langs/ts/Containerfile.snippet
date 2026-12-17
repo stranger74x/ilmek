@@ -2,6 +2,6 @@
 # Alternatives (swap in below and in .ilmek.toml):
 #   @vtsls/language-server   # VS Code's TS engine wrapper (binary: vtsls)
 #   @biomejs/biome           # fast linter/formatter LSP (binary: biome)
-COPY --from=docker.io/library/node:22-slim /usr/local/ /usr/local/
+COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
 RUN npm install -g typescript typescript-language-server \
     && npm cache clean --force
