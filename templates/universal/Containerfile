@@ -10,6 +10,7 @@
 # Optional extras you can add to `npm install -g` below (and to definitions.toml):
 #   dockerfile-language-server-nodejs
 #   @microsoft/compose-language-service
+#   @tombi-toml/tombi   # modern alternative to @taplo/cli (binary: tombi)
 
 FROM docker.io/library/node:22-slim
 

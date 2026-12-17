@@ -1,0 +1,2 @@
+packages = ["openjdk-21-jdk", "maven", "python3"]
+lsps = ["jdtls"]

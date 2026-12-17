@@ -1,0 +1,2 @@
+packages = ["libicu-dev"]
+lsps = ["csharp-ls"]

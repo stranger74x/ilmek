@@ -21,8 +21,8 @@ edited). Edit the copies in `~/.config/ilmek/` to customize your defaults.
   - `dev/Containerfile` (Debian base with `{{PACKAGES}}` and `{{SNIPPETS}}`
     placeholders)
 - **`langs/<lang>/`** — extracted to `~/.config/ilmek/templates/langs/<lang>/`.
-  Baseline language presets (`go`, `python`, `rust`, `ts`, `cpp`). Each folder
-  holds:
+  Baseline language presets (`go`, `python`, `rust`, `ts`, `cpp`, `zig`, `lua`,
+  `java`, `ruby`, `csharp`). Each folder holds:
   - `lang.toml` — `packages` (merged into one system package install step) and
     `lsps` (merged into `.ilmek.toml`)
   - `Containerfile.snippet` — toolchain and LSP installation block

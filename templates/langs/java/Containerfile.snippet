@@ -1,0 +1,6 @@
+# --- Java
+RUN set -eu; \
+    mkdir -p /opt/jdtls; \
+    curl -sSfL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz \
+      | tar -xz -C /opt/jdtls; \
+    ln -sf /opt/jdtls/bin/jdtls /usr/local/bin/jdtls

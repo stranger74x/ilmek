@@ -1,4 +1,7 @@
 # --- Python
+# Alternatives to basedpyright (swap in below and in .ilmek.toml):
+#   uv tool install ty        # Astral's fast Rust type checker / LSP (binary: ty)
+#   uv tool install pyrefly   # Meta's fast Rust type checker / LSP (binary: pyrefly)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 ENV UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_TOOL_DIR=/opt/uv/tools

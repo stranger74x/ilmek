@@ -1,0 +1,2 @@
+packages = ["jq", "xz-utils"]
+lsps = ["zls"]

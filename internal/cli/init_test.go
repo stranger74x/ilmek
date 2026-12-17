@@ -30,11 +30,32 @@ func TestSetupExtractsUniversalAndProjectTemplatesWithoutOverwriting(t *testing.
 		"templates/langs/rust/lang.toml",
 		"templates/langs/ts/lang.toml",
 		"templates/langs/cpp/lang.toml",
+		"templates/langs/zig/lang.toml",
+		"templates/langs/lua/lang.toml",
+		"templates/langs/java/lang.toml",
+		"templates/langs/ruby/lang.toml",
+		"templates/langs/csharp/lang.toml",
 	}
 	for _, rel := range mustExist {
 		p := filepath.Join(cfg, "ilmek", filepath.FromSlash(rel))
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("setup did not write %s: %v", rel, err)
+		}
+	}
+
+	// Every shipped language preset must parse cleanly and declare at least one LSP.
+	langsDir := filepath.Join(cfg, "ilmek", "templates", "langs")
+	for _, lang := range listAvailableLangs(langsDir) {
+		preset, err := loadLangPreset(langsDir, lang)
+		if err != nil {
+			t.Errorf("preset %q failed to load: %v", lang, err)
+			continue
+		}
+		if len(preset.lsps) == 0 {
+			t.Errorf("preset %q declares no lsps", lang)
+		}
+		if preset.snippet == "" {
+			t.Errorf("preset %q has an empty Containerfile.snippet", lang)
 		}
 	}
 

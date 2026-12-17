@@ -1,0 +1,12 @@
+# --- Zig
+RUN set -eu; \
+    arch="$(uname -m)"; \
+    index="$(curl -sSfL https://ziglang.org/download/index.json)"; \
+    zig_ver="$(printf '%s' "$index" | jq -r 'keys_unsorted | map(select(. != "master")) | .[0]')"; \
+    zig_url="$(printf '%s' "$index" | jq -r --arg v "$zig_ver" --arg a "${arch}-linux" '.[$v][$a].tarball')"; \
+    mkdir -p /opt/zig; \
+    curl -sSfL "$zig_url" | tar -xJ --strip-components=1 -C /opt/zig; \
+    ln -sf /opt/zig/zig /usr/local/bin/zig; \
+    zls_url="$(curl -sSfL "https://releases.zigtools.org/v1/zls/select-version?zig_version=${zig_ver}&compatibility=only-runtime" | jq -r --arg a "${arch}-linux" '.[$a].tarball')"; \
+    curl -sSfL "$zls_url" | tar -xJ -C /usr/local/bin zls; \
+    chmod 0755 /usr/local/bin/zls

@@ -1,0 +1,2 @@
+packages = ["ruby-full", "build-essential"]
+lsps = ["ruby-lsp"]
