@@ -1,6 +1,0 @@
-x-podman:
-  in_pod: false
-
-services:
-  dev:
-    userns_mode: keep-id

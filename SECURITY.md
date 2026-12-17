@@ -17,7 +17,7 @@ the file contents, the protocol messages.
 
 ## What ilmek does about it
 
-- **The container only sees your project.** The template `init` writes mounts
+- **The container only sees your project.** The template `setup` writes mounts
   the project and nothing else: no home directory, no SSH keys or agent, no
   engine socket. Git and SSH stay on the host.
 - **`.git` is read-only in the container.** A hostile container can then
@@ -106,8 +106,8 @@ above. For a project's own container (its `compose.yaml`):
    `.git/config` can point `core.hooksPath` somewhere else). Only list files
    that exist: a mount of a missing path fails to start, or the engine creates
    it empty in your project. This repository's own `compose.yaml` and
-   [examples/project-container/](examples/README.md) show the pattern: they
-   protect their compose files, Containerfile, `Makefile`, `.ilmek.toml`, and
+   [templates/project/](templates/README.md) show the pattern: they
+   protect their compose files, Containerfile, `Makefile`, `justfile`, `.ilmek.toml`, and
    the whole `.git`.
 4. **Read the `.ilmek.toml` of a repository you did not write** before
    you run `ilmek sync` or open it in the editor. It decides which

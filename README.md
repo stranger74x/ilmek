@@ -16,7 +16,7 @@ One binary behaves as two different things on the host depending on the name
 it's invoked under (BusyBox-style argv[0] dispatch), and carries the small
 in-container agent embedded inside it:
 
-- Invoked as **`ilmek`**: the management commands (`init`, `sync`,
+- Invoked as **`ilmek`**: the management commands (`setup`, `init`, `sync`,
   `up`, `down`, `status`, `run`, `clean`, `version`, `format-lsp`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`): **shim mode** — resolves routing for that name,
@@ -63,7 +63,7 @@ on Windows), make it executable on Unix, and initialize the config directory:
 
 ```sh
 chmod +x ~/.local/bin/ilmek
-ilmek init            # sets up config + shims for definitions.toml
+ilmek setup           # sets up config, templates, universal Containerfile + shims
 ```
 
 ### Platforms
@@ -89,12 +89,24 @@ tool are covered in [Install](docs/install.md).
 
 ## Day to day
 
+Universal container (for YAML, Bash, JSON, TOML, etc. — auto-built from
+`~/.config/ilmek/universal/Containerfile` on `ilmek up`):
+
 ```sh
 cd ~/projects/backend
-ilmek up                     # start the universal container for this project (manual)
+ilmek up                     # build universal image if needed, start container
 ilmek run editor             # start the editor with the shims first on its PATH
 # ... work ...
-ilmek down                   # stop the universal container for this project (manual)
+ilmek down                   # stop the universal container for this project
+```
+
+Project-specific dev container (from `~/.config/ilmek/templates/`):
+
+```sh
+cd ~/projects/myapp
+ilmek init go                # scaffold compose, Containerfile, Makefile/justfile, .ilmek.toml + sync shims
+make dev-up                  # or: just dev-up
+ilmek run editor
 ```
 
 `run` execs straight into the editor process (not fork/wait) - no
@@ -110,7 +122,7 @@ learns that from the editor itself.
 ## Documentation
 
 - [Install](docs/install.md): docker, the compose tool, a static binary.
-- [Examples](examples/README.md): optional baseline templates for a project-specific dev container.
+- [Templates](templates/README.md): built-in universal Containerfile, project templates, and language presets (`ilmek init`).
 - [Configuration](docs/configuration.md): the files, the three forms, what is checked.
 - [Projects](docs/projects.md): how the project is found, editors with several projects.
 - [Formatting](docs/formatting.md): formatting through a language server (`format-lsp`).

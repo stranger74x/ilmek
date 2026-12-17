@@ -85,11 +85,11 @@ shaped this way, not just trying to use it:
   built binary: one built from this tree with this Go says the same thing. A
   binary scan is for release files, which can differ (another architecture,
   another Go), so it belongs to the release step.
-- **golangci-lint is fetched as a release tarball**, not `go install`ed: lighter
-  (no source tree plus every analyzer's own dependencies pulled in just to
-  compile one binary), and it's golangci-lint's own documented preferred install
-  method. The tarball is checked against a sha256 pinned in the Containerfile
-  (one per architecture) before it is unpacked. It's also version-sensitive in
+- **golangci-lint is copied from its official multi-arch release image**
+  (`FROM docker.io/golangci/golangci-lint:... AS golangci-lint`), not
+  `go install`ed: lighter (no source tree plus every analyzer's own
+  dependencies pulled in just to compile one binary), and multi-arch is handled
+  natively by the container engine. It's also version-sensitive in
   its own particular way: it reads the standard library the way the container's
   Go compiled it, and can only read what it is new enough to know. When the Go in
   the container outruns it, it stops with a wall of `could not import` errors
@@ -97,8 +97,7 @@ shaped this way, not just trying to use it:
   Which Go it was built with does not tell you: v2.13.2 and v2.15.0 both say
   "built with go1.27.0", and against the same compiler one failed and the other
   worked. `make lint` recognizes the error and says so in words. The fix is to
-  bump its pin: the version and the two checksums, copied from the release's
-  `golangci-lint-<version>-checksums.txt`, in `dev/Containerfile`, then
+  bump `GOLANGCI_LINT_VERSION` in `dev/Containerfile`, then run
   `make dev-rebuild`.
 - **The tools are baked into the image**, in `/usr/local/bin`, owned by root.
   The download, the source and the build caches of each step are removed in the

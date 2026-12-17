@@ -16,14 +16,14 @@ it executable, and initialize:
 
 ```sh
 chmod +x ~/.local/bin/ilmek
-ilmek init
+ilmek setup
 ```
 
 **Windows (`ilmek-windows-amd64.exe`, `ilmek-windows-arm64.exe`) — experimental**
 
 Rename the binary to `ilmek.exe` and place it on your `PATH` (on the same NTFS
 volume as `%LOCALAPPDATA%` so `ilmek sync` can create hardlink shims instead of
-copies), then run `ilmek init`:
+copies), then run `ilmek setup`:
 
 - Config files live in `%APPDATA%\ilmek`.
 - Shims (`<lsp>.exe`) live in `%LOCALAPPDATA%\ilmek\shims` (non-roaming), and
@@ -35,7 +35,7 @@ copies), then run `ilmek init`:
 **macOS (`ilmek-darwin-arm64`, `ilmek-darwin-amd64`) — experimental**
 
 Place the binary on your `PATH` as `ilmek`, make it executable, and run
-`ilmek init`. Config and shims live in `~/.config/ilmek` (same as Linux).
+`ilmek setup`. Config and shims live in `~/.config/ilmek` (same as Linux).
 Because release binaries are not Apple-notarized, macOS Gatekeeper may
 quarantine a browser download; clear it with
 `xattr -d com.apple.quarantine /path/to/ilmek`.
@@ -85,11 +85,11 @@ self-contained as well.
 
 ## The engine, and the compose tool
 
-`init` writes its files for podman. For docker, run `ilmek init --engine
+`setup` writes its files for podman. For docker, run `ilmek setup --engine
 docker`: it writes `oci_engine = "docker"` and a docker flavour of
 `universal-compose.yaml` (podman has `keep-id`, docker does not, so the docker
-file runs the container as your own user and group id instead). `init` never
-overwrites a file you have; once `config.toml` exists, plain `init` follows the
+file runs the container as your own user and group id instead). `setup` never
+overwrites a file you have; once `config.toml` exists, plain `setup` follows the
 engine written in it.
 
 `up` and `down` run `<engine> compose`. To use another compose tool, for example
@@ -98,5 +98,6 @@ file uses), set `ILMEK_COMPOSE_BIN=podman-compose`; a command with
 arguments is split at spaces. They give the compose file these variables to use:
 `ILMEK_CONTAINER_NAME` (the container's name for this project),
 `ILMEK_PROJECT_ROOT` (the project's directory on the host),
-`ILMEK_PROJECT_NAME` (its last part), and `ILMEK_UID` and
+`ILMEK_PROJECT_NAME` (its last part), `ILMEK_UNIVERSAL_IMAGE` (the locally built
+universal image), and `ILMEK_UID` and
 `ILMEK_GID` (your user and group id, for engines without `keep-id`).

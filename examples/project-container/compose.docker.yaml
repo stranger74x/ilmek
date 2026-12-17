@@ -1,3 +1,0 @@
-services:
-  dev:
-    user: "${DEV_UID}:${DEV_GID}"
