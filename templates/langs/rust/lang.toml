@@ -1,0 +1,2 @@
+packages = ["gcc", "libc6-dev", "pkg-config"]
+lsps = ["rust-analyzer"]

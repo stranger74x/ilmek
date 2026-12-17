@@ -1,0 +1,2 @@
+packages = ["python3", "python3-venv"]
+lsps = ["basedpyright-langserver", "ruff"]

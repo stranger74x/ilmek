@@ -1,0 +1,8 @@
+# --- Python
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+ENV UV_TOOL_BIN_DIR=/usr/local/bin \
+    UV_TOOL_DIR=/opt/uv/tools
+RUN set -eu; \
+    uv tool install basedpyright; \
+    uv tool install ruff; \
+    uv cache clean

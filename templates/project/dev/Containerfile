@@ -1,0 +1,13 @@
+# Project dev container.
+# Customize freely; `make dev-up` / `just dev-up` rebuilds automatically
+# whenever this file changes.
+
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git{{PACKAGES}} \
+    && rm -rf /var/lib/apt/lists/*
+
+{{SNIPPETS}}
+ENV HOME=/tmp/dev-home
+CMD ["sleep", "infinity"]

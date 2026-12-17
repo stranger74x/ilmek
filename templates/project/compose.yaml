@@ -1,0 +1,25 @@
+services:
+  dev:
+    image: ${DEV_IMAGE:?run it through make dev-up or just dev-up}
+    container_name: ${DEV_CONTAINER:?run it through make dev-up or just dev-up}
+    working_dir: ${DEV_DIR:?run it through make dev-up or just dev-up}
+    command: ["sleep", "infinity"]
+    init: true
+    environment:
+      HOME: /tmp/dev-home
+    volumes:
+      - .:${DEV_DIR}:Z
+      # Read-only over the project mount: files that control how the container
+      # starts, host-run build files, and .git stay protected from inside it.
+      # Note: if you delete Makefile or justfile (or if this project has no .git),
+      # remove the matching mount line below — bind-mounting a missing path makes
+      # compose fail or create an empty directory.
+      # Remove `:Z` if your host does not use SELinux.
+      - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,Z
+      - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,Z
+      - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,Z
+      - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,Z
+      - ./Makefile:${DEV_DIR}/Makefile:ro,Z
+      - ./justfile:${DEV_DIR}/justfile:ro,Z
+      - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,Z
+      - ./.git:${DEV_DIR}/.git:ro,Z

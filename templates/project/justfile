@@ -1,0 +1,59 @@
+name           := file_name(justfile_directory())
+engine         := env("CONTAINER_ENGINE", "podman")
+compose_engine := if engine =~ "docker" { "docker" } else { "podman" }
+
+dev_container  := name + "-dev"
+dev_image      := "localhost/" + name + "-dev:local"
+dev_dir        := "/workspaces/" + name
+
+# Show available recipes by default.
+default:
+    @just --list
+
+# Build the dev image if dev/Containerfile changed.
+dev-build:
+    #!/usr/bin/env sh
+    set -eu
+    want=$((sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile) | cut -c1-16)
+    have=$({{engine}} image inspect -f '{{{{index .Config.Labels "dev.recipe"}}' {{dev_image}} 2>/dev/null || true)
+    if [ "$want" = "$have" ]; then
+        echo "{{dev_image}} is up to date"
+        exit 0
+    fi
+    old=$({{engine}} image inspect -f '{{{{.Id}}' {{dev_image}} 2>/dev/null || true)
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    echo "building {{dev_image}}"
+    if ! {{engine}} build --label "dev.recipe=$want" -t {{dev_image}} -f dev/Containerfile dev >"$log" 2>&1; then
+        cat "$log"
+        exit 1
+    fi
+    new=$({{engine}} image inspect -f '{{{{.Id}}' {{dev_image}})
+    if [ -n "$old" ] && [ "$old" != "$new" ]; then
+        {{engine}} rmi "$old" >/dev/null 2>&1 || true
+    fi
+    echo "built {{dev_image}}"
+
+# Build the image if needed and start the dev container.
+dev-up: dev-build
+    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+        {{engine}} compose -f compose.yaml -f compose.{{compose_engine}}.yaml up -d
+
+# Stop and remove the dev container.
+dev-down:
+    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+        {{engine}} compose -f compose.yaml -f compose.{{compose_engine}}.yaml down
+
+# Open a shell in the dev container.
+dev-shell: _require-dev-container
+    {{engine}} exec -it -w {{dev_dir}} {{dev_container}} bash
+
+# Recreate the container from a freshly built image.
+dev-rebuild: dev-down dev-up
+
+_require-dev-container:
+    @[ "$({{engine}} inspect -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
+
+# Your commands run on the host and reach the container through exec:
+# build: _require-dev-container
+#     {{engine}} exec -w {{dev_dir}} {{dev_container}} <command>

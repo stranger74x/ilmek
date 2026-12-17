@@ -1,0 +1,28 @@
+# Default universal LSP container for ilmek.
+# Extracted to ~/.config/ilmek/universal/Containerfile by `ilmek setup`.
+# Edit freely; `ilmek up` automatically rebuilds the image when this file
+# changes (tracked via the ilmek.recipe image label).
+#
+# Matches the default ~/.config/ilmek/definitions.toml:
+#   yaml-language-server, bash-language-server (+ shellcheck),
+#   vscode-json-language-server, taplo.
+#
+# Optional extras you can add to `npm install -g` below (and to definitions.toml):
+#   dockerfile-language-server-nodejs
+#   @microsoft/compose-language-service
+
+FROM docker.io/library/node:22-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    shellcheck \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g \
+    yaml-language-server \
+    bash-language-server \
+    vscode-langservers-extracted \
+    @taplo/cli \
+    && npm cache clean --force
+
+ENV HOME=/tmp
+CMD ["sleep", "infinity"]

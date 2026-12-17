@@ -1,0 +1,2 @@
+packages = ["clang", "clangd", "clang-format", "cmake", "ninja-build", "pkg-config"]
+lsps = ["clangd"]

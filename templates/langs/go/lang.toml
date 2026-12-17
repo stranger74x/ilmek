@@ -1,0 +1,2 @@
+packages = ["gcc", "libc6-dev"]
+lsps = ["gopls", "golangci-lint-langserver"]

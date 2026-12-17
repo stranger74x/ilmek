@@ -1,0 +1,45 @@
+NAME             := $(notdir $(CURDIR))
+CONTAINER_ENGINE ?= podman
+
+DEV_CONTAINER := $(NAME)-dev
+DEV_IMAGE     := localhost/$(NAME)-dev:local
+DEV_DIR       := /workspaces/$(NAME)
+EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
+# compose reads its names from here: compose.yaml + compose.podman.yaml or compose.docker.yaml
+COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
+                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
+
+.PHONY: dev-build dev-up dev-down dev-shell dev-rebuild require-dev-container
+
+# rebuilds only when dev/Containerfile changed (its hash is kept as an image label),
+# shows the build output only on failure, removes the replaced image by id.
+# If the Containerfile COPYs files: hash them too (find dev -type f | sort | xargs sha256sum | sha256sum).
+dev-build: ## build the dev image if dev/Containerfile changed
+	@want=$$(sha256sum dev/Containerfile | cut -c1-16); \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
+	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	echo "building $(DEV_IMAGE)"; \
+	if ! $(CONTAINER_ENGINE) build --label dev.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE)); \
+	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
+	echo "built $(DEV_IMAGE)"
+
+dev-up: dev-build ## build the image if needed, start the dev container
+	$(COMPOSE) up -d
+
+dev-down: ## stop and remove the dev container
+	$(COMPOSE) down
+
+dev-shell: require-dev-container ## open a shell in the dev container
+	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
+
+dev-rebuild: dev-down dev-up ## recreate the container from a freshly built image
+
+require-dev-container:
+	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+
+# your commands run on the host and reach the container through $(EXEC):
+# build: require-dev-container ## build the project
+# 	$(EXEC) <command>
