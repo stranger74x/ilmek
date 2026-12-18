@@ -78,6 +78,88 @@ func (e Engine) IsRunning(containerName string) bool {
 	return err == nil
 }
 
+// Version returns the first line of `<engine> --version`.
+func (e Engine) Version() (string, error) {
+	out, err := exec.Command(e.Bin, "--version").Output() //nolint:gosec // G204: running the user's own container engine
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return "", m
+		}
+		return "", fmt.Errorf("%s --version: %w", e.Bin, wrapStderr(err))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, ">>>>") {
+			return line, nil
+		}
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ComposeVersion returns the first line of `<compose> version`.
+func (e Engine) ComposeVersion() (string, error) {
+	argv := append(e.composeBin(), "version")
+	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // G204: running the user's own compose tool
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return "", m
+		}
+		return "", fmt.Errorf("%s version: %w", strings.Join(e.composeBin(), " "), wrapStderr(err))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, ">>>>") {
+			return line, nil
+		}
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ImageLabel returns the value of labelKey on local image, or "" if absent.
+func (e Engine) ImageLabel(image, labelKey string) (string, error) {
+	labelFmt := fmt.Sprintf("{{index .Config.Labels %q}}", labelKey)
+	out, err := exec.Command(e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return "", m
+		}
+		return "", err
+	}
+	val := strings.TrimSpace(string(out))
+	if val == "<no value>" {
+		return "", nil
+	}
+	return val, nil
+}
+
+// HasBinaries checks which of bins are executable on PATH inside a running
+// container in a single exec call.
+func (e Engine) HasBinaries(containerName string, bins []string) (map[string]bool, error) {
+	found := make(map[string]bool, len(bins))
+	if len(bins) == 0 {
+		return found, nil
+	}
+	argv := []string{
+		"exec", containerName, "sh", "-c",
+		`for b in "$@"; do command -v "$b" >/dev/null 2>&1 && printf '%s\n' "$b"; done`,
+		"_",
+	}
+	argv = append(argv, bins...)
+	out, err := exec.Command(e.Bin, argv...).Output() //nolint:gosec // G204: bins passed as positional args, not interpolated
+	if err != nil {
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return nil, m
+		}
+		return nil, fmt.Errorf("%s exec %s: %w", e.Bin, containerName, wrapStderr(err))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if b := strings.TrimSpace(line); b != "" {
+			found[b] = true
+		}
+	}
+	return found, nil
+}
+
 // EnsureImage builds image from containerfile (using its parent directory as
 // build context) if no local image with labelKey=<sha256[:16]> exists yet.
 // Build output is shown only on failure, and a replaced image is removed by ID.

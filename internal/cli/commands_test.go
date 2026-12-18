@@ -86,6 +86,7 @@ func TestSubcommandHelpExitsZeroOnStdout(t *testing.T) {
 		{"up", "--help"},
 		{"down", "-h"},
 		{"status", "--help"},
+		{"doctor", "--help"},
 		{"run", "--help"},
 		{"clean", "--help"},
 		{"version", "-h"},

@@ -1,5 +1,5 @@
 // Package cli implements ilmek's own command surface (setup, init, sync,
-// up, down, status, run, clean, version) - everything that happens when
+// up, down, status, doctor, run, clean, version) - everything that happens when
 // the binary is invoked as "ilmek" rather than under one of its
 // symlinked LSP names. On purpose this package never automatically starts
 // or stops project-specific containers: only the universal environment
@@ -51,6 +51,8 @@ func Run(args []string) int {
 		err = cmdDown(rest)
 	case "status":
 		err = cmdStatus(rest)
+	case "doctor":
+		err = cmdDoctor(rest)
 	case "run":
 		err = cmdRun(rest) // on success this never returns (execve)
 	case "clean":
@@ -105,6 +107,8 @@ Usage:
                                       show the universal container, the project's own
                                       routes and formatters (or why they cannot be read);
                                       --all adds the universal ones
+  ilmek doctor  [--project DIR]       check engine, compose, config, shims, universal image,
+                                      and whether routed binaries exist in running containers
   ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
   ilmek clean                         remove the cache of out-of-project files
                                       (/tmp/ilmek-cache) - the only state ilmek keeps

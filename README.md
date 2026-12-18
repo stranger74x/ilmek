@@ -33,7 +33,7 @@ it's invoked under (BusyBox-style argv[0] dispatch), and carries the small
 in-container agent embedded inside it:
 
 - Invoked as **`ilmek`**: the management commands (`setup`, `init`, `sync`,
-  `up`, `down`, `status`, `run`, `clean`, `version`, `format-lsp`).
+  `up`, `down`, `status`, `doctor`, `run`, `clean`, `version`, `format-lsp`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`): **shim mode** — resolves routing for that name,
   starts the real language server inside the target container via
@@ -122,6 +122,7 @@ Project-specific dev container (from `~/.config/ilmek/templates/`):
 cd ~/projects/myapp
 ilmek init go                # scaffold compose, Containerfile, Makefile/justfile, .ilmek.toml + sync shims
 make dev-up                  # or: just dev-up
+ilmek doctor                 # verify engine, compose, shims, and in-container LSP binaries
 ilmek run editor
 ```
 
