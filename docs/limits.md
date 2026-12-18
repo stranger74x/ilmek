@@ -1,5 +1,9 @@
 # Not done / deliberately left out
 
+- **No editor plugins or GUI extension host — by design.** ilmek speaks only
+  plain LSP (and optional `format-lsp`) so any editor works without plugins or
+  sidebar clutter. If you want VS Code-style in-container extensions (GUI test
+  runners, panel widgets, remote extension hosts), use Dev Containers instead.
 - **Windows and macOS hosts are experimental** (containers are always Linux,
   `amd64` or `arm64`; Windows containers are out of scope). Both host targets
   cross-compile and pass unit/flavor tests, but real-container behavior on
@@ -21,7 +25,7 @@
 - No env-var expansion in `definitions.toml`/`.ilmek.toml` beyond
   what is documented in [Configuration](configuration.md).
 - Docker support exists in the code path (`oci_engine = "docker"`) and
-  has a template (`init --engine docker`), but has only actually been tested
+  has a template (`setup --engine docker`), but has only actually been tested
   with podman.
 - The `Content-Type` header is dropped when a message is re-framed (only
   `Content-Length` is written); in practice no implementation sends

@@ -10,6 +10,22 @@ editor-specific plugin. Works with any LSP-capable editor (Helix, Neovim,
 Emacs, Zed, VS Code, etc.) on Linux, with experimental Windows and macOS host
 support (containers are always Linux, `amd64` or `arm64`).
 
+## Philosophy (and when not to use ilmek)
+
+ilmek is built for a **lean host editor + CLI workflow**:
+
+- **Good fit:** you want a fast, uncluttered editor on the host talking plain
+  LSP (plus optional `format-lsp`) to lightweight containers built from plain
+  `Containerfile` and `compose.yaml` files. Builds, tests, git, debugging, and
+  automation stay in your shell where you already know the commands and have
+  full scripting power—no proprietary wrapper, no headless IDE server inside the
+  container, and instant startup.
+- **Not the right tool if:** you rely on editor-specific GUI extensions running
+  inside the container (VS Code sidebar panels, GUI test explorers, integrated
+  debug UIs, or remote extension hosts). Because ilmek uses zero editor plugins
+  and speaks only standard LSP, it deliberately does not provide those features;
+  Dev Containers / VS Code Remote is the better fit for that workflow.
+
 ## How it works
 
 One binary behaves as two different things on the host depending on the name
