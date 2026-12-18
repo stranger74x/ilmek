@@ -126,6 +126,15 @@ ilmek doctor                 # verify engine, compose, shims, and in-container L
 ilmek run editor
 ```
 
+Upgrading defaults or templates selectively (`setup` and `init` never overwrite
+existing files):
+
+```sh
+ilmek setup --diff                 # unified diff against the binary's defaults
+ilmek setup --tool "nvim -d"       # merge differing files interactively (or set ILMEK_DIFF_TOOL)
+ilmek init --diff go               # diff this project against your ~/.config/ilmek/templates/
+```
+
 `run` execs straight into the editor process (not fork/wait) - no
 ilmek process is left behind, nothing to leak. Only the editor's own
 PATH gets `~/.config/ilmek/shims` prepended; your host PATH is never

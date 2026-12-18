@@ -61,6 +61,25 @@ loudly if the directory's name does not fit. `{name}` is optional (a plain
 matching `ILMEK_PROJECT_NAME` env var (see `universal-compose.yaml`'s comments)
 so the compose file's own bind-mount target can use the exact same value.
 
+## Updating config and templates selectively (`--diff` / `--tool`)
+
+Neither `ilmek setup` nor `ilmek init` ever overwrites existing files. When a
+newer version of ilmek ships updated defaults—or when you refine your own
+`~/.config/ilmek/templates/` and want to compare an existing project against
+them—pass `--diff` (or `--tool <cmd>` / `ILMEK_DIFF_TOOL`):
+
+- `ilmek setup --diff` renders the binary's embedded defaults into a temporary
+  directory and prints a unified diff against `~/.config/ilmek/` (use
+  `--engine docker` or `--engine podman` to compare against the other engine's
+  defaults).
+- `ilmek init --diff [LANG...]` renders what `ilmek init [LANG...]` would write
+  from your current `~/.config/ilmek/templates/` and diffs it against the
+  project directory.
+- Passing `--tool <cmd>` (for example `--tool "nvim -d"` or `--tool vimdiff`)
+  or setting `ILMEK_DIFF_TOOL` launches that tool interactively as
+  `<cmd> <your-file> <temp-reference>` for each differing file, then removes
+  the temporary directory when done.
+
 ## The universal container, and `.git` read-only
 
 By default, `ilmek up` builds `localhost/ilmek-universal:local` from
