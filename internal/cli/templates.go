@@ -2,7 +2,7 @@ package cli
 
 import "runtime"
 
-// rootConfig is the config.toml that init writes for engine ("podman" or "docker").
+// rootConfig is the config.toml that setup writes for engine ("podman" or "docker").
 func rootConfig(engine string) string {
 	return "# ilmek root config - ~/.config/ilmek/config.toml\n\noci_engine = \"" + engine + "\"\n"
 }
@@ -54,7 +54,7 @@ lsps = [
 # any form, to override an entry for that project only.
 `
 
-// universalCompose is the universal-compose.yaml that init writes for engine
+// universalCompose is the universal-compose.yaml that setup writes for engine
 // ("podman" or "docker") on the current host OS.
 func universalCompose(engine string) string {
 	return universalComposeForOS(engine, runtime.GOOS)

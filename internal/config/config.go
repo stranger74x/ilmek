@@ -502,7 +502,7 @@ func Resolve(projectRoot string) (map[string]Route, error) {
 
 // AllKnownBinaryNames returns, sorted, every LSP binary name mentioned in
 // the universal table and (if projectRoot is not empty) a project table -
-// what `init`/`sync` need to know to create the shims.
+// what `setup`/`init`/`sync` need to know to create the shims.
 func AllKnownBinaryNames(projectRoot string) ([]string, error) {
 	routes, err := ResolveSourced(projectRoot)
 	if err != nil {

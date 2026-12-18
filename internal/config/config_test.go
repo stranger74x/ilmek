@@ -287,7 +287,7 @@ func TestAllKnownBinaryNamesIsSortedAndMergesBothTables(t *testing.T) {
 	if err != nil || strings.Join(got, ",") != "clangd,gopls,zls" {
 		t.Errorf("with a project: %v, %v", got, err)
 	}
-	got, err = AllKnownBinaryNames("") // `init`: no project yet
+	got, err = AllKnownBinaryNames("") // `setup`: no project yet
 	if err != nil || strings.Join(got, ",") != "gopls,zls" {
 		t.Errorf("without a project: %v, %v", got, err)
 	}
