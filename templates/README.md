@@ -39,3 +39,17 @@ ilmek run hx .               # start your editor
 
 To add your own language preset, create `~/.config/ilmek/templates/langs/<name>/`
 with a `lang.toml` and `Containerfile.snippet`, then run `ilmek init <name>`.
+
+## Updating templates selectively (`--diff` / `--tool`)
+
+`ilmek setup` and `ilmek init` never overwrite existing files. To see what
+changed in newer binary defaults—or to compare a project against your current
+`~/.config/ilmek/templates/`—use `--diff` (or `--tool <cmd>` / `ILMEK_DIFF_TOOL`
+to merge interactively):
+
+```sh
+ilmek setup --diff                       # unified diff vs binary defaults
+ilmek setup --tool "nvim -d"             # merge differing files interactively
+ilmek init --diff go python              # diff project vs your current templates
+ilmek init --tool vimdiff go python      # merge selectively into this project
+```

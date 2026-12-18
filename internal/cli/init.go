@@ -16,23 +16,28 @@ import (
 	"github.com/stranger74x/ilmek/templates"
 )
 
-// extractEmbeddedTemplates writes the default universal Containerfile and
-// project/language templates from the embedded FS into configDir, never
-// overwriting files that already exist.
-func extractEmbeddedTemplates(configDir string) error {
-	return fs.WalkDir(templates.FS, ".", func(path string, d fs.DirEntry, err error) error {
+// setupReferenceFiles returns the complete map of relative paths (slash-separated)
+// to default contents that `ilmek setup` writes into ~/.config/ilmek/.
+func setupReferenceFiles(engine string) (map[string]string, error) {
+	files := map[string]string{
+		"config.toml":                rootConfig(engine),
+		"definitions.toml":           defaultDefinitions,
+		"universal-compose.yaml":     universalCompose(engine),
+		"universal-compose.git.yaml": universalComposeGit,
+	}
+	err := fs.WalkDir(templates.FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || path == "." {
 			return nil
 		}
-		var dest string
+		var rel string
 		switch {
 		case strings.HasPrefix(path, "universal/"):
-			dest = filepath.Join(configDir, filepath.FromSlash(path))
+			rel = path
 		case strings.HasPrefix(path, "project/"), strings.HasPrefix(path, "langs/"):
-			dest = filepath.Join(configDir, "templates", filepath.FromSlash(path))
+			rel = "templates/" + path
 		default:
 			return nil
 		}
@@ -40,11 +45,33 @@ func extractEmbeddedTemplates(configDir string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: template directories hold non-secret config templates
+		files[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// writeSetupFiles writes all reference files into configDir, never overwriting
+// files that already exist.
+func writeSetupFiles(configDir string, files map[string]string) error {
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		dest := filepath.Join(configDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: config/template directories hold non-secret files
 			return err
 		}
-		return writeIfMissing(dest, string(data))
-	})
+		if err := writeIfMissing(dest, files[rel]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type langPreset struct {
@@ -119,10 +146,93 @@ func listAvailableLangs(langsDir string) []string {
 	return out
 }
 
+func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[string]string, error) {
+	seenLang := map[string]bool{}
+	seenPkg := map[string]bool{}
+	seenLSP := map[string]bool{}
+	var packages []string
+	var lsps []string
+	var snippets []string
+
+	for _, lang := range langs {
+		if seenLang[lang] {
+			continue
+		}
+		seenLang[lang] = true
+		preset, err := loadLangPreset(langsDir, lang)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range preset.packages {
+			if p != "" && !seenPkg[p] {
+				seenPkg[p] = true
+				packages = append(packages, p)
+			}
+		}
+		for _, l := range preset.lsps {
+			if l != "" && !seenLSP[l] {
+				seenLSP[l] = true
+				lsps = append(lsps, l)
+			}
+		}
+		if preset.snippet != "" {
+			snippets = append(snippets, preset.snippet)
+		}
+	}
+	sort.Strings(packages)
+
+	pkgSub := ""
+	if len(packages) > 0 {
+		pkgSub = " " + strings.Join(packages, " ")
+	}
+	snippetSub := "# Add your toolchain and language servers here.\n"
+	if len(snippets) > 0 {
+		snippetSub = strings.Join(snippets, "\n\n") + "\n"
+	}
+	var lspSub strings.Builder
+	if len(lsps) == 0 {
+		lspSub.WriteString("  # \"gopls\",\n  # \"clangd\",\n")
+	} else {
+		for _, l := range lsps {
+			fmt.Fprintf(&lspSub, "  %q,\n", l)
+		}
+	}
+
+	rendered := map[string]string{}
+	err := filepath.WalkDir(projTmplDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(projTmplDir, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // G304: reading user's own project template from config dir
+		if err != nil {
+			return err
+		}
+		content := string(data)
+		content = strings.ReplaceAll(content, "{{PACKAGES}}", pkgSub)
+		content = strings.ReplaceAll(content, "{{SNIPPETS}}", snippetSub)
+		content = strings.ReplaceAll(content, "{{LSPS}}", lspSub.String())
+		rendered[filepath.ToSlash(rel)] = content
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rendered, nil
+}
+
 func cmdInit(args []string) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	dirFlag := f.String("project", "", "")
+	diffFlag := f.Bool("diff", false, "")
+	toolFlag := f.String("tool", "", "")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp
@@ -167,95 +277,40 @@ func cmdInit(args []string) error {
 		return err
 	}
 
-	seenLang := map[string]bool{}
-	seenPkg := map[string]bool{}
-	seenLSP := map[string]bool{}
-	var packages []string
-	var lsps []string
-	var snippets []string
-
-	for _, lang := range f.Args() {
-		if seenLang[lang] {
-			continue
-		}
-		seenLang[lang] = true
-		preset, err := loadLangPreset(langsDir, lang)
-		if err != nil {
-			return err
-		}
-		for _, p := range preset.packages {
-			if p != "" && !seenPkg[p] {
-				seenPkg[p] = true
-				packages = append(packages, p)
-			}
-		}
-		for _, l := range preset.lsps {
-			if l != "" && !seenLSP[l] {
-				seenLSP[l] = true
-				lsps = append(lsps, l)
-			}
-		}
-		if preset.snippet != "" {
-			snippets = append(snippets, preset.snippet)
-		}
-	}
-	sort.Strings(packages)
-
-	pkgSub := ""
-	if len(packages) > 0 {
-		pkgSub = " " + strings.Join(packages, " ")
-	}
-	snippetSub := "# Add your toolchain and language servers here.\n"
-	if len(snippets) > 0 {
-		snippetSub = strings.Join(snippets, "\n\n") + "\n"
-	}
-	var lspSub strings.Builder
-	if len(lsps) == 0 {
-		lspSub.WriteString("  # \"gopls\",\n  # \"clangd\",\n")
-	} else {
-		for _, l := range lsps {
-			fmt.Fprintf(&lspSub, "  %q,\n", l)
-		}
+	rendered, err := renderProjectTemplates(projTmplDir, langsDir, f.Args())
+	if err != nil {
+		return err
 	}
 
-	err = filepath.WalkDir(projTmplDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	if *diffFlag || *toolFlag != "" {
+		hint := "ilmek init"
+		if len(f.Args()) > 0 {
+			hint += " " + strings.Join(f.Args(), " ")
 		}
-		if d.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(projTmplDir, path)
-		if err != nil {
-			return err
-		}
-		dest := filepath.Join(targetDir, rel)
+		return diffReferenceFiles(targetDir, rendered, *toolFlag, hint)
+	}
+
+	rels := make([]string, 0, len(rendered))
+	for rel := range rendered {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+
+	for _, rel := range rels {
+		dest := filepath.Join(targetDir, filepath.FromSlash(rel))
 		if _, err := os.Lstat(dest); err == nil {
 			fmt.Printf("skipped %s (already exists)\n", rel)
-			return nil
+			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		data, err := os.ReadFile(path) //nolint:gosec // G304: reading user's own project template from config dir
-		if err != nil {
-			return err
-		}
-		content := string(data)
-		content = strings.ReplaceAll(content, "{{PACKAGES}}", pkgSub)
-		content = strings.ReplaceAll(content, "{{SNIPPETS}}", snippetSub)
-		content = strings.ReplaceAll(content, "{{LSPS}}", lspSub.String())
-
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: creating project template subdirs (e.g. dev/)
 			return err
 		}
-		if err := os.WriteFile(dest, []byte(content), 0o644); err != nil { //nolint:gosec // G306: writing project files
+		if err := os.WriteFile(dest, []byte(rendered[rel]), 0o644); err != nil { //nolint:gosec // G306: writing project files
 			return err
 		}
 		fmt.Printf("wrote %s\n", rel)
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 
 	names, err := config.AllKnownBinaryNames(targetDir)

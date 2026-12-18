@@ -91,9 +91,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `ilmek - transparent container-exec LSP bridge
 
 Usage:
-  ilmek setup   [--engine podman|docker]
+  ilmek setup   [--engine podman|docker] [--diff] [--tool CMD]
                                       create ~/.config/ilmek, default config, templates and shims
-  ilmek init    [--project DIR] [LANG...]
+                                      (--diff compares against binary defaults; --tool launches a diff/merge tool)
+  ilmek init    [--project DIR] [--diff] [--tool CMD] [LANG...]
                                       initialize a project from ~/.config/ilmek/templates
                                       and sync shims (e.g. "ilmek init go python")
   ilmek sync    [--project DIR]       create any shim missing for the declared LSPs
@@ -211,51 +212,47 @@ func cmdSetup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // errors are reported once, by Run
 	engineFlag := fs.String("engine", "", "")
+	diffFlag := fs.Bool("diff", false, "")
+	toolFlag := fs.String("tool", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("setup: %w (see `ilmek help`)", err)
 	}
 	if err := noArgs("setup", fs.Args()); err != nil {
 		return err
 	}
-	engine, err := setupEngine(*engineFlag)
-	if err != nil {
-		return err
+	isDiff := *diffFlag || *toolFlag != ""
+	var engine string
+	var err error
+	if isDiff && *engineFlag != "" {
+		if *engineFlag != "podman" && *engineFlag != "docker" {
+			return fmt.Errorf("setup: --engine must be podman or docker, not %q", *engineFlag)
+		}
+		engine = *engineFlag
+	} else {
+		engine, err = setupEngine(*engineFlag)
+		if err != nil {
+			return err
+		}
 	}
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
+	refFiles, err := setupReferenceFiles(engine)
+	if err != nil {
+		return err
+	}
+	if isDiff {
+		if err := requireSetup(); err != nil {
+			return err
+		}
+		return diffReferenceFiles(dir, refFiles, *toolFlag, "ilmek setup")
+	}
+
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the config directory holds routes and shims, nothing secret; 755 as for any config directory
 		return err
 	}
-
-	rootPath, err := config.RootConfigPath()
-	if err != nil {
-		return err
-	}
-	defsPath, err := config.DefinitionsPath()
-	if err != nil {
-		return err
-	}
-	composePath, err := config.UniversalComposePath()
-	if err != nil {
-		return err
-	}
-	gitComposePath, err := config.UniversalGitComposePath()
-	if err != nil {
-		return err
-	}
-	for _, f := range []struct{ path, content string }{
-		{rootPath, rootConfig(engine)},
-		{defsPath, defaultDefinitions},
-		{composePath, universalCompose(engine)},
-		{gitComposePath, universalComposeGit},
-	} {
-		if err := writeIfMissing(f.path, f.content); err != nil {
-			return err
-		}
-	}
-	if err := extractEmbeddedTemplates(dir); err != nil {
+	if err := writeSetupFiles(dir, refFiles); err != nil {
 		return err
 	}
 
