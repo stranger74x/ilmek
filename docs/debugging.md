@@ -1,7 +1,12 @@
-# Looking inside: `ILMEK_DEBUG`
+# Debugging: `ilmek doctor` and `ILMEK_DEBUG`
 
-When something behaves oddly - a jump lands on the wrong file, a server
-exits, a path looks wrong - start the editor with the switch on:
+Start with `ilmek doctor` to verify the common setup issues (engine, compose,
+config, shims, universal image, and whether routed LSP/formatter binaries
+actually exist on `PATH` inside running containers).
+
+When everything is running but something behaves oddly - a jump lands on the
+wrong file, a server exits, a path looks wrong - start the editor with the
+switch on:
 
 ```sh
 ILMEK_DEBUG=1 ilmek run hx

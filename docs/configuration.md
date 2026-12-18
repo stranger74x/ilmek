@@ -7,10 +7,15 @@ What ilmek reads, and what it checks. Which project a file belongs to is in
 
 ```
 ~/.config/ilmek/
-  config.toml              # oci_engine = "podman" (or "docker")
-  definitions.toml         # universal LSP routing table
-  universal-compose.yaml   # compose definition for the universal environment
+  config.toml                 # oci_engine = "podman" (or "docker")
+  definitions.toml            # universal LSP routing table
+  universal-compose.yaml      # compose definition for the universal environment
   universal-compose.git.yaml  # adds .git read-only, when the project has one
+  universal/
+    Containerfile             # auto-built into localhost/ilmek-universal:local on `ilmek up`
+  templates/
+    project/                  # baseline project files copied by `ilmek init`
+    langs/                    # language presets composed by `ilmek init <lang...>`
   shims/
     clangd -> ../../../local/bin/ilmek   (or wherever you installed it)
     gopls  -> ...
@@ -57,6 +62,12 @@ matching `ILMEK_PROJECT_NAME` env var (see `universal-compose.yaml`'s comments)
 so the compose file's own bind-mount target can use the exact same value.
 
 ## The universal container, and `.git` read-only
+
+By default, `ilmek up` builds `localhost/ilmek-universal:local` from
+`~/.config/ilmek/universal/Containerfile` whenever that file changes (tracked
+by the `ilmek.recipe` image label). If you delete `universal/Containerfile` or
+point `universal-compose.yaml` at your own prebuilt image, auto-build is
+skipped.
 
 The universal container mounts the project read-write, so the tools you add to
 it can write what they need (formatters, generators, caches). Only the
