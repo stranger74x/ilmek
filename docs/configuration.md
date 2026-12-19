@@ -7,15 +7,17 @@ What ilmek reads, and what it checks. Which project a file belongs to is in
 
 ```
 ~/.config/ilmek/
-  config.toml                 # oci_engine = "podman" (or "docker")
+  config.toml                 # config_version + oci_engine = "podman" (or "docker")
   definitions.toml            # universal LSP routing table
   universal-compose.yaml      # compose definition for the universal environment
   universal-compose.git.yaml  # adds .git read-only, when the project has one
   universal/
     Containerfile             # auto-built into localhost/ilmek-universal:local on `ilmek up`
   templates/
-    project/                  # baseline project files copied by `ilmek init`
-    langs/                    # language presets composed by `ilmek init <lang...>`
+    default/                  # default template used by `ilmek init` (add more folders for `-t <name>`)
+      template.toml           # optional description and post-init `next` hint
+      project/                # baseline project files copied by `ilmek init`
+      langs/                  # language presets composed by `ilmek init <lang...>`
   shims/
     clangd -> ../../../local/bin/ilmek   (or wherever you installed it)
     gopls  -> ...
@@ -72,8 +74,8 @@ them—pass `--diff` (or `--tool <cmd>` / `ILMEK_DIFF_TOOL`):
   directory and prints a unified diff against `~/.config/ilmek/` (use
   `--engine docker` or `--engine podman` to compare against the other engine's
   defaults).
-- `ilmek init --diff [LANG...]` renders what `ilmek init [LANG...]` would write
-  from your current `~/.config/ilmek/templates/` and diffs it against the
+- `ilmek init --diff [-t NAME] [LANG...]` renders what `ilmek init` would write
+  from your current `~/.config/ilmek/templates/<NAME>/` and diffs it against the
   project directory.
 - Passing `--tool <cmd>` (for example `--tool "nvim -d"` or `--tool vimdiff`)
   or setting `ILMEK_DIFF_TOOL` launches that tool interactively as

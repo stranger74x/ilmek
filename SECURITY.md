@@ -106,7 +106,7 @@ above. For a project's own container (its `compose.yaml`):
    `.git/config` can point `core.hooksPath` somewhere else). Only list files
    that exist: a mount of a missing path fails to start, or the engine creates
    it empty in your project. This repository's own `compose.yaml` and
-   [templates/project/](templates/README.md) show the pattern: they
+   [templates/default/project/](templates/README.md) show the pattern: they
    protect their compose files, Containerfile, `Makefile`, `justfile`, `.ilmek.toml`, and
    the whole `.git`.
 4. **Read the `.ilmek.toml` of a repository you did not write** before
