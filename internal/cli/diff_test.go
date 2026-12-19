@@ -74,9 +74,9 @@ func TestInitDiffUsesCurrentUserTemplates(t *testing.T) {
 		t.Fatalf("init --diff clean: code %d, out %q, err %q", code, out, errOut)
 	}
 
-	// Edit the user's Makefile template in ~/.config/ilmek/templates/project/
+	// Edit the user's Makefile template in ~/.config/ilmek/templates/default/project/
 	// and delete justfile from the project.
-	tmplMakefile := filepath.Join(cfg, "ilmek", "templates", "project", "Makefile")
+	tmplMakefile := filepath.Join(cfg, "ilmek", "templates", "default", "project", "Makefile")
 	f, err := os.OpenFile(tmplMakefile, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)

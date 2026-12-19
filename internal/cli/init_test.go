@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,24 +18,25 @@ func TestSetupExtractsUniversalAndProjectTemplatesWithoutOverwriting(t *testing.
 
 	mustExist := []string{
 		"universal/Containerfile",
-		"templates/project/compose.yaml",
-		"templates/project/compose.podman.yaml",
-		"templates/project/compose.docker.yaml",
-		"templates/project/Makefile",
-		"templates/project/justfile",
-		"templates/project/.ilmek.toml",
-		"templates/project/dev/Containerfile",
-		"templates/langs/go/lang.toml",
-		"templates/langs/go/Containerfile.snippet",
-		"templates/langs/python/lang.toml",
-		"templates/langs/rust/lang.toml",
-		"templates/langs/ts/lang.toml",
-		"templates/langs/cpp/lang.toml",
-		"templates/langs/zig/lang.toml",
-		"templates/langs/lua/lang.toml",
-		"templates/langs/java/lang.toml",
-		"templates/langs/ruby/lang.toml",
-		"templates/langs/csharp/lang.toml",
+		"templates/default/template.toml",
+		"templates/default/project/compose.yaml",
+		"templates/default/project/compose.podman.yaml",
+		"templates/default/project/compose.docker.yaml",
+		"templates/default/project/Makefile",
+		"templates/default/project/justfile",
+		"templates/default/project/.ilmek.toml",
+		"templates/default/project/dev/Containerfile",
+		"templates/default/langs/go/lang.toml",
+		"templates/default/langs/go/Containerfile.snippet",
+		"templates/default/langs/python/lang.toml",
+		"templates/default/langs/rust/lang.toml",
+		"templates/default/langs/ts/lang.toml",
+		"templates/default/langs/cpp/lang.toml",
+		"templates/default/langs/zig/lang.toml",
+		"templates/default/langs/lua/lang.toml",
+		"templates/default/langs/java/lang.toml",
+		"templates/default/langs/ruby/lang.toml",
+		"templates/default/langs/csharp/lang.toml",
 	}
 	for _, rel := range mustExist {
 		p := filepath.Join(cfg, "ilmek", filepath.FromSlash(rel))
@@ -44,7 +46,7 @@ func TestSetupExtractsUniversalAndProjectTemplatesWithoutOverwriting(t *testing.
 	}
 
 	// Every shipped language preset must parse cleanly and declare at least one LSP.
-	langsDir := filepath.Join(cfg, "ilmek", "templates", "langs")
+	langsDir := filepath.Join(cfg, "ilmek", "templates", "default", "langs")
 	for _, lang := range listAvailableLangs(langsDir) {
 		preset, err := loadLangPreset(langsDir, lang)
 		if err != nil {
@@ -54,7 +56,7 @@ func TestSetupExtractsUniversalAndProjectTemplatesWithoutOverwriting(t *testing.
 		if len(preset.lsps) == 0 {
 			t.Errorf("preset %q declares no lsps", lang)
 		}
-		if preset.snippet == "" {
+		if preset.snippets["containerfile"] == "" {
 			t.Errorf("preset %q has an empty Containerfile.snippet", lang)
 		}
 	}
@@ -114,7 +116,7 @@ func TestInitComposesMultipleLanguagesAndSyncsShims(t *testing.T) {
 			t.Errorf("Containerfile lacks %q:\n%s", want, cf)
 		}
 	}
-	if strings.Contains(cf, "{{PACKAGES}}") || strings.Contains(cf, "{{SNIPPETS}}") {
+	if strings.Contains(cf, "{{PACKAGES}}") || strings.Contains(cf, "{{SNIPPET:") {
 		t.Errorf("unreplaced placeholder left in Containerfile:\n%s", cf)
 	}
 
@@ -172,8 +174,11 @@ func TestInitWithoutLanguagesCreatesSkeletonAndNeverOverwrites(t *testing.T) {
 	if !strings.Contains(cf, "ca-certificates curl git \\") {
 		t.Errorf("expected clean base apt line with no extra packages:\n%s", cf)
 	}
-	if !strings.Contains(cf, "# Add your toolchain and language servers here.") {
+	if !strings.Contains(cf, "# Toolchain and language servers") {
 		t.Errorf("expected skeleton comment in Containerfile:\n%s", cf)
+	}
+	if strings.Contains(cf, "{{SNIPPET:") {
+		t.Errorf("unreplaced snippet placeholder left in Containerfile:\n%s", cf)
 	}
 }
 
@@ -285,5 +290,167 @@ esac
 	if count("build --label ilmek.recipe=") != 2 {
 		data, _ := os.ReadFile(calls)
 		t.Fatalf("expected custom image to skip auto-build:\n%s", data)
+	}
+}
+
+func TestInitCustomTemplateNamedSnippetsIndentationAndList(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	// Build a custom template ~/.config/ilmek/templates/ci/ with no Containerfile,
+	// custom list key (tools), indented multiline snippet (volumes), and custom next hint.
+	ciDir := filepath.Join(cfg, "ilmek", "templates", "ci")
+	for _, sub := range []string{"project", filepath.Join("langs", "go")} {
+		if err := os.MkdirAll(filepath.Join(ciDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(ciDir, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("template.toml", "description = \"Prebuilt CI image workflow\"\nnext = \"docker compose up -d\"\n")
+	write("project/compose.yaml", "services:\n  dev:\n    image: registry.example/dev:latest\n    volumes:\n      - .:/workspaces/app\n      {{SNIPPET:volumes}}\n      {{SNIPPET:extra}}\n")
+	write("project/.ilmek.toml", "[{name}-dev]\nmount = \"/workspaces/{name}\"\nlsps = [\n{{LSPS}}]\n")
+	write("project/tools.txt", "tools:{{TOOLS}}\n")
+	write("langs/go/lang.toml", "lsps = [\"gopls\"]\ntools = [\"dlv\", \"air\"]\n")
+	write("langs/go/volumes.snippet", "- go-mod:/tmp/gomod\n- go-build:/tmp/gocache\n")
+
+	// --list shows both default and ci with descriptions and langs.
+	code, out, errOut := runCLI(t, "init", "--list")
+	if code != 0 {
+		t.Fatalf("init --list: code %d: %s", code, errOut)
+	}
+	for _, want := range []string{"default —", "ci — Prebuilt CI image workflow", "langs: go"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("init --list output lacks %q:\n%s", want, out)
+		}
+	}
+
+	// -t ci scaffolds using the custom template, preserves indentation, omits empty snippets,
+	// and prints the custom next hint.
+	proj := t.TempDir()
+	code, out, errOut = runCLI(t, "init", "-t", "ci", "--project", proj, "go")
+	if code != 0 {
+		t.Fatalf("init -t ci go: code %d: %s", code, errOut)
+	}
+	if strings.Contains(errOut, "langs/") {
+		t.Errorf("unexpected template warning in stderr:\n%s", errOut)
+	}
+	if !strings.Contains(out, "next: docker compose up -d") || strings.Contains(out, "make dev-up") {
+		t.Errorf("expected custom next hint in output:\n%s", out)
+	}
+
+	composeBytes, err := os.ReadFile(filepath.Join(proj, "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCompose := "services:\n  dev:\n    image: registry.example/dev:latest\n    volumes:\n      - .:/workspaces/app\n      - go-mod:/tmp/gomod\n      - go-build:/tmp/gocache\n"
+	if string(composeBytes) != wantCompose {
+		t.Errorf("compose.yaml mismatch:\ngot:\n%s\nwant:\n%s", composeBytes, wantCompose)
+	}
+
+	toolsBytes, err := os.ReadFile(filepath.Join(proj, "tools.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(toolsBytes) != "tools: air dlv\n" {
+		t.Errorf("tools.txt = %q, want %q", toolsBytes, "tools: air dlv\n")
+	}
+
+	// Unknown template lists available templates.
+	code, _, errOut = runCLI(t, "init", "--template", "missing", "--project", t.TempDir())
+	if code == 0 {
+		t.Fatal("init succeeded for unknown template")
+	}
+	for _, want := range []string{`unknown template "missing"`, "available:", "ci", "default"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr %q lacks %q", errOut, want)
+		}
+	}
+}
+
+func TestInitWarnsOnUnusedKeysAndSnippets(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	typoDir := filepath.Join(cfg, "ilmek", "templates", "default", "langs", "typo")
+	if err := os.MkdirAll(typoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(typoDir, "lang.toml"), []byte("packges = [\"gcc\"]\nlsps = [\"gopls\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(typoDir, "contianerfile.snippet"), []byte("RUN true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, errOut := runCLI(t, "init", "--project", t.TempDir(), "typo")
+	if code != 0 {
+		t.Fatalf("init typo: code %d: %s", code, errOut)
+	}
+	for _, want := range []string{
+		`langs/typo/lang.toml defines "packges"`,
+		"{{PACKGES}}",
+		"langs/typo/contianerfile.snippet",
+		"{{SNIPPET:contianerfile}}",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("expected warning containing %q in stderr:\n%s", want, errOut)
+		}
+	}
+}
+
+func TestInitEdgeCasesSnippetsVerbatimCRLFAndFileMode(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	// --list rejects incompatible flags.
+	if code, _, _ := runCLI(t, "init", "--list", "--diff"); code == 0 {
+		t.Fatal("init --list --diff should fail")
+	}
+
+	// Custom template with CRLF placeholder line, executable script, and a snippet
+	// containing a literal {{UPPER_TOKEN}} that must not be stripped.
+	edgeDir := filepath.Join(cfg, "ilmek", "templates", "edge")
+	for _, sub := range []string{"project", filepath.Join("langs", "demo")} {
+		if err := os.MkdirAll(filepath.Join(edgeDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(edgeDir, "project", "run.sh"), []byte("#!/bin/sh\r\n  {{SNIPPET:body}}\r\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(edgeDir, "langs", "demo", "body.snippet"), []byte("echo \"{{LITERAL_TOKEN}}\"\r\necho ok\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	proj := t.TempDir()
+	if code, _, errOut := runCLI(t, "init", "-t", "edge", "--project", proj, "demo"); code != 0 {
+		t.Fatalf("init -t edge demo: code %d: %s", code, errOut)
+	}
+
+	runPath := filepath.Join(proj, "run.sh")
+	got, err := os.ReadFile(runPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "  echo \"{{LITERAL_TOKEN}}\"\n  echo ok\n") {
+		t.Errorf("unexpected run.sh content:\n%q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(runPath); err != nil {
+			t.Fatal(err)
+		} else if fi.Mode().Perm()&0o111 == 0 {
+			t.Errorf("expected run.sh to preserve executable bit, got mode %o", fi.Mode().Perm())
+		}
 	}
 }

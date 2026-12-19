@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -36,7 +37,7 @@ func setupReferenceFiles(engine string) (map[string]string, error) {
 		switch {
 		case strings.HasPrefix(path, "universal/"):
 			rel = path
-		case strings.HasPrefix(path, "project/"), strings.HasPrefix(path, "langs/"):
+		case strings.HasPrefix(path, "default/"):
 			rel = "templates/" + path
 		default:
 			return nil
@@ -74,10 +75,41 @@ func writeSetupFiles(configDir string, files map[string]string) error {
 	return nil
 }
 
+type templateMeta struct {
+	description string
+	next        string
+}
+
+func loadTemplateMeta(tmplDir string) (templateMeta, error) {
+	path := filepath.Join(tmplDir, "template.toml")
+	doc, err := config.ParseFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return templateMeta{}, nil
+	}
+	if err != nil {
+		return templateMeta{}, fmt.Errorf("init: %s: %w", path, err)
+	}
+	if sections := doc.Sections(); len(sections) > 0 {
+		return templateMeta{}, fmt.Errorf("init: %s: unexpected section [%s]", path, sections[0])
+	}
+	for k := range doc[""] {
+		if k != "description" && k != "next" {
+			return templateMeta{}, fmt.Errorf("init: %s: unknown key %q (expected description, next)", path, k)
+		}
+	}
+	return templateMeta{
+		description: doc.GetDefault("", "description", ""),
+		next:        doc.GetDefault("", "next", ""),
+	}, nil
+}
+
 type langPreset struct {
-	packages []string
-	lsps     []string
-	snippet  string
+	name         string
+	lsps         []string
+	lists        map[string][]string // UPPER_KEY -> values
+	listOrigKeys map[string]string   // UPPER_KEY -> original key in lang.toml
+	snippets     map[string]string   // lowercase slot name -> trimmed content
+	snippetFiles map[string]string   // lowercase slot name -> original filename
 }
 
 func loadLangPreset(langsDir, name string) (langPreset, error) {
@@ -93,41 +125,75 @@ func loadLangPreset(langsDir, name string) (langPreset, error) {
 		return langPreset{}, fmt.Errorf("init: unknown language %q (no language presets found in %s; run `ilmek setup`)", name, langsDir)
 	}
 
-	var preset langPreset
-	tomlPath := filepath.Join(dir, "lang.toml")
-	doc, err := config.ParseFile(tomlPath)
-	if err != nil {
-		return langPreset{}, fmt.Errorf("init: %s: %w", tomlPath, err)
-	}
-	if sections := doc.Sections(); len(sections) > 0 {
-		return langPreset{}, fmt.Errorf("init: %s: unexpected section [%s]", tomlPath, sections[0])
-	}
-	for k := range doc[""] {
-		if k != "packages" && k != "lsps" {
-			return langPreset{}, fmt.Errorf("init: %s: unknown key %q (expected packages, lsps)", tomlPath, k)
-		}
-	}
-	if raw, ok := doc.Get("", "packages"); ok {
-		pkgs, err := config.ParseArray(raw)
-		if err != nil {
-			return langPreset{}, fmt.Errorf("init: %s: packages: %w", tomlPath, err)
-		}
-		preset.packages = pkgs
-	}
-	if raw, ok := doc.Get("", "lsps"); ok {
-		lsps, err := config.ParseArray(raw)
-		if err != nil {
-			return langPreset{}, fmt.Errorf("init: %s: lsps: %w", tomlPath, err)
-		}
-		preset.lsps = lsps
+	preset := langPreset{
+		name:         name,
+		lists:        map[string][]string{},
+		listOrigKeys: map[string]string{},
+		snippets:     map[string]string{},
+		snippetFiles: map[string]string{},
 	}
 
-	snippetPath := filepath.Join(dir, "Containerfile.snippet")
-	data, err := os.ReadFile(snippetPath) //nolint:gosec // G304: reading user's own language snippet from config dir
+	tomlPath := filepath.Join(dir, "lang.toml")
+	doc, err := config.ParseFile(tomlPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return langPreset{}, fmt.Errorf("init: %s: %w", snippetPath, err)
+		return langPreset{}, fmt.Errorf("init: %s: %w", tomlPath, err)
 	}
-	preset.snippet = strings.TrimSpace(string(data))
+	if err == nil {
+		if sections := doc.Sections(); len(sections) > 0 {
+			return langPreset{}, fmt.Errorf("init: %s: unexpected section [%s]", tomlPath, sections[0])
+		}
+		keys := make([]string, 0, len(doc[""]))
+		for k := range doc[""] {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			vals, err := config.ParseArray(doc[""][k])
+			if err != nil {
+				return langPreset{}, fmt.Errorf("init: %s: %s: %w", tomlPath, k, err)
+			}
+			upper := strings.ToUpper(k)
+			if upper == "LSPS" {
+				preset.lsps = vals
+				continue
+			}
+			if prev, exists := preset.listOrigKeys[upper]; exists {
+				return langPreset{}, fmt.Errorf("init: %s: keys %q and %q both map to {{%s}}", tomlPath, prev, k, upper)
+			}
+			preset.lists[upper] = vals
+			preset.listOrigKeys[upper] = k
+		}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return langPreset{}, fmt.Errorf("init: %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		fname := e.Name()
+		lower := strings.ToLower(fname)
+		if !strings.HasSuffix(lower, ".snippet") {
+			continue
+		}
+		slot := strings.TrimSuffix(lower, ".snippet")
+		if slot == "" {
+			continue
+		}
+		if prev, exists := preset.snippetFiles[slot]; exists {
+			return langPreset{}, fmt.Errorf("init: %s: %s and %s both map to {{SNIPPET:%s}}", dir, prev, fname, slot)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, fname)) //nolint:gosec // G304: reading user's own language snippet from config dir
+		if err != nil {
+			return langPreset{}, fmt.Errorf("init: %s: %w", filepath.Join(dir, fname), err)
+		}
+		preset.snippetFiles[slot] = fname
+		normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+		preset.snippets[slot] = strings.TrimSpace(normalized)
+	}
+
 	return preset, nil
 }
 
@@ -146,13 +212,44 @@ func listAvailableLangs(langsDir string) []string {
 	return out
 }
 
-func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[string]string, error) {
+func listAvailableTemplates(templatesDir string) []string {
+	entries, err := os.ReadDir(templatesDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		projDir := filepath.Join(templatesDir, e.Name(), "project")
+		if fi, err := os.Stat(projDir); err == nil && fi.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+var (
+	snippetLineRe   = regexp.MustCompile(`^([ \t]*)\{\{SNIPPET:([a-zA-Z0-9_.-]+)\}\}[ \t]*\r?$`)
+	snippetInlineRe = regexp.MustCompile(`\{\{SNIPPET:([a-zA-Z0-9_.-]+)\}\}`)
+	listPlaceholder = regexp.MustCompile(`\{\{([A-Z][A-Z0-9_-]*)\}\}`)
+)
+
+type renderedFile struct {
+	content string
+	mode    fs.FileMode
+}
+
+func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[string]renderedFile, []string, error) {
 	seenLang := map[string]bool{}
-	seenPkg := map[string]bool{}
 	seenLSP := map[string]bool{}
-	var packages []string
+	seenList := map[string]map[string]bool{}
+	listVals := map[string][]string{}
+	snippetsBySlot := map[string][]string{}
 	var lsps []string
-	var snippets []string
+	var presets []langPreset
 
 	for _, lang := range langs {
 		if seenLang[lang] {
@@ -161,34 +258,38 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 		seenLang[lang] = true
 		preset, err := loadLangPreset(langsDir, lang)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		for _, p := range preset.packages {
-			if p != "" && !seenPkg[p] {
-				seenPkg[p] = true
-				packages = append(packages, p)
-			}
-		}
+		presets = append(presets, preset)
+
 		for _, l := range preset.lsps {
 			if l != "" && !seenLSP[l] {
 				seenLSP[l] = true
 				lsps = append(lsps, l)
 			}
 		}
-		if preset.snippet != "" {
-			snippets = append(snippets, preset.snippet)
+		for upper, vals := range preset.lists {
+			if seenList[upper] == nil {
+				seenList[upper] = map[string]bool{}
+			}
+			for _, v := range vals {
+				if v != "" && !seenList[upper][v] {
+					seenList[upper][v] = true
+					listVals[upper] = append(listVals[upper], v)
+				}
+			}
+		}
+		for slot, body := range preset.snippets {
+			if body != "" {
+				snippetsBySlot[slot] = append(snippetsBySlot[slot], body)
+			}
 		}
 	}
-	sort.Strings(packages)
 
-	pkgSub := ""
-	if len(packages) > 0 {
-		pkgSub = " " + strings.Join(packages, " ")
+	for upper := range listVals {
+		sort.Strings(listVals[upper])
 	}
-	snippetSub := "# Add your toolchain and language servers here.\n"
-	if len(snippets) > 0 {
-		snippetSub = strings.Join(snippets, "\n\n") + "\n"
-	}
+
 	var lspSub strings.Builder
 	if len(lsps) == 0 {
 		lspSub.WriteString("  # \"gopls\",\n  # \"clangd\",\n")
@@ -198,7 +299,10 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 		}
 	}
 
-	rendered := map[string]string{}
+	usedListKeys := map[string]bool{}
+	usedSnippets := map[string]bool{}
+
+	rendered := map[string]renderedFile{}
 	err := filepath.WalkDir(projTmplDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -210,27 +314,124 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 		if err != nil {
 			return err
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		mode := info.Mode().Perm()
+		if mode == 0 {
+			mode = 0o644
+		}
 		data, err := os.ReadFile(path) //nolint:gosec // G304: reading user's own project template from config dir
 		if err != nil {
 			return err
 		}
-		content := string(data)
-		content = strings.ReplaceAll(content, "{{PACKAGES}}", pkgSub)
-		content = strings.ReplaceAll(content, "{{SNIPPETS}}", snippetSub)
-		content = strings.ReplaceAll(content, "{{LSPS}}", lspSub.String())
-		rendered[filepath.ToSlash(rel)] = content
+		content := renderTemplateContent(string(data), lspSub.String(), listVals, snippetsBySlot, usedListKeys, usedSnippets)
+		rendered[filepath.ToSlash(rel)] = renderedFile{content: content, mode: mode}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rendered, nil
+
+	var warnings []string
+	for _, preset := range presets {
+		uppers := make([]string, 0, len(preset.listOrigKeys))
+		for u := range preset.listOrigKeys {
+			uppers = append(uppers, u)
+		}
+		sort.Strings(uppers)
+		for _, u := range uppers {
+			if !usedListKeys[u] {
+				warnings = append(warnings, fmt.Sprintf("langs/%s/lang.toml defines %q, but no file in project/ uses {{%s}}", preset.name, preset.listOrigKeys[u], u))
+			}
+		}
+		slots := make([]string, 0, len(preset.snippetFiles))
+		for s := range preset.snippetFiles {
+			slots = append(slots, s)
+		}
+		sort.Strings(slots)
+		for _, s := range slots {
+			if !usedSnippets[s] {
+				warnings = append(warnings, fmt.Sprintf("langs/%s/%s is not used by any {{SNIPPET:%s}} placeholder in project/", preset.name, preset.snippetFiles[s], s))
+			}
+		}
+	}
+
+	return rendered, warnings, nil
+}
+
+func renderTemplateContent(
+	content, lspSub string,
+	listVals map[string][]string,
+	snippetsBySlot map[string][]string,
+	usedListKeys, usedSnippets map[string]bool,
+) string {
+	// 1. Expand {{LSPS}} and {{<UPPER_KEY>}} list placeholders first so that
+	// literal {{...}} tokens inside snippet bodies are never re-interpreted.
+	res := listPlaceholder.ReplaceAllStringFunc(content, func(match string) string {
+		key := match[2 : len(match)-2]
+		usedListKeys[key] = true
+		if key == "LSPS" {
+			return lspSub
+		}
+		vals := listVals[key]
+		if len(vals) == 0 {
+			return ""
+		}
+		return " " + strings.Join(vals, " ")
+	})
+
+	// 2. Expand {{SNIPPET:<name>}} line-by-line so standalone placeholder lines
+	// preserve their leading indentation across multiline snippets and disappear
+	// cleanly when no selected language provides that snippet.
+	hasTrailingNewline := strings.HasSuffix(res, "\n")
+	rawLines := strings.Split(strings.TrimSuffix(res, "\n"), "\n")
+	outLines := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		if m := snippetLineRe.FindStringSubmatch(line); m != nil {
+			indent := m[1]
+			slot := strings.ToLower(m[2])
+			usedSnippets[slot] = true
+			blocks := snippetsBySlot[slot]
+			if len(blocks) == 0 {
+				continue
+			}
+			joined := strings.Join(blocks, "\n\n")
+			for _, sline := range strings.Split(joined, "\n") {
+				if sline == "" {
+					outLines = append(outLines, "")
+				} else {
+					outLines = append(outLines, indent+sline)
+				}
+			}
+			continue
+		}
+		if strings.Contains(line, "{{SNIPPET:") {
+			line = snippetInlineRe.ReplaceAllStringFunc(line, func(match string) string {
+				m := snippetInlineRe.FindStringSubmatch(match)
+				slot := strings.ToLower(m[1])
+				usedSnippets[slot] = true
+				return strings.Join(snippetsBySlot[slot], "\n\n")
+			})
+		}
+		outLines = append(outLines, line)
+	}
+	res = strings.Join(outLines, "\n")
+	if hasTrailingNewline {
+		res += "\n"
+	}
+	return res
 }
 
 func cmdInit(args []string) error {
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	dirFlag := f.String("project", "", "")
+	var tmplLong, tmplShort string
+	f.StringVar(&tmplLong, "template", "", "")
+	f.StringVar(&tmplShort, "t", "", "")
+	listFlag := f.Bool("list", false, "")
 	diffFlag := f.Bool("diff", false, "")
 	toolFlag := f.String("tool", "", "")
 	if err := f.Parse(args); err != nil {
@@ -239,19 +440,62 @@ func cmdInit(args []string) error {
 		}
 		return fmt.Errorf("init: %w (see `ilmek help`)", err)
 	}
+	if tmplLong != "" && tmplShort != "" && tmplLong != tmplShort {
+		return fmt.Errorf("init: conflicting -t %q and --template %q", tmplShort, tmplLong)
+	}
+	tmplName := tmplLong
+	if tmplName == "" {
+		tmplName = tmplShort
+	}
 	if err := requireSetup(); err != nil {
+		return err
+	}
+
+	templatesDir, err := config.TemplatesDir()
+	if err != nil {
+		return err
+	}
+
+	if *listFlag {
+		if *diffFlag || *toolFlag != "" || *dirFlag != "" {
+			return fmt.Errorf("init: --list cannot be combined with --diff, --tool, or --project")
+		}
+		if f.NArg() > 0 {
+			return fmt.Errorf("init: --list takes no language arguments (got %q)", f.Arg(0))
+		}
+		return printTemplateList(templatesDir, tmplName)
+	}
+
+	if tmplName == "" {
+		tmplName = config.DefaultTemplate
+	}
+
+	tmplDir, err := config.TemplateDir(tmplName)
+	if err != nil {
+		return fmt.Errorf("init: %w", err)
+	}
+	projTmplDir := filepath.Join(tmplDir, "project")
+	if fi, err := os.Stat(projTmplDir); err != nil || !fi.IsDir() {
+		avail := listAvailableTemplates(templatesDir)
+		if len(avail) > 0 {
+			return fmt.Errorf("init: unknown template %q (available: %s; templates live in %s)", tmplName, strings.Join(avail, ", "), templatesDir)
+		}
+		return fmt.Errorf("init: %s does not exist: run `ilmek setup` first", projTmplDir)
+	}
+	langsDir := filepath.Join(tmplDir, "langs")
+
+	meta, err := loadTemplateMeta(tmplDir)
+	if err != nil {
 		return err
 	}
 
 	targetDir := *dirFlag
 	if targetDir == "" {
-		var err error
 		targetDir, err = os.Getwd()
 		if err != nil {
 			return err
 		}
 	} else {
-		var err error
 		targetDir, err = filepath.Abs(targetDir)
 		if err != nil {
 			return err
@@ -265,29 +509,27 @@ func cmdInit(args []string) error {
 		}
 	}
 
-	projTmplDir, err := config.ProjectTemplatesDir()
+	rendered, warnings, err := renderProjectTemplates(projTmplDir, langsDir, f.Args())
 	if err != nil {
 		return err
 	}
-	if fi, err := os.Stat(projTmplDir); err != nil || !fi.IsDir() {
-		return fmt.Errorf("init: %s does not exist: run `ilmek setup` first", projTmplDir)
-	}
-	langsDir, err := config.LangTemplatesDir()
-	if err != nil {
-		return err
-	}
-
-	rendered, err := renderProjectTemplates(projTmplDir, langsDir, f.Args())
-	if err != nil {
-		return err
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "ilmek: warning: %s\n", w)
 	}
 
 	if *diffFlag || *toolFlag != "" {
 		hint := "ilmek init"
+		if tmplName != config.DefaultTemplate {
+			hint += " -t " + tmplName
+		}
 		if len(f.Args()) > 0 {
 			hint += " " + strings.Join(f.Args(), " ")
 		}
-		return diffReferenceFiles(targetDir, rendered, *toolFlag, hint)
+		refContents := make(map[string]string, len(rendered))
+		for rel, rf := range rendered {
+			refContents[rel] = rf.content
+		}
+		return diffReferenceFiles(targetDir, refContents, *toolFlag, hint)
 	}
 
 	rels := make([]string, 0, len(rendered))
@@ -307,7 +549,8 @@ func cmdInit(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: creating project template subdirs (e.g. dev/)
 			return err
 		}
-		if err := os.WriteFile(dest, []byte(rendered[rel]), 0o644); err != nil { //nolint:gosec // G306: writing project files
+		rf := rendered[rel]
+		if err := os.WriteFile(dest, []byte(rf.content), rf.mode); err != nil {
 			return err
 		}
 		fmt.Printf("wrote %s\n", rel)
@@ -322,7 +565,62 @@ func cmdInit(args []string) error {
 		return err
 	}
 	fmt.Printf("synced shims in %s (%d added, %d total)\n", shimsDir, added, len(names))
-	fmt.Println("next: `make dev-up` (or `just dev-up`), then `ilmek run <editor>`")
+	if meta.next != "" {
+		fmt.Printf("next: %s\n", meta.next)
+	}
+	return nil
+}
+
+func printTemplateList(templatesDir, only string) error {
+	avail := listAvailableTemplates(templatesDir)
+	if only != "" {
+		if _, err := config.TemplateDir(only); err != nil {
+			return fmt.Errorf("init: %w", err)
+		}
+		found := false
+		for _, name := range avail {
+			if name == only {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if len(avail) > 0 {
+				return fmt.Errorf("init: unknown template %q (available: %s; templates live in %s)", only, strings.Join(avail, ", "), templatesDir)
+			}
+			return fmt.Errorf("init: no templates found in %s (run `ilmek setup`)", templatesDir)
+		}
+		avail = []string{only}
+	}
+	if len(avail) == 0 {
+		fmt.Printf("no templates found in %s (run `ilmek setup`)\n", templatesDir)
+		return nil
+	}
+	for i, name := range avail {
+		if i > 0 {
+			fmt.Println()
+		}
+		tmplDir := filepath.Join(templatesDir, name)
+		meta, err := loadTemplateMeta(tmplDir)
+		if err != nil {
+			if only != "" {
+				return err
+			}
+			fmt.Printf("%s — (invalid template.toml: %v)\n", name, err)
+			continue
+		}
+		if meta.description != "" {
+			fmt.Printf("%s — %s\n", name, meta.description)
+		} else {
+			fmt.Println(name)
+		}
+		langs := listAvailableLangs(filepath.Join(tmplDir, "langs"))
+		if len(langs) > 0 {
+			fmt.Printf("  langs: %s\n", strings.Join(langs, ", "))
+		} else {
+			fmt.Println("  langs: (none)")
+		}
+	}
 	return nil
 }
 

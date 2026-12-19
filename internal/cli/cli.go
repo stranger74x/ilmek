@@ -96,9 +96,9 @@ Usage:
   ilmek setup   [--engine podman|docker] [--diff] [--tool CMD]
                                       create ~/.config/ilmek, default config, templates and shims
                                       (--diff compares against binary defaults; --tool launches a diff/merge tool)
-  ilmek init    [--project DIR] [--diff] [--tool CMD] [LANG...]
-                                      initialize a project from ~/.config/ilmek/templates
-                                      and sync shims (e.g. "ilmek init go python")
+  ilmek init    [--project DIR] [-t|--template NAME] [--list] [--diff] [--tool CMD] [LANG...]
+                                      initialize a project from ~/.config/ilmek/templates/<NAME>
+                                      (default: "default") and sync shims (e.g. "ilmek init go python")
   ilmek sync    [--project DIR]       create any shim missing for the declared LSPs
                                       (run after editing definitions.toml or .ilmek.toml)
   ilmek up      [--project DIR]       start the universal container for a project
@@ -271,7 +271,7 @@ func cmdSetup(args []string) error {
 	fmt.Printf("%s ready (%d shim(s) in %s)\n", dir, len(names), shimsDir)
 	fmt.Printf("  universal image recipe: %s (auto-built on `ilmek up`)\n", filepath.Join(dir, "universal", "Containerfile"))
 	fmt.Printf("  project templates:      %s (used by `ilmek init`; customize freely)\n", filepath.Join(dir, "templates"))
-	fmt.Println("  note: templates/project/ ships both Makefile and justfile, both mounted :ro in compose.yaml;")
+	fmt.Println("  note: templates/default/project/ ships both Makefile and justfile, both mounted :ro in compose.yaml;")
 	fmt.Println("        if you remove one, remove its mount line in compose.yaml too.")
 	return nil
 }

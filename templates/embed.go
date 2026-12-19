@@ -1,9 +1,9 @@
 // Package templates embeds the default files that `ilmek setup` extracts into
-// ~/.config/ilmek/ (the universal Containerfile, the project template files,
-// and the language presets used by `ilmek init`).
+// ~/.config/ilmek/ (the universal Containerfile and the default project
+// template with its language presets used by `ilmek init`).
 package templates
 
 import "embed"
 
-//go:embed all:universal all:project all:langs
+//go:embed all:universal all:default
 var FS embed.FS

@@ -1,0 +1,2 @@
+description = "Debian dev container with compose, Makefile, and justfile"
+next = "`make dev-up` (or `just dev-up`), then `ilmek run <editor>`"

@@ -197,6 +197,10 @@ func (r Route) ResolveMount(projectRoot string) string {
 	return strings.ReplaceAll(r.Mount, "{name}", filepath.Base(filepath.Clean(projectRoot)))
 }
 
+// DefaultTemplate is the template folder used by `ilmek init` when -t /
+// --template is not given.
+const DefaultTemplate = "default"
+
 // Root holds the top-level ~/.config/ilmek/config.toml settings.
 type Root struct {
 	OCIEngine string // "podman" (default) or "docker"
@@ -238,14 +242,12 @@ func UniversalContainerfilePath() (string, error) {
 // TemplatesDir returns ~/.config/ilmek/templates.
 func TemplatesDir() (string, error) { return inDir("templates") }
 
-// ProjectTemplatesDir returns ~/.config/ilmek/templates/project.
-func ProjectTemplatesDir() (string, error) {
-	return inDir(filepath.Join("templates", "project"))
-}
-
-// LangTemplatesDir returns ~/.config/ilmek/templates/langs.
-func LangTemplatesDir() (string, error) {
-	return inDir(filepath.Join("templates", "langs"))
+// TemplateDir returns ~/.config/ilmek/templates/<name>.
+func TemplateDir(name string) (string, error) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("invalid template name %q", name)
+	}
+	return inDir(filepath.Join("templates", name))
 }
 
 // LoadRoot loads the top-level engine settings.
