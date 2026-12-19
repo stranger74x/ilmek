@@ -219,6 +219,9 @@ func cmdSetup(args []string) error {
 	diffFlag := fs.Bool("diff", false, "")
 	toolFlag := fs.String("tool", "", "")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return flag.ErrHelp
+		}
 		return fmt.Errorf("setup: %w (see `ilmek help`)", err)
 	}
 	if err := noArgs("setup", fs.Args()); err != nil {

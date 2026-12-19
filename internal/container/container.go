@@ -171,13 +171,12 @@ func (e Engine) EnsureImage(image, labelKey, containerfile string) error {
 	sum := sha256.Sum256(data)
 	want := hex.EncodeToString(sum[:])[:16]
 
-	labelFmt := fmt.Sprintf("{{index .Config.Labels %q}}", labelKey)
-	out, err := exec.Command(e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204: running the user's own container engine
+	have, err := e.ImageLabel(image, labelKey)
 	if err != nil {
-		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
-			return m
+		if errors.Is(err, ErrEngineMissing) {
+			return err
 		}
-	} else if strings.TrimSpace(string(out)) == want {
+	} else if have == want {
 		return nil
 	}
 
