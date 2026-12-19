@@ -65,6 +65,16 @@ func cmdDoctor(args []string) error {
 		return fmt.Errorf("doctor: %d issue(s) found", failures)
 	}
 	ok("oci_engine = %q", root.OCIEngine)
+	switch {
+	case root.ConfigVersion == 0:
+		warn("config.toml has no config_version (current is %d); run `ilmek setup --diff` to review updated defaults", config.CurrentConfigVersion)
+	case root.ConfigVersion < config.CurrentConfigVersion:
+		warn("config_version = %d is older than %d; run `ilmek setup --diff` to review updated defaults", root.ConfigVersion, config.CurrentConfigVersion)
+	case root.ConfigVersion > config.CurrentConfigVersion:
+		info("config_version = %d (newer than this binary's %d)", root.ConfigVersion, config.CurrentConfigVersion)
+	default:
+		ok("config_version = %d", root.ConfigVersion)
+	}
 	engine := container.New(root.OCIEngine)
 
 	engineOK := false

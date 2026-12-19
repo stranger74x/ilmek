@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/stranger74x/ilmek/internal/agent"
@@ -197,13 +198,20 @@ func (r Route) ResolveMount(projectRoot string) string {
 	return strings.ReplaceAll(r.Mount, "{name}", filepath.Base(filepath.Clean(projectRoot)))
 }
 
+// CurrentConfigVersion is written into ~/.config/ilmek/config.toml by
+// `ilmek setup`. Bump this whenever a release changes default config or
+// template layouts so `ilmek doctor` can advise users to review updates with
+// `ilmek setup --diff`.
+const CurrentConfigVersion = 1
+
 // DefaultTemplate is the template folder used by `ilmek init` when -t /
 // --template is not given.
 const DefaultTemplate = "default"
 
 // Root holds the top-level ~/.config/ilmek/config.toml settings.
 type Root struct {
-	OCIEngine string // "podman" (default) or "docker"
+	OCIEngine     string // "podman" (default) or "docker"
+	ConfigVersion int    // 0 if unset in config.toml
 }
 
 // inDir is the path of name inside Dir().
@@ -263,14 +271,23 @@ func LoadRoot() (Root, error) {
 	if err != nil {
 		return Root{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := checkKeys(doc, "", "oci_engine"); err != nil {
+	if err := checkKeys(doc, "", "oci_engine", "config_version"); err != nil {
 		return Root{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if sections := doc.Sections(); len(sections) > 0 {
 		return Root{}, fmt.Errorf("%s: unexpected section [%s]", path, sections[0])
 	}
+	var cfgVer int
+	if raw, ok := doc.Get("", "config_version"); ok {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 {
+			return Root{}, fmt.Errorf("%s: config_version must be a positive integer string, got %q", path, raw)
+		}
+		cfgVer = v
+	}
 	return Root{
-		OCIEngine: doc.GetDefault("", "oci_engine", "podman"),
+		OCIEngine:     doc.GetDefault("", "oci_engine", "podman"),
+		ConfigVersion: cfgVer,
 	}, nil
 }
 

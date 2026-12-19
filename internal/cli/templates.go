@@ -1,10 +1,15 @@
 package cli
 
-import "runtime"
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/stranger74x/ilmek/internal/config"
+)
 
 // rootConfig is the config.toml that setup writes for engine ("podman" or "docker").
 func rootConfig(engine string) string {
-	return "# ilmek root config - ~/.config/ilmek/config.toml\n\noci_engine = \"" + engine + "\"\n"
+	return fmt.Sprintf("# ilmek root config - ~/.config/ilmek/config.toml\n\nconfig_version = \"%d\"\noci_engine = %q\n", config.CurrentConfigVersion, engine)
 }
 
 const defaultDefinitions = `# ilmek universal LSP routing table.
