@@ -450,4 +450,10 @@ func TestEngineComesFromTheEnvironment(t *testing.T) {
 	if out := dry("", "CONTAINER_ENGINE=docker"); !strings.Contains(out, "docker build") {
 		t.Errorf("CONTAINER_ENGINE=docker on the command line must give docker:\n%s", out)
 	}
+	if out := dry("CONTAINER_ENGINE=nerdctl"); !strings.Contains(out, "nerdctl compose -f compose.yaml -f compose.docker.yaml") {
+		t.Errorf("non-podman engine must default to standard compose.docker.yaml:\n%s", out)
+	}
+	if out := dry("", "COMPOSE_CMD=docker-compose", "COMPOSE_OVERRIDE="); !strings.Contains(out, "docker-compose -f compose.yaml") || strings.Contains(out, "compose.podman.yaml") {
+		t.Errorf("COMPOSE_CMD and empty COMPOSE_OVERRIDE must be respected:\n%s", out)
+	}
 }

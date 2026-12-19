@@ -12,8 +12,13 @@ SHELL       := /bin/bash
 
 # The engine of the dev container (not oci_engine, which is what ilmek uses for
 # your projects). Podman unless your environment says otherwise:
-# export CONTAINER_ENGINE=docker, or give it to one command.
+#   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
+#   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
+#   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
 CONTAINER_ENGINE ?= podman
+COMPOSE_CMD      ?= $(CONTAINER_ENGINE) compose
+COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE))),podman,docker).yaml
+COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
 PREFIX           ?= $(HOME)/.local/bin
 FUZZTIME         ?= 30s
 TARGET           ?= $(DEV_CONTAINER)
@@ -24,7 +29,7 @@ DEV_CONTAINER := $(NAME)-dev
 DEV_IMAGE     := localhost/$(NAME)-dev:local
 CONTAINER_DIR := /workspaces/$(NAME)
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(CONTAINER_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
-                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
+                 $(COMPOSE_CMD) $(COMPOSE_FILES)
 EXEC           = $(CONTAINER_ENGINE) exec -w $(CONTAINER_DIR) $(DEV_CONTAINER)
 
 # -buildvcs=false: git inside the container refuses the bind-mounted checkout, so
@@ -156,7 +161,9 @@ clean: ## remove the built files
 	rm -rf ilmek live.test internal/agent/embedded
 
 help: ## show this list
-	@echo "engine: $(CONTAINER_ENGINE)"
-	@echo "variables: V=1 full test output, FUZZTIME=$(FUZZTIME), TARGET=<container> for test-live,"
-	@echo "           PREFIX=$(PREFIX), CONTAINER_ENGINE=podman|docker"
+	@echo "engine: $(CONTAINER_ENGINE) ($(COMPOSE_CMD) $(COMPOSE_FILES))"
+	@echo "variables: V=1 full test output, FUZZTIME=$(FUZZTIME), TARGET=<container> for test-live"
+	@echo "           PREFIX=$(PREFIX)"
+	@echo "           CONTAINER_ENGINE=podman|docker|..., COMPOSE_CMD='<engine> compose'"
+	@echo "           COMPOSE_OVERRIDE=compose.podman.yaml|compose.docker.yaml|''"
 	@awk -F':.*## ' '/^##@ /{printf "\n%s\n", substr($$0, 5)} /^[a-z-]+:.*## /{printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)

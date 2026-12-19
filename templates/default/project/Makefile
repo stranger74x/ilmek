@@ -1,13 +1,20 @@
 NAME             := $(notdir $(CURDIR))
+# Override as needed:
+#   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
+#   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
+#   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
 CONTAINER_ENGINE ?= podman
+COMPOSE_CMD      ?= $(CONTAINER_ENGINE) compose
+COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE))),podman,docker).yaml
+COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
 
 DEV_CONTAINER := $(NAME)-dev
 DEV_IMAGE     := localhost/$(NAME)-dev:local
 DEV_DIR       := /workspaces/$(NAME)
 EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
-# compose reads its names from here: compose.yaml + compose.podman.yaml or compose.docker.yaml
+# compose reads its names from here: compose.yaml + optional engine override
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
-                 $(CONTAINER_ENGINE) compose -f compose.yaml -f compose.$(if $(findstring docker,$(CONTAINER_ENGINE)),docker,podman).yaml
+                 $(COMPOSE_CMD) $(COMPOSE_FILES)
 
 .PHONY: dev-build dev-up dev-down dev-shell dev-rebuild require-dev-container
 

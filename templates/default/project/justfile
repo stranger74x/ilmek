@@ -1,6 +1,13 @@
-name           := file_name(justfile_directory())
-engine         := env("CONTAINER_ENGINE", "podman")
-compose_engine := if engine =~ "docker" { "docker" } else { "podman" }
+name             := file_name(justfile_directory())
+# Override via environment as needed:
+#   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
+#   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
+#   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
+engine           := env("CONTAINER_ENGINE", "podman")
+compose_cmd      := env("COMPOSE_CMD", engine + " compose")
+compose_default  := if file_name(engine) =~ "podman" { "compose.podman.yaml" } else { "compose.docker.yaml" }
+compose_override := env("COMPOSE_OVERRIDE", compose_default)
+compose_files    := "-f compose.yaml" + if compose_override != "" { " -f " + compose_override } else { "" }
 
 dev_container  := name + "-dev"
 dev_image      := "localhost/" + name + "-dev:local"
@@ -37,12 +44,12 @@ dev-build:
 # Build the image if needed and start the dev container.
 dev-up: dev-build
     DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
-        {{engine}} compose -f compose.yaml -f compose.{{compose_engine}}.yaml up -d
+        {{compose_cmd}} {{compose_files}} up -d
 
 # Stop and remove the dev container.
 dev-down:
     DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
-        {{engine}} compose -f compose.yaml -f compose.{{compose_engine}}.yaml down
+        {{compose_cmd}} {{compose_files}} down
 
 # Open a shell in the dev container.
 dev-shell: _require-dev-container
