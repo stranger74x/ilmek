@@ -138,13 +138,14 @@ ilmek doctor                 # verify engine, compose, shims, and in-container L
 ilmek run editor
 ```
 
-Upgrading defaults or templates selectively (`setup` and `init` never overwrite
-existing files):
+Upgrading defaults or templates selectively (`setup` is bootstrap-only once
+initialized and never overwrites or resurrects deleted files):
 
 ```sh
-ilmek setup --diff                 # unified diff against the binary's defaults
-ilmek setup --tool "nvim -d"       # merge differing files interactively (or set ILMEK_DIFF_TOOL)
-ilmek init --diff go               # diff this project against your ~/.config/ilmek/templates/
+ilmek setup --diff [core|templates]  # unified diff against the binary's defaults
+ilmek setup --tool "nvim -d" core    # merge differing files interactively (or set ILMEK_DIFF_TOOL)
+ilmek setup --to /tmp/ilmek-v2       # export fresh defaults to a dir (for dir-diff / layout migration)
+ilmek init --diff go                 # diff this project against your ~/.config/ilmek/templates/
 ```
 
 `run` execs straight into the editor process (not fork/wait) - no

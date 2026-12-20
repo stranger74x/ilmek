@@ -63,17 +63,24 @@ loudly if the directory's name does not fit. `{name}` is optional (a plain
 matching `ILMEK_PROJECT_NAME` env var (see `universal-compose.yaml`'s comments)
 so the compose file's own bind-mount target can use the exact same value.
 
-## Updating config and templates selectively (`--diff` / `--tool`)
+## Updating config and templates selectively (`--diff` / `--tool` / `--to`)
 
-Neither `ilmek setup` nor `ilmek init` ever overwrites existing files. When a
-newer version of ilmek ships updated defaults—or when you refine your own
-`~/.config/ilmek/templates/` and want to compare an existing project against
-them—pass `--diff` (or `--tool <cmd>` / `ILMEK_DIFF_TOOL`):
+`ilmek setup` is strictly a one-time bootstrap: once `~/.config/ilmek/` is
+initialized, re-running `ilmek setup` does nothing and never overwrites or
+resurrects files you deleted. `ilmek init` likewise never overwrites existing
+files. When a newer version of ilmek ships updated defaults—or when you refine
+your own `~/.config/ilmek/templates/` and want to compare an existing project
+against them—use `--diff`, `--tool <cmd>` (or `ILMEK_DIFF_TOOL`), or `--to <dir>`:
 
-- `ilmek setup --diff` renders the binary's embedded defaults into a temporary
-  directory and prints a unified diff against `~/.config/ilmek/` (use
-  `--engine docker` or `--engine podman` to compare against the other engine's
-  defaults).
+- `ilmek setup --diff [SCOPE...]` renders the binary's embedded defaults into a
+  temporary directory and prints a unified diff against `~/.config/ilmek/` (pass
+  `core`, `templates`, or a relative path such as `universal-compose.yaml` to
+  narrow the diff; pass `--engine docker` or `--engine podman` to compare
+  against the other engine's defaults).
+- `ilmek setup --to <dir> [SCOPE...]` exports the binary's fresh defaults into a
+  new or empty directory without touching `~/.config/ilmek/` or shims—ideal for
+  directory-level diffs (`diff -ru`, `meld`) or staging a redesigned template
+  side-by-side (e.g. `ilmek setup --to ~/.config/ilmek/templates/default-v2 templates/default`).
 - `ilmek init --diff [-t NAME] [LANG...]` renders what `ilmek init` would write
   from your current `~/.config/ilmek/templates/<NAME>/` and diffs it against the
   project directory.

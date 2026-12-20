@@ -75,16 +75,24 @@ immediately.
   `~/.config/ilmek/templates/<name>/` with a `project/` folder (and optional
   `template.toml` and `langs/`), then run `ilmek init -t <name> [LANG...]`.
 
-## Updating templates selectively (`--diff` / `--tool`)
+## Updating templates selectively (`--diff` / `--tool` / `--to`)
 
-`ilmek setup` and `ilmek init` never overwrite existing files. To see what
-changed in newer binary defaults—or to compare a project against your current
-`~/.config/ilmek/templates/`—use `--diff` (or `--tool <cmd>` / `ILMEK_DIFF_TOOL`
-to merge interactively):
+`ilmek setup` is strictly a one-time bootstrap: once `~/.config/ilmek/` is
+initialized, re-running `ilmek setup` is a no-op and never overwrites or
+resurrects files you deleted. `ilmek init` likewise never overwrites existing
+project files.
+
+To review updated binary defaults, merge changes interactively, or export a
+fresh copy for directory-level comparison / layout migration:
 
 ```sh
-ilmek setup --diff                       # unified diff vs binary defaults
-ilmek setup --tool "nvim -d"             # merge differing files interactively
+ilmek setup --diff                       # unified diff vs binary defaults (core + templates)
+ilmek setup --diff core                  # diff only core runtime files (config, definitions, universal-compose)
+ilmek setup --tool "nvim -d" core        # merge differing core files interactively
+ilmek setup --to /tmp/ilmek-v2           # export all fresh binary defaults to a new directory
+ilmek setup --to /tmp/v2-tmpls templates # export all built-in templates for `diff -ru`
+ilmek setup --to ~/.config/ilmek/templates/default-v2 templates/default
+                                         # stage the new default template side-by-side (`ilmek init -t default-v2`)
 ilmek init --diff go python              # diff project vs templates/default/
 ilmek init -t work --diff go             # diff project vs templates/work/
 ilmek init --tool vimdiff go python      # merge selectively into this project
