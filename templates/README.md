@@ -61,6 +61,25 @@ purely-additive placeholder substitution (no control flow):
   preserved across multiline snippets (so YAML/TOML/Makefiles stay valid), and
   the line is omitted cleanly if no selected language provides that snippet.
 
+### Append directives (optional line 1)
+
+By default, `ilmek init` is **all-or-nothing**: if any non-append file already
+exists in the target directory, `ilmek init` refuses without modifying anything
+(preventing half-initialized setups or resurrecting deleted files).
+
+To allow a template file (such as `.gitignore` or `.git/info/exclude`) to
+append to an existing file instead of colliding, put one of these directives on
+**line 1** of the template file (the directive line is stripped during
+rendering):
+
+- **`{{APPEND}}`** — if the target file is missing, create it; if it exists,
+  append the rendered block (ensuring a leading newline if needed, and skipping
+  if the trimmed block is already present). If the rendered content is empty
+  (for example, no selected language defines that snippet), nothing is written.
+- **`{{APPEND_IF_EXISTS}}`** — like `{{APPEND}}`, except if the target file
+  does not exist (or an ancestor such as `.git` in a worktree is not a
+  directory), skip it instead of creating it.
+
 If a selected `lang.toml` key or `.snippet` file is not referenced by any
 placeholder in `project/`, `ilmek init` prints a warning so typos are caught
 immediately.
@@ -79,8 +98,8 @@ immediately.
 
 `ilmek setup` is strictly a one-time bootstrap: once `~/.config/ilmek/` is
 initialized, re-running `ilmek setup` is a no-op and never overwrites or
-resurrects files you deleted. `ilmek init` likewise never overwrites existing
-project files.
+resurrects files you deleted. `ilmek init` is likewise all-or-nothing: if any
+non-append target file already exists, it refuses without modifying anything.
 
 To review updated binary defaults, merge changes interactively, or export a
 fresh copy for directory-level comparison / layout migration:
@@ -96,6 +115,7 @@ ilmek setup --to ~/.config/ilmek/templates/default-v2 templates/default
 ilmek init --diff go python              # diff project vs templates/default/
 ilmek init -t work --diff go             # diff project vs templates/work/
 ilmek init --tool vimdiff go python      # merge selectively into this project
+ilmek init --to /tmp/ref go python       # export rendered template to a new/empty directory
 ```
 
 `ilmek doctor` also checks `config_version` in `~/.config/ilmek/config.toml`

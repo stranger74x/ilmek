@@ -67,8 +67,9 @@ so the compose file's own bind-mount target can use the exact same value.
 
 `ilmek setup` is strictly a one-time bootstrap: once `~/.config/ilmek/` is
 initialized, re-running `ilmek setup` does nothing and never overwrites or
-resurrects files you deleted. `ilmek init` likewise never overwrites existing
-files. When a newer version of ilmek ships updated defaults—or when you refine
+resurrects files you deleted. `ilmek init` is likewise all-or-nothing: if any
+non-append target file already exists, it refuses without touching anything.
+When a newer version of ilmek ships updated defaults—or when you refine
 your own `~/.config/ilmek/templates/` and want to compare an existing project
 against them—use `--diff`, `--tool <cmd>` (or `ILMEK_DIFF_TOOL`), or `--to <dir>`:
 
@@ -84,6 +85,10 @@ against them—use `--diff`, `--tool <cmd>` (or `ILMEK_DIFF_TOOL`), or `--to <di
 - `ilmek init --diff [-t NAME] [LANG...]` renders what `ilmek init` would write
   from your current `~/.config/ilmek/templates/<NAME>/` and diffs it against the
   project directory.
+- `ilmek init --to <dir> [-t NAME] [LANG...]` exports the rendered template into
+  a new or empty directory without touching the current project or shims—useful
+  for directory-level diffs or adopting parts of a template into an existing
+  repository.
 - Passing `--tool <cmd>` (for example `--tool "nvim -d"` or `--tool vimdiff`)
   or setting `ILMEK_DIFF_TOOL` launches that tool interactively as
   `<cmd> <your-file> <temp-reference>` for each differing file, then removes
