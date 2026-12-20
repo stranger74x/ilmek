@@ -61,6 +61,11 @@ func Run(args []string) int {
 		err = cmdClean(rest)
 	case "format-lsp":
 		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio
+	case "completion":
+		err = cmdCompletion(rest)
+	case "__complete":
+		cmdComplete(rest)
+		return 0
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
 	case "help":
@@ -77,7 +82,7 @@ func Run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	}
-	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" && cmd != "help" {
+	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" && cmd != "help" && cmd != "completion" && cmd != "__complete" {
 		warnIfNoEmbeddedAgents()
 	}
 	if err != nil {
@@ -121,6 +126,8 @@ Usage:
   ilmek version                       print the build this binary was made from
   ilmek format-lsp                    a language server for the editor to start, that formats
                                       files with the commands in the project's config
+  ilmek completion bash|zsh|fish      print shell completion script (completes commands, flags,
+                                      templates, languages, and help topics)
   ilmek help    [TOPIC]               show this usage, or read an embedded doc topic
 `)
 	fmt.Fprintf(w, "                                      (topics: %s)\n", strings.Join(helpTopicNames(), ", "))

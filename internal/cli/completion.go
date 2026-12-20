@@ -1,0 +1,349 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/stranger74x/ilmek/internal/config"
+)
+
+func cmdCompletion(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("completion: expected shell name (bash, zsh, or fish)")
+	}
+	if args[0] == "-h" || args[0] == "--help" {
+		printUsage(os.Stdout)
+		return nil
+	}
+	if len(args) > 1 {
+		return fmt.Errorf("completion: unexpected argument %q (expected bash, zsh, or fish)", args[1])
+	}
+	switch strings.ToLower(args[0]) {
+	case "bash":
+		_, err := fmt.Fprint(os.Stdout, bashCompletionScript)
+		return err
+	case "zsh":
+		_, err := fmt.Fprint(os.Stdout, zshCompletionScript)
+		return err
+	case "fish":
+		_, err := fmt.Fprint(os.Stdout, fishCompletionScript)
+		return err
+	default:
+		return fmt.Errorf("completion: unknown shell %q (expected bash, zsh, or fish)", args[0])
+	}
+}
+
+// cmdComplete is the hidden helper invoked by shell completion scripts to
+// provide dynamic candidates (templates, languages, help topics) without
+// duplicating XDG config path logic in shell code. It exits 0 silently on
+// missing config so tab completion never prints errors into the user's prompt.
+func cmdComplete(args []string) {
+	if len(args) == 0 {
+		return
+	}
+	switch args[0] {
+	case "topics":
+		for _, t := range helpTopicNames() {
+			fmt.Println(t)
+		}
+	case "templates":
+		dir, err := config.TemplatesDir()
+		if err != nil {
+			return
+		}
+		for _, name := range listAvailableTemplates(dir) {
+			fmt.Println(name)
+		}
+	case "langs":
+		tmpl := config.DefaultTemplate
+		if len(args) > 1 && strings.TrimSpace(args[1]) != "" {
+			tmpl = args[1]
+		}
+		tmplDir, err := config.TemplateDir(tmpl)
+		if err != nil {
+			return
+		}
+		for _, lang := range listAvailableLangs(filepath.Join(tmplDir, "langs")) {
+			fmt.Println(lang)
+		}
+	}
+}
+
+const bashCompletionScript = `# bash completion for ilmek
+# Install: ilmek completion bash > ~/.local/share/bash-completion/completions/ilmek
+# Or eval: source <(ilmek completion bash)
+
+_ilmek_completions() {
+    local cur prev cmd i tmpl
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    local cmds="setup init sync up down status doctor run clean version format-lsp completion help"
+
+    if [[ ${COMP_CWORD} -eq 1 ]]; then
+        COMPREPLY=( $(compgen -W "${cmds}" -- "${cur}") )
+        return 0
+    fi
+
+    cmd="${COMP_WORDS[1]}"
+
+    case "${cmd}" in
+        setup)
+            case "${prev}" in
+                --engine)
+                    COMPREPLY=( $(compgen -W "podman docker" -- "${cur}") )
+                    return 0
+                    ;;
+                --to)
+                    COMPREPLY=( $(compgen -d -- "${cur}") )
+                    return 0
+                    ;;
+                --tool)
+                    return 0
+                    ;;
+            esac
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--engine --diff --tool --to" -- "${cur}") )
+            else
+                COMPREPLY=( $(compgen -W "core templates" -- "${cur}") )
+            fi
+            ;;
+        init)
+            case "${prev}" in
+                -t|--template)
+                    COMPREPLY=( $(compgen -W "$(ilmek __complete templates 2>/dev/null)" -- "${cur}") )
+                    return 0
+                    ;;
+                --project|--to)
+                    COMPREPLY=( $(compgen -d -- "${cur}") )
+                    return 0
+                    ;;
+                --tool)
+                    return 0
+                    ;;
+            esac
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--project -t --template --list --diff --tool --to" -- "${cur}") )
+                return 0
+            fi
+            tmpl=""
+            for ((i=2; i < COMP_CWORD; i++)); do
+                if [[ "${COMP_WORDS[i]}" == "-t" || "${COMP_WORDS[i]}" == "--template" ]] && (( i + 1 < COMP_CWORD )); then
+                    tmpl="${COMP_WORDS[i+1]}"
+                elif [[ "${COMP_WORDS[i]}" == --template=* ]]; then
+                    tmpl="${COMP_WORDS[i]#--template=}"
+                elif [[ "${COMP_WORDS[i]}" == -t=* ]]; then
+                    tmpl="${COMP_WORDS[i]#-t=}"
+                fi
+            done
+            COMPREPLY=( $(compgen -W "$(ilmek __complete langs "${tmpl}" 2>/dev/null)" -- "${cur}") )
+            ;;
+        sync|up|down|doctor)
+            if [[ "${prev}" == "--project" ]]; then
+                COMPREPLY=( $(compgen -d -- "${cur}") )
+            elif [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--project" -- "${cur}") )
+            fi
+            ;;
+        status)
+            if [[ "${prev}" == "--project" ]]; then
+                COMPREPLY=( $(compgen -d -- "${cur}") )
+            elif [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--project --all" -- "${cur}") )
+            fi
+            ;;
+        help)
+            if [[ ${COMP_CWORD} -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "$(ilmek __complete topics 2>/dev/null)" -- "${cur}") )
+            fi
+            ;;
+        completion)
+            if [[ ${COMP_CWORD} -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
+            fi
+            ;;
+        run)
+            if [[ ${COMP_CWORD} -eq 2 ]]; then
+                COMPREPLY=( $(compgen -c -- "${cur}") )
+            else
+                COMPREPLY=( $(compgen -f -- "${cur}") )
+            fi
+            ;;
+    esac
+}
+
+complete -F _ilmek_completions ilmek
+`
+
+const zshCompletionScript = `#compdef ilmek
+# zsh completion for ilmek
+# Install: ilmek completion zsh > ~/.zfunc/_ilmek  (with fpath=(~/.zfunc $fpath) before compinit)
+
+_ilmek() {
+    local -a commands
+    commands=(
+        'setup:bootstrap ~/.config/ilmek, default config, templates and shims'
+        'init:initialize a project from a template and sync shims'
+        'sync:create missing shims for declared LSPs'
+        'up:start the universal container for a project'
+        'down:stop the universal container for a project'
+        'status:show universal container and project routes'
+        'doctor:check engine, compose, config, shims, and containers'
+        'run:exec command with shims first on PATH'
+        'clean:remove /tmp/ilmek-cache'
+        'version:print build version'
+        'format-lsp:run the formatter language server'
+        'completion:print shell completion script'
+        'help:show usage or read an embedded doc topic'
+    )
+
+    if (( CURRENT == 2 )); then
+        _describe 'command' commands
+        return
+    fi
+
+    local cmd="${words[2]}"
+    case "$cmd" in
+        setup)
+            _arguments \
+                '--engine[OCI engine]:engine:(podman docker)' \
+                '--diff[diff against binary defaults]' \
+                '--tool[interactive diff tool]:command:' \
+                '--to[export fresh defaults to directory]:directory:_directories' \
+                '*:scope:(core templates)'
+            ;;
+        init)
+            local state tmpl="" i
+            for (( i = 3; i < CURRENT; i++ )); do
+                if [[ "${words[i]}" == (-t|--template) ]] && (( i + 1 < CURRENT )); then
+                    tmpl="${words[i+1]}"
+                elif [[ "${words[i]}" == --template=* ]]; then
+                    tmpl="${words[i]#--template=}"
+                elif [[ "${words[i]}" == -t=* ]]; then
+                    tmpl="${words[i]#-t=}"
+                fi
+            done
+            _arguments \
+                '--project[target project directory]:directory:_directories' \
+                '(-t --template)'{-t,--template}'[template name]:template:->templates' \
+                '--list[list available templates and languages]' \
+                '--diff[diff project against template]' \
+                '--tool[interactive diff tool]:command:' \
+                '--to[export rendered template to directory]:directory:_directories' \
+                '*:language:->langs'
+            case "$state" in
+                templates)
+                    local -a tmpls
+                    tmpls=(${(f)"$(ilmek __complete templates 2>/dev/null)"})
+                    _describe 'template' tmpls
+                    ;;
+                langs)
+                    local -a langs
+                    langs=(${(f)"$(ilmek __complete langs "$tmpl" 2>/dev/null)"})
+                    _describe 'language' langs
+                    ;;
+            esac
+            ;;
+        sync|up|down|doctor)
+            _arguments '--project[project directory]:directory:_directories'
+            ;;
+        status)
+            _arguments \
+                '--project[project directory]:directory:_directories' \
+                '--all[include universal routes]'
+            ;;
+        help)
+            if (( CURRENT == 3 )); then
+                local -a topics
+                topics=(${(f)"$(ilmek __complete topics 2>/dev/null)"})
+                _describe 'topic' topics
+            fi
+            ;;
+        completion)
+            if (( CURRENT == 3 )); then
+                local -a shells
+                shells=(bash zsh fish)
+                _describe 'shell' shells
+            fi
+            ;;
+        run)
+            shift 2 words
+            (( CURRENT -= 2 ))
+            _normal
+            ;;
+    esac
+}
+
+_ilmek "$@"
+`
+
+const fishCompletionScript = `# fish completion for ilmek
+# Install: ilmek completion fish > ~/.config/fish/completions/ilmek.fish
+
+function __ilmek_init_template
+    set -l tokens (commandline -opc)
+    for i in (seq (count $tokens))
+        if test "$tokens[$i]" = "-t" -o "$tokens[$i]" = "--template"
+            set -l next (math $i + 1)
+            if test $next -le (count $tokens)
+                echo $tokens[$next]
+                return
+            end
+        else if string match -qr '^--template=(.+)$' -- $tokens[$i]
+            string replace -r '^--template=' '' -- $tokens[$i]
+            return
+        else if string match -qr '^-t=(.+)$' -- $tokens[$i]
+            string replace -r '^-t=' '' -- $tokens[$i]
+            return
+        end
+    end
+end
+
+complete -c ilmek -f
+
+# Top-level subcommands
+complete -c ilmek -n "__fish_use_subcommand" -a setup -d "Bootstrap ~/.config/ilmek, config, templates and shims"
+complete -c ilmek -n "__fish_use_subcommand" -a init -d "Initialize a project from a template and sync shims"
+complete -c ilmek -n "__fish_use_subcommand" -a sync -d "Create missing shims for declared LSPs"
+complete -c ilmek -n "__fish_use_subcommand" -a up -d "Start the universal container for a project"
+complete -c ilmek -n "__fish_use_subcommand" -a down -d "Stop the universal container for a project"
+complete -c ilmek -n "__fish_use_subcommand" -a status -d "Show universal container and project routes"
+complete -c ilmek -n "__fish_use_subcommand" -a doctor -d "Check engine, compose, config, shims, and containers"
+complete -c ilmek -n "__fish_use_subcommand" -a run -d "Exec command with shims first on PATH"
+complete -c ilmek -n "__fish_use_subcommand" -a clean -d "Remove /tmp/ilmek-cache"
+complete -c ilmek -n "__fish_use_subcommand" -a version -d "Print build version"
+complete -c ilmek -n "__fish_use_subcommand" -a format-lsp -d "Run the formatter language server"
+complete -c ilmek -n "__fish_use_subcommand" -a completion -d "Print shell completion script"
+complete -c ilmek -n "__fish_use_subcommand" -a help -d "Show usage or read an embedded doc topic"
+
+# setup
+complete -c ilmek -n "__fish_seen_subcommand_from setup" -l engine -xa "podman docker" -d "OCI engine"
+complete -c ilmek -n "__fish_seen_subcommand_from setup" -l diff -d "Diff against binary defaults"
+complete -c ilmek -n "__fish_seen_subcommand_from setup" -l tool -r -d "Interactive diff tool"
+complete -c ilmek -n "__fish_seen_subcommand_from setup" -l to -xa "(__fish_complete_directories)" -d "Export fresh defaults to directory"
+complete -c ilmek -n "__fish_seen_subcommand_from setup" -a "core templates"
+
+# init
+complete -c ilmek -n "__fish_seen_subcommand_from init" -l project -xa "(__fish_complete_directories)" -d "Target project directory"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -s t -l template -xa "(ilmek __complete templates 2>/dev/null)" -d "Template name"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -l list -d "List available templates and languages"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -l diff -d "Diff project against template"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -l tool -r -d "Interactive diff tool"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -l to -xa "(__fish_complete_directories)" -d "Export rendered template to directory"
+complete -c ilmek -n "__fish_seen_subcommand_from init" -a "(ilmek __complete langs (__ilmek_init_template) 2>/dev/null)"
+
+# sync, up, down, doctor, status
+complete -c ilmek -n "__fish_seen_subcommand_from sync up down doctor status" -l project -xa "(__fish_complete_directories)" -d "Project directory"
+complete -c ilmek -n "__fish_seen_subcommand_from status" -l all -d "Include universal routes"
+
+# help
+complete -c ilmek -n "__fish_seen_subcommand_from help; and test (count (commandline -opc)) -eq 2" -a "(ilmek __complete topics 2>/dev/null)"
+
+# completion
+complete -c ilmek -n "__fish_seen_subcommand_from completion; and test (count (commandline -opc)) -eq 2" -a "bash zsh fish"
+
+# run
+complete -c ilmek -n "__fish_seen_subcommand_from run" -xa "(__fish_complete_subcommand --fcs-skip=2)"
+`

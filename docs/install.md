@@ -101,3 +101,20 @@ arguments is split at spaces. They give the compose file these variables to use:
 `ILMEK_PROJECT_NAME` (its last part), `ILMEK_UNIVERSAL_IMAGE` (the locally built
 universal image), and `ILMEK_UID` and
 `ILMEK_GID` (your user and group id, for engines without `keep-id`).
+
+## Shell completions
+
+`ilmek completion <shell>` prints completion scripts for `bash`, `zsh`, and
+`fish` (including dynamic completion for `-t <template>`, `<lang>` presets, and
+`ilmek help <topic>`):
+
+```sh
+# bash
+ilmek completion bash > ~/.local/share/bash-completion/completions/ilmek
+
+# zsh (ensure ~/.zfunc is in fpath before compinit)
+mkdir -p ~/.zfunc && ilmek completion zsh > ~/.zfunc/_ilmek
+
+# fish
+ilmek completion fish > ~/.config/fish/completions/ilmek.fish
+```
