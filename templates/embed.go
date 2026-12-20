@@ -7,3 +7,6 @@ import "embed"
 
 //go:embed all:universal all:default
 var FS embed.FS
+
+//go:embed README.md
+var ReadmeMD string

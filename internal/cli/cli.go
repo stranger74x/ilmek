@@ -63,7 +63,9 @@ func Run(args []string) int {
 		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio
 	case "version", "-v", "--version":
 		err = cmdVersion(rest)
-	case "help", "-h", "--help":
+	case "help":
+		err = cmdHelp(rest)
+	case "-h", "--help":
 		printUsage(os.Stdout) // asked for, so on stdout: `ilmek help | grep run` works
 		return 0
 	default:
@@ -75,7 +77,7 @@ func Run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	}
-	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" {
+	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" && cmd != "help" {
 		warnIfNoEmbeddedAgents()
 	}
 	if err != nil {
@@ -119,7 +121,9 @@ Usage:
   ilmek version                       print the build this binary was made from
   ilmek format-lsp                    a language server for the editor to start, that formats
                                       files with the commands in the project's config
+  ilmek help    [TOPIC]               show this usage, or read an embedded doc topic
 `)
+	fmt.Fprintf(w, "                                      (topics: %s)\n", strings.Join(helpTopicNames(), ", "))
 }
 
 // commandFlags is the flag set of one subcommand: always --project, plus

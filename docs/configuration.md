@@ -7,7 +7,7 @@ What ilmek reads, and what it checks. Which project a file belongs to is in
 
 ```
 ~/.config/ilmek/
-  config.toml                 # config_version + oci_engine = "podman" (or "docker")
+  config.toml                 # config_version, oci_engine ("podman"|"docker"), optional help_pager
   definitions.toml            # universal LSP routing table
   universal-compose.yaml      # compose definition for the universal environment
   universal-compose.git.yaml  # adds .git read-only, when the project has one
@@ -162,3 +162,21 @@ any argument that's a host path (or a `--flag=<path>` value) to its
 container-side equivalent, using the same H/C/R mapping described in [Paths and messages](paths.md) - so
 a server started with `--compile-commands-dir=/home/you/proj/build` sees
 `/workspace/build` inside the container.
+
+## Built-in documentation (`ilmek help <topic>`)
+
+User-facing docs are embedded inside the `ilmek` binary so they are always
+available offline and matched to your installed version (`ilmek help` lists
+all topics; `ilmek help formatting` prints this guide's formatting topic).
+
+By default, `ilmek help <topic>` writes plain Markdown to stdout. To view
+topics in an alternate-screen pager or Markdown renderer when stdout is a TTY,
+set `help_pager` in `~/.config/ilmek/config.toml` (or override it with
+`ILMEK_PAGER`):
+
+```toml
+help_pager = "bat --paging=always"   # or "glow -p", "less", "nvim -R"
+```
+
+When stdout is redirected or piped (not a TTY), the pager is bypassed and raw
+Markdown is written to stdout.

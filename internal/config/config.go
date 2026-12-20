@@ -212,6 +212,7 @@ const DefaultTemplate = "default"
 type Root struct {
 	OCIEngine     string // "podman" (default) or "docker"
 	ConfigVersion int    // 0 if unset in config.toml
+	HelpPager     string // optional command for `ilmek help <topic>` on a TTY
 }
 
 // inDir is the path of name inside Dir().
@@ -271,7 +272,7 @@ func LoadRoot() (Root, error) {
 	if err != nil {
 		return Root{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := checkKeys(doc, "", "oci_engine", "config_version"); err != nil {
+	if err := checkKeys(doc, "", "oci_engine", "config_version", "help_pager"); err != nil {
 		return Root{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if sections := doc.Sections(); len(sections) > 0 {
@@ -288,6 +289,7 @@ func LoadRoot() (Root, error) {
 	return Root{
 		OCIEngine:     doc.GetDefault("", "oci_engine", "podman"),
 		ConfigVersion: cfgVer,
+		HelpPager:     strings.TrimSpace(doc.GetDefault("", "help_pager", "")),
 	}, nil
 }
 
