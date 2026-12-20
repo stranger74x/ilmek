@@ -99,9 +99,10 @@ Usage:
                                       bootstrap ~/.config/ilmek, default config, templates and shims
                                       (no-op if already set up; --diff/--tool compare against binary defaults;
                                       --to DIR exports fresh defaults; SCOPE: core, templates, or relative path)
-  ilmek init    [--project DIR] [-t|--template NAME] [--list] [--diff] [--tool CMD] [LANG...]
+  ilmek init    [--project DIR] [-t|--template NAME] [--list] [--diff] [--tool CMD] [--to DIR] [LANG...]
                                       initialize a project from ~/.config/ilmek/templates/<NAME>
-                                      (default: "default") and sync shims (e.g. "ilmek init go python")
+                                      (default: "default") and sync shims (e.g. "ilmek init go python";
+                                      refuses if any non-append file already exists; --to DIR exports rendered files)
   ilmek sync    [--project DIR]       create any shim missing for the declared LSPs
                                       (run after editing definitions.toml or .ilmek.toml)
   ilmek up      [--project DIR]       start the universal container for a project
@@ -291,7 +292,7 @@ func cmdSetup(args []string) error {
 		if err != nil {
 			return err
 		}
-		return diffReferenceFiles(dir, scoped, *toolFlag, "")
+		return diffReferenceFiles(dir, scoped, *toolFlag, "only in binary defaults", "ilmek setup --to <dir>")
 	}
 
 	alreadySetup, err := isConfigDirInitialized(dir)

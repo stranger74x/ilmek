@@ -254,11 +254,64 @@ func TestInitDiffUsesCurrentUserTemplates(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("init --diff after template edit: code %d: %s", code, errOut)
 	}
-	if !strings.Contains(out, "Makefile") || !strings.Contains(out, "missing: justfile") {
-		t.Errorf("expected diff for Makefile and missing justfile, got:\n%s", out)
+	if !strings.Contains(out, "Makefile") || !strings.Contains(out, "not present locally") || !strings.Contains(out, "justfile") {
+		t.Errorf("expected diff for Makefile and not-present-locally justfile, got:\n%s", out)
+	}
+	if strings.Contains(out, "run `ilmek init") {
+		t.Errorf("init --diff must not suggest re-running plain init to recreate deleted files:\n%s", out)
 	}
 	// init --diff must never modify project files.
 	if _, err := os.Stat(filepath.Join(proj, "justfile")); !os.IsNotExist(err) {
 		t.Error("init --diff recreated deleted justfile")
+	}
+}
+
+func TestInitDiffWithAppendDirectives(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	tmplDir := filepath.Join(cfg, "ilmek", "templates", "appdiff")
+	if err := os.MkdirAll(filepath.Join(tmplDir, "project", ".git", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTmpl := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(tmplDir, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTmpl("project/.gitignore", "{{APPEND}}\ntarget/\n")
+	writeTmpl("project/.git/info/exclude", "{{APPEND_IF_EXISTS}}\n.ilmek.toml\n")
+
+	proj := t.TempDir()
+	// Existing .gitignore without target/, no .git/ directory.
+	if err := os.WriteFile(filepath.Join(proj, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// --diff shows only +target/ (not -*.log) and does not report missing .git/info/exclude.
+	code, out, errOut := runCLI(t, "init", "-t", "appdiff", "--diff", "--project", proj)
+	if code != 0 {
+		t.Fatalf("init --diff: code %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "+target/") {
+		t.Errorf("expected +target/ in append diff:\n%s", out)
+	}
+	if strings.Contains(out, "-*.log") {
+		t.Errorf("append diff must not show existing lines as deleted:\n%s", out)
+	}
+	if strings.Contains(out, ".git/info/exclude") {
+		t.Errorf("{{APPEND_IF_EXISTS}} missing file should not appear in diff:\n%s", out)
+	}
+
+	// Once target/ is present, --diff reports up to date.
+	if err := os.WriteFile(filepath.Join(proj, ".gitignore"), []byte("*.log\ntarget/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, "init", "-t", "appdiff", "--diff", "--project", proj)
+	if code != 0 || !strings.Contains(out, "up to date") {
+		t.Fatalf("init --diff when block present: code %d, out %q, err %q", code, out, errOut)
 	}
 }

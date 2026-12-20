@@ -18,11 +18,10 @@ import (
 // `<tool> <destFile> <refFile>` so the user can selectively merge changes.
 // Otherwise it prints a unified diff to stdout.
 //
-// When createHint is non-empty (e.g. for `ilmek init --diff`), missing files are
-// reported inline with a hint to run that command. When createHint is empty
-// (for `ilmek setup --diff`), missing files are summarized cleanly at the end as
-// "not present locally" without telling the user to re-run `ilmek setup`.
-func diffReferenceFiles(destDir string, refFiles map[string]string, tool, createHint string) error {
+// Files present in refFiles but absent in destDir are summarized at the end as
+// "not present locally (<missingLabel>, N file(s))" with a tip to export via
+// exportHint (e.g. `ilmek setup --to <dir>` or `ilmek init --to <dir>`).
+func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missingLabel, exportHint string) error {
 	if tool == "" {
 		tool = strings.TrimSpace(os.Getenv("ILMEK_DIFF_TOOL"))
 	}
@@ -45,9 +44,6 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, create
 		destPath := filepath.Join(destDir, filepath.FromSlash(rel))
 		destBytes, err := os.ReadFile(destPath) //nolint:gosec // G304: reading user's own config/project file to diff against reference
 		if errors.Is(err, fs.ErrNotExist) {
-			if createHint != "" {
-				fmt.Printf("missing: %s (run `%s` to create it)\n", rel, createHint)
-			}
 			missing = append(missing, rel)
 			continue
 		}
@@ -79,15 +75,17 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, create
 		}
 	}
 
-	if createHint == "" && len(missing) > 0 {
+	if len(missing) > 0 {
 		if diffCount > 0 {
 			fmt.Println()
 		}
-		fmt.Printf("not present locally (only in binary defaults, %d file(s)):\n", len(missing))
+		fmt.Printf("not present locally (%s, %d file(s)):\n", missingLabel, len(missing))
 		for _, rel := range missing {
 			fmt.Printf("  %s\n", rel)
 		}
-		fmt.Println("  (tip: use `ilmek setup --to <dir>` to export fresh defaults without modifying your config)")
+		if exportHint != "" {
+			fmt.Printf("  (tip: use `%s` to export fresh files without modifying this directory)\n", exportHint)
+		}
 	}
 
 	if diffCount == 0 && len(missing) == 0 {

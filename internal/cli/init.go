@@ -237,9 +237,101 @@ var (
 	listPlaceholder = regexp.MustCompile(`\{\{([A-Z][A-Z0-9_-]*)\}\}`)
 )
 
+type templateWriteMode int
+
+const (
+	writeCreate templateWriteMode = iota
+	writeAppend
+	writeAppendIfExists
+)
+
 type renderedFile struct {
 	content string
 	mode    fs.FileMode
+	write   templateWriteMode
+}
+
+func stripWriteDirective(raw string) (templateWriteMode, string) {
+	first, rest, hasNL := strings.Cut(raw, "\n")
+	first = strings.TrimPrefix(first, "\ufeff")
+	switch strings.TrimSpace(first) {
+	case "{{APPEND}}":
+		if !hasNL {
+			return writeAppend, ""
+		}
+		return writeAppend, rest
+	case "{{APPEND_IF_EXISTS}}":
+		if !hasNL {
+			return writeAppendIfExists, ""
+		}
+		return writeAppendIfExists, rest
+	default:
+		return writeCreate, raw
+	}
+}
+
+// appendBlock appends block to existing, inserting a single newline separator
+// only when existing is non-empty and does not already end with '\n'.
+// If existing already contains the block as contiguous whole lines (ignoring
+// CRLF differences), it returns (existing, false).
+func appendBlock(existing, block string) (string, bool) {
+	if strings.TrimSpace(block) == "" {
+		return existing, false
+	}
+	normExisting := strings.ReplaceAll(existing, "\r\n", "\n")
+	normNeedle := strings.Trim(strings.ReplaceAll(block, "\r\n", "\n"), "\n")
+	if containsLineBlock(normExisting, normNeedle) {
+		return existing, false
+	}
+	if existing == "" {
+		return block, true
+	}
+	if !strings.HasSuffix(existing, "\n") {
+		return existing + "\n" + block, true
+	}
+	return existing + block, true
+}
+
+func containsLineBlock(existing, needle string) bool {
+	if existing == "" || needle == "" {
+		return false
+	}
+	existLines := strings.Split(strings.TrimSuffix(existing, "\n"), "\n")
+	needleLines := strings.Split(needle, "\n")
+	if len(needleLines) > len(existLines) {
+		return false
+	}
+	for i := 0; i <= len(existLines)-len(needleLines); i++ {
+		match := true
+		for j := range needleLines {
+			if existLines[i+j] != needleLines[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNonDirAncestor reports whether any existing ancestor of dest inside root
+// is not a directory (for example, .git being a regular file in a git worktree
+// or a dangling symlink). Symlinks to directories are treated as directories.
+func hasNonDirAncestor(root, dest string) bool {
+	cur := filepath.Dir(dest)
+	for {
+		if cur == root || cur == filepath.Dir(cur) {
+			return false
+		}
+		if fi, err := os.Stat(cur); err == nil {
+			return !fi.IsDir()
+		} else if _, lerr := os.Lstat(cur); lerr == nil {
+			return true
+		}
+		cur = filepath.Dir(cur)
+	}
 }
 
 func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[string]renderedFile, []string, error) {
@@ -326,8 +418,12 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 		if err != nil {
 			return err
 		}
-		content := renderTemplateContent(string(data), lspSub.String(), listVals, snippetsBySlot, usedListKeys, usedSnippets)
-		rendered[filepath.ToSlash(rel)] = renderedFile{content: content, mode: mode}
+		writeMode, body := stripWriteDirective(string(data))
+		content := renderTemplateContent(body, lspSub.String(), listVals, snippetsBySlot, usedListKeys, usedSnippets)
+		if writeMode != writeCreate && strings.TrimSpace(content) == "" {
+			return nil
+		}
+		rendered[filepath.ToSlash(rel)] = renderedFile{content: content, mode: mode, write: writeMode}
 		return nil
 	})
 	if err != nil {
@@ -434,11 +530,21 @@ func cmdInit(args []string) error {
 	listFlag := f.Bool("list", false, "")
 	diffFlag := f.Bool("diff", false, "")
 	toolFlag := f.String("tool", "", "")
+	toFlag := f.String("to", "", "")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp
 		}
 		return fmt.Errorf("init: %w (see `ilmek help`)", err)
+	}
+	var toSet bool
+	f.Visit(func(fl *flag.Flag) {
+		if fl.Name == "to" {
+			toSet = true
+		}
+	})
+	if toSet && strings.TrimSpace(*toFlag) == "" {
+		return errors.New("init: --to directory path is empty")
 	}
 	if tmplLong != "" && tmplShort != "" && tmplLong != tmplShort {
 		return fmt.Errorf("init: conflicting -t %q and --template %q", tmplShort, tmplLong)
@@ -457,13 +563,17 @@ func cmdInit(args []string) error {
 	}
 
 	if *listFlag {
-		if *diffFlag || *toolFlag != "" || *dirFlag != "" {
-			return fmt.Errorf("init: --list cannot be combined with --diff, --tool, or --project")
+		if *diffFlag || *toolFlag != "" || *dirFlag != "" || toSet {
+			return fmt.Errorf("init: --list cannot be combined with --diff, --tool, --to, or --project")
 		}
 		if f.NArg() > 0 {
 			return fmt.Errorf("init: --list takes no language arguments (got %q)", f.Arg(0))
 		}
 		return printTemplateList(templatesDir, tmplName)
+	}
+
+	if toSet && (*diffFlag || *toolFlag != "" || *dirFlag != "") {
+		return errors.New("init: --to cannot be combined with --diff, --tool, or --project")
 	}
 
 	if tmplName == "" {
@@ -489,6 +599,18 @@ func cmdInit(args []string) error {
 		return err
 	}
 
+	rendered, warnings, err := renderProjectTemplates(projTmplDir, langsDir, f.Args())
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "ilmek: warning: %s\n", w)
+	}
+
+	if toSet {
+		return exportInitFiles(*toFlag, rendered)
+	}
+
 	targetDir := *dirFlag
 	if targetDir == "" {
 		targetDir, err = os.Getwd()
@@ -509,27 +631,15 @@ func cmdInit(args []string) error {
 		}
 	}
 
-	rendered, warnings, err := renderProjectTemplates(projTmplDir, langsDir, f.Args())
-	if err != nil {
-		return err
-	}
-	for _, w := range warnings {
-		fmt.Fprintf(os.Stderr, "ilmek: warning: %s\n", w)
-	}
+	hintSuffix := formatInitHintArgs(tmplName, f.Args())
 
 	if *diffFlag || *toolFlag != "" {
-		hint := "ilmek init"
-		if tmplName != config.DefaultTemplate {
-			hint += " -t " + tmplName
+		refContents, err := buildInitDiffRefs(targetDir, rendered)
+		if err != nil {
+			return err
 		}
-		if len(f.Args()) > 0 {
-			hint += " " + strings.Join(f.Args(), " ")
-		}
-		refContents := make(map[string]string, len(rendered))
-		for rel, rf := range rendered {
-			refContents[rel] = rf.content
-		}
-		return diffReferenceFiles(targetDir, refContents, *toolFlag, hint)
+		exportHint := "ilmek init --to <dir>" + hintSuffix
+		return diffReferenceFiles(targetDir, refContents, *toolFlag, "only in template", exportHint)
 	}
 
 	rels := make([]string, 0, len(rendered))
@@ -538,22 +648,98 @@ func cmdInit(args []string) error {
 	}
 	sort.Strings(rels)
 
+	// All-or-nothing preflight: verify no non-append target already exists
+	// (and no append target is a directory/broken symlink or blocked by a non-dir
+	// ancestor) before modifying anything on disk.
+	var conflicts []string
 	for _, rel := range rels {
+		rf := rendered[rel]
 		dest := filepath.Join(targetDir, filepath.FromSlash(rel))
+		if hasNonDirAncestor(targetDir, dest) {
+			if rf.write != writeAppendIfExists {
+				conflicts = append(conflicts, rel+" (parent is not a directory)")
+			}
+			continue
+		}
 		if _, err := os.Lstat(dest); err == nil {
-			fmt.Printf("skipped %s (already exists)\n", rel)
+			switch rf.write {
+			case writeCreate:
+				conflicts = append(conflicts, rel)
+			case writeAppend, writeAppendIfExists:
+				fi, serr := os.Stat(dest)
+				switch {
+				case serr != nil:
+					conflicts = append(conflicts, rel+" (unreadable or broken symlink)")
+				case fi.IsDir():
+					conflicts = append(conflicts, rel+" (is a directory)")
+				case !fi.Mode().IsRegular():
+					conflicts = append(conflicts, rel+" (not a regular file)")
+				}
+			}
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: creating project template subdirs (e.g. dev/)
-			return err
+	}
+	if len(conflicts) > 0 {
+		var msg strings.Builder
+		fmt.Fprintf(&msg, "init: refused because %d file(s) already exist (nothing changed):", len(conflicts))
+		for _, c := range conflicts {
+			fmt.Fprintf(&msg, "\n  %s", c)
 		}
+		fmt.Fprintf(&msg, "\n  review changes vs template: ilmek init --diff%s", hintSuffix)
+		fmt.Fprintf(&msg, "\n  merge interactively:        ilmek init --tool \"nvim -d\"%s", hintSuffix)
+		fmt.Fprintf(&msg, "\n  export fresh template:      ilmek init --to <dir>%s", hintSuffix)
+		fmt.Fprintf(&msg, "\n  update shims:               ilmek sync")
+		return errors.New(msg.String())
+	}
+
+	for _, rel := range rels {
 		rf := rendered[rel]
-		if err := os.WriteFile(dest, []byte(rf.content), rf.mode); err != nil {
-			return err
+		dest := filepath.Join(targetDir, filepath.FromSlash(rel))
+		switch rf.write {
+		case writeCreate:
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: creating project template subdirs (e.g. dev/)
+				return err
+			}
+			if err := os.WriteFile(dest, []byte(rf.content), rf.mode); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s\n", rel)
+
+		case writeAppend, writeAppendIfExists:
+			existingBytes, err := os.ReadFile(dest) //nolint:gosec // G304: reading project file to append template block
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) || (rf.write == writeAppendIfExists && hasNonDirAncestor(targetDir, dest)) {
+					if rf.write == writeAppendIfExists {
+						fmt.Printf("skipped %s (does not exist)\n", rel)
+						continue
+					}
+					if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: creating project template subdirs
+						return err
+					}
+					if err := os.WriteFile(dest, []byte(rf.content), rf.mode); err != nil {
+						return err
+					}
+					fmt.Printf("wrote %s\n", rel)
+					continue
+				}
+				return err
+			}
+			updated, changed := appendBlock(string(existingBytes), rf.content)
+			if !changed {
+				fmt.Printf("skipped %s (already present)\n", rel)
+				continue
+			}
+			fi, err := os.Stat(dest)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(dest, []byte(updated), fi.Mode().Perm()); err != nil { //nolint:gosec // G703: dest is derived from user's own template relative path under targetDir
+				return err
+			}
+			fmt.Printf("appended %s\n", rel)
 		}
-		fmt.Printf("wrote %s\n", rel)
 	}
 
 	names, err := config.AllKnownBinaryNames(targetDir)
@@ -568,6 +754,86 @@ func cmdInit(args []string) error {
 	if meta.next != "" {
 		fmt.Printf("next: %s\n", meta.next)
 	}
+	return nil
+}
+
+func formatInitHintArgs(tmplName string, langs []string) string {
+	var b strings.Builder
+	if tmplName != "" && tmplName != config.DefaultTemplate {
+		b.WriteString(" -t ")
+		b.WriteString(tmplName)
+	}
+	for _, l := range langs {
+		b.WriteByte(' ')
+		b.WriteString(l)
+	}
+	return b.String()
+}
+
+func buildInitDiffRefs(targetDir string, rendered map[string]renderedFile) (map[string]string, error) {
+	refContents := make(map[string]string, len(rendered))
+	for rel, rf := range rendered {
+		if rf.write == writeCreate {
+			refContents[rel] = rf.content
+			continue
+		}
+		destPath := filepath.Join(targetDir, filepath.FromSlash(rel))
+		existingBytes, err := os.ReadFile(destPath) //nolint:gosec // G304: reading project file to compute append diff
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || (rf.write == writeAppendIfExists && hasNonDirAncestor(targetDir, destPath)) {
+				if rf.write == writeAppendIfExists {
+					continue
+				}
+				refContents[rel] = rf.content
+				continue
+			}
+			return nil, err
+		}
+		combined, _ := appendBlock(string(existingBytes), rf.content)
+		refContents[rel] = combined
+	}
+	return refContents, nil
+}
+
+func exportInitFiles(targetDir string, rendered map[string]renderedFile) error {
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(absTarget); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("init: --to %s: not a directory", absTarget)
+		}
+		entries, err := os.ReadDir(absTarget)
+		if err != nil {
+			return fmt.Errorf("init: --to %s: %w", absTarget, err)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("init: --to %s: directory is not empty (pass a new or empty directory)", absTarget)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("init: --to %s: %w", absTarget, err)
+	}
+
+	if err := os.MkdirAll(absTarget, 0o755); err != nil { //nolint:gosec // G301: exported template dir holds non-secret files
+		return err
+	}
+	rels := make([]string, 0, len(rendered))
+	for rel := range rendered {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		rf := rendered[rel]
+		dest := filepath.Join(absTarget, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: exported template subdirs hold non-secret files
+			return err
+		}
+		if err := os.WriteFile(dest, []byte(rf.content), rf.mode); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("exported %d file(s) to %s\n", len(rels), absTarget)
 	return nil
 }
 
