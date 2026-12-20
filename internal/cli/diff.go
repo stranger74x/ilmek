@@ -17,6 +17,11 @@ import (
 // is set, it launches that tool interactively for each differing file as
 // `<tool> <destFile> <refFile>` so the user can selectively merge changes.
 // Otherwise it prints a unified diff to stdout.
+//
+// When createHint is non-empty (e.g. for `ilmek init --diff`), missing files are
+// reported inline with a hint to run that command. When createHint is empty
+// (for `ilmek setup --diff`), missing files are summarized cleanly at the end as
+// "not present locally" without telling the user to re-run `ilmek setup`.
 func diffReferenceFiles(destDir string, refFiles map[string]string, tool, createHint string) error {
 	if tool == "" {
 		tool = strings.TrimSpace(os.Getenv("ILMEK_DIFF_TOOL"))
@@ -33,14 +38,17 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, create
 	}
 	sort.Strings(rels)
 
-	var diffCount, missingCount int
+	var diffCount int
+	var missing []string
 	for _, rel := range rels {
 		refContent := refFiles[rel]
 		destPath := filepath.Join(destDir, filepath.FromSlash(rel))
 		destBytes, err := os.ReadFile(destPath) //nolint:gosec // G304: reading user's own config/project file to diff against reference
 		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Printf("missing: %s (run `%s` to create it)\n", rel, createHint)
-			missingCount++
+			if createHint != "" {
+				fmt.Printf("missing: %s (run `%s` to create it)\n", rel, createHint)
+			}
+			missing = append(missing, rel)
 			continue
 		}
 		if err != nil {
@@ -71,7 +79,18 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, create
 		}
 	}
 
-	if diffCount == 0 && missingCount == 0 {
+	if createHint == "" && len(missing) > 0 {
+		if diffCount > 0 {
+			fmt.Println()
+		}
+		fmt.Printf("not present locally (only in binary defaults, %d file(s)):\n", len(missing))
+		for _, rel := range missing {
+			fmt.Printf("  %s\n", rel)
+		}
+		fmt.Println("  (tip: use `ilmek setup --to <dir>` to export fresh defaults without modifying your config)")
+	}
+
+	if diffCount == 0 && len(missing) == 0 {
 		fmt.Println("up to date (no differences)")
 		return nil
 	}

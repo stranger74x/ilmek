@@ -15,9 +15,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -93,9 +95,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `ilmek - transparent container-exec LSP bridge
 
 Usage:
-  ilmek setup   [--engine podman|docker] [--diff] [--tool CMD]
-                                      create ~/.config/ilmek, default config, templates and shims
-                                      (--diff compares against binary defaults; --tool launches a diff/merge tool)
+  ilmek setup   [--engine podman|docker] [--diff] [--tool CMD] [--to DIR] [SCOPE...]
+                                      bootstrap ~/.config/ilmek, default config, templates and shims
+                                      (no-op if already set up; --diff/--tool compare against binary defaults;
+                                      --to DIR exports fresh defaults; SCOPE: core, templates, or relative path)
   ilmek init    [--project DIR] [-t|--template NAME] [--list] [--diff] [--tool CMD] [LANG...]
                                       initialize a project from ~/.config/ilmek/templates/<NAME>
                                       (default: "default") and sync shims (e.g. "ilmek init go python")
@@ -218,19 +221,38 @@ func cmdSetup(args []string) error {
 	engineFlag := fs.String("engine", "", "")
 	diffFlag := fs.Bool("diff", false, "")
 	toolFlag := fs.String("tool", "", "")
+	toFlag := fs.String("to", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp
 		}
 		return fmt.Errorf("setup: %w (see `ilmek help`)", err)
 	}
-	if err := noArgs("setup", fs.Args()); err != nil {
-		return err
-	}
 	isDiff := *diffFlag || *toolFlag != ""
+	var toSet bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "to" {
+			toSet = true
+		}
+	})
+	isExport := toSet
+	if isExport && strings.TrimSpace(*toFlag) == "" {
+		return errors.New("setup: --to directory path is empty")
+	}
+	if isDiff && isExport {
+		return errors.New("setup: --to cannot be combined with --diff or --tool")
+	}
+
+	scopes := fs.Args()
+	if !isDiff && !isExport {
+		if err := noArgs("setup", scopes); err != nil {
+			return err
+		}
+	}
+
 	var engine string
 	var err error
-	if isDiff && *engineFlag != "" {
+	if (isDiff || isExport) && *engineFlag != "" {
 		if *engineFlag != "podman" && *engineFlag != "docker" {
 			return fmt.Errorf("setup: --engine must be podman or docker, not %q", *engineFlag)
 		}
@@ -238,22 +260,51 @@ func cmdSetup(args []string) error {
 	} else {
 		engine, err = setupEngine(*engineFlag)
 		if err != nil {
-			return err
+			if isExport && *engineFlag == "" {
+				fmt.Fprintf(os.Stderr, "ilmek: warning: %v; exporting podman defaults (pass --engine docker for docker)\n", err)
+				engine = "podman"
+			} else {
+				return err
+			}
 		}
 	}
-	dir, err := config.Dir()
-	if err != nil {
-		return err
-	}
+
 	refFiles, err := setupReferenceFiles(engine)
 	if err != nil {
 		return err
 	}
+
+	if isExport {
+		return exportSetupFiles(*toFlag, refFiles, scopes)
+	}
+
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+
 	if isDiff {
 		if err := requireSetup(); err != nil {
 			return err
 		}
-		return diffReferenceFiles(dir, refFiles, *toolFlag, "ilmek setup")
+		scoped, err := filterSetupFiles(refFiles, scopes)
+		if err != nil {
+			return err
+		}
+		return diffReferenceFiles(dir, scoped, *toolFlag, "")
+	}
+
+	alreadySetup, err := isConfigDirInitialized(dir)
+	if err != nil {
+		return err
+	}
+	if alreadySetup {
+		fmt.Printf("%s is already set up (nothing changed)\n", dir)
+		fmt.Println("  review changes vs defaults: ilmek setup --diff [core|templates]")
+		fmt.Println("  merge interactively:        ilmek setup --tool \"nvim -d\" [core|templates]")
+		fmt.Println("  export fresh defaults:      ilmek setup --to <dir> [core|templates]")
+		fmt.Println("  update shims:               ilmek sync")
+		return nil
 	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the config directory holds routes and shims, nothing secret; 755 as for any config directory
@@ -276,6 +327,144 @@ func cmdSetup(args []string) error {
 	fmt.Printf("  project templates:      %s (used by `ilmek init`; customize freely)\n", filepath.Join(dir, "templates"))
 	fmt.Println("  note: templates/default/project/ ships both Makefile and justfile, both mounted :ro in compose.yaml;")
 	fmt.Println("        if you remove one, remove its mount line in compose.yaml too.")
+	return nil
+}
+
+// isConfigDirInitialized reports whether configDir already exists and is non-empty.
+// An absent or completely empty directory is treated as uninitialized so `ilmek setup`
+// can bootstrap it; once initialized, plain `ilmek setup` is a no-op and never
+// resurrects files the user intentionally deleted.
+func isConfigDirInitialized(configDir string) (bool, error) {
+	entries, err := os.ReadDir(configDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return len(entries) > 0, nil
+}
+
+func normalizeSetupScope(raw string) (string, error) {
+	s := path.Clean(strings.Trim(filepath.ToSlash(raw), "/"))
+	if s == "" || s == "." || s == ".." || strings.HasPrefix(s, "../") {
+		return "", fmt.Errorf("setup: invalid scope %q", raw)
+	}
+	return s, nil
+}
+
+// filterSetupFiles narrows refFiles by optional scope arguments:
+//   - empty scopes: all reference files
+//   - "core": runtime config files outside templates/
+//   - "templates": all built-in templates under templates/
+//   - any other string: exact relative file path or directory prefix
+func filterSetupFiles(refFiles map[string]string, scopes []string) (map[string]string, error) {
+	if len(scopes) == 0 {
+		return refFiles, nil
+	}
+	out := make(map[string]string)
+	for _, raw := range scopes {
+		s, err := normalizeSetupScope(raw)
+		if err != nil {
+			return nil, err
+		}
+		matched := 0
+		switch s {
+		case "core":
+			for rel, content := range refFiles {
+				if !strings.HasPrefix(rel, "templates/") {
+					out[rel] = content
+					matched++
+				}
+			}
+		case "templates":
+			for rel, content := range refFiles {
+				if strings.HasPrefix(rel, "templates/") {
+					out[rel] = content
+					matched++
+				}
+			}
+		default:
+			prefix := s + "/"
+			for rel, content := range refFiles {
+				if rel == s || strings.HasPrefix(rel, prefix) {
+					out[rel] = content
+					matched++
+				}
+			}
+		}
+		if matched == 0 {
+			return nil, fmt.Errorf("setup: unknown scope %q (use \"core\", \"templates\", or a relative path such as \"universal-compose.yaml\" or \"templates/default\")", raw)
+		}
+	}
+	return out, nil
+}
+
+// exportSetupFiles writes the selected reference files into targetDir without
+// touching ~/.config/ilmek or shims. targetDir must not exist yet or must be empty.
+// When a single directory scope is given (e.g. "templates" or "templates/default"),
+// that prefix is stripped so targetDir becomes the exported directory itself.
+func exportSetupFiles(targetDir string, refFiles map[string]string, scopes []string) error {
+	scoped, err := filterSetupFiles(refFiles, scopes)
+	if err != nil {
+		return err
+	}
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(absTarget); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("setup: --to %s: not a directory", absTarget)
+		}
+		entries, err := os.ReadDir(absTarget)
+		if err != nil {
+			return fmt.Errorf("setup: --to %s: %w", absTarget, err)
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("setup: --to %s: directory is not empty (pass a new or empty directory)", absTarget)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("setup: --to %s: %w", absTarget, err)
+	}
+
+	stripPrefix := ""
+	if len(scopes) == 1 {
+		s, err := normalizeSetupScope(scopes[0])
+		if err == nil && s != "core" {
+			prefix := s + "/"
+			allUnderPrefix := len(scoped) > 0
+			for rel := range scoped {
+				if !strings.HasPrefix(rel, prefix) {
+					allUnderPrefix = false
+					break
+				}
+			}
+			if allUnderPrefix {
+				stripPrefix = prefix
+			}
+		}
+	}
+
+	if err := os.MkdirAll(absTarget, 0o755); err != nil { //nolint:gosec // G301: exported template/config dir holds non-secret files
+		return err
+	}
+	rels := make([]string, 0, len(scoped))
+	for rel := range scoped {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		outRel := strings.TrimPrefix(rel, stripPrefix)
+		dest := filepath.Join(absTarget, filepath.FromSlash(outRel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: exported template/config subdirs hold non-secret files
+			return err
+		}
+		if err := os.WriteFile(dest, []byte(scoped[rel]), 0o644); err != nil { //nolint:gosec // G306: exported default config/template file
+			return err
+		}
+	}
+	fmt.Printf("exported %d file(s) to %s\n", len(rels), absTarget)
 	return nil
 }
 
@@ -376,8 +565,12 @@ func requireSetup() error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s does not exist yet: run `ilmek setup` first", dir)
+	initialized, err := isConfigDirInitialized(dir)
+	if err != nil {
+		return err
+	}
+	if !initialized {
+		return fmt.Errorf("%s is not set up yet: run `ilmek setup` first", dir)
 	}
 	return nil
 }
@@ -531,7 +724,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return nil, "", err
 	}
 	if _, err := os.Stat(composePath); errors.Is(err, fs.ErrNotExist) {
-		return nil, "", fmt.Errorf("%s does not exist: `ilmek setup` writes it", composePath)
+		return nil, "", fmt.Errorf("%s does not exist (export a fresh copy with `ilmek setup --to <dir> core`)", composePath)
 	}
 	files = []string{composePath}
 	if _, err := os.Stat(filepath.Join(project, ".git")); err != nil {
@@ -541,7 +734,7 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 		return files, fmt.Sprintf(".git: cannot be read (%v), so it is not made read-only", err), nil
 	}
 	if _, err := os.Stat(gitComposePath); err != nil {
-		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (ilmek setup writes it)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
+		return files, fmt.Sprintf(".git: stays writable in the container, because %s is missing (export a fresh copy with `ilmek setup --to <dir> core`)", gitComposePath), nil //nolint:nilerr // said in the note: not an error, the container must still start
 	}
 	return append(files, gitComposePath), ".git: read-only in the container", nil
 }

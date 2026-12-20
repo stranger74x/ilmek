@@ -102,7 +102,7 @@ func cmdDoctor(args []string) error {
 	composePath, err := config.UniversalComposePath()
 	if err == nil {
 		if composeData, err := os.ReadFile(composePath); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G304
-			warn("universal-compose.yaml missing (run `ilmek setup`)")
+			warn("universal-compose.yaml missing (export a fresh copy with `ilmek setup --to <dir> core`)")
 		} else if err != nil {
 			fail("universal-compose.yaml: %v", err)
 		} else if engineOK {

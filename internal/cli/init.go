@@ -37,7 +37,7 @@ func setupReferenceFiles(engine string) (map[string]string, error) {
 		switch {
 		case strings.HasPrefix(path, "universal/"):
 			rel = path
-		case strings.HasPrefix(path, "default/"):
+		case strings.Contains(path, "/"):
 			rel = "templates/" + path
 		default:
 			return nil

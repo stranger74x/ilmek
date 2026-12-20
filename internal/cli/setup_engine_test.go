@@ -61,8 +61,9 @@ func TestSetupEngineDockerWritesTheDockerFiles(t *testing.T) {
 	}
 }
 
-// With no flag, setup follows the engine the config already names: a missing
-// compose file is written for that engine.
+// With no --engine flag, setup --to and setup --diff follow the engine an
+// existing config.toml already names, while plain setup does not resurrect
+// missing files once the config dir is initialized.
 func TestSetupFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	cfg := isolated(t)
 	dir := filepath.Join(cfg, "ilmek")
@@ -72,11 +73,25 @@ func TestSetupFollowsTheEngineInAnExistingConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("oci_engine = \"docker\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := runCLI(t, "setup"); code != 0 {
-		t.Fatalf("setup: code %d: %s", code, errOut)
+	// Plain setup on an initialized config dir is a no-op (exit 0) and must not
+	// resurrect missing files.
+	if code, out, errOut := runCLI(t, "setup"); code != 0 || !strings.Contains(out, "already set up") {
+		t.Fatalf("setup on initialized dir: code %d, out %q, err %q", code, out, errOut)
 	}
-	if _, compose := setupFiles(t, cfg); !strings.Contains(compose, "ILMEK_UID") {
-		t.Error("the compose file is not the docker one")
+	if _, err := os.Stat(filepath.Join(dir, "universal-compose.yaml")); !os.IsNotExist(err) {
+		t.Error("plain setup resurrected missing universal-compose.yaml")
+	}
+	// Export with --to follows the engine in config.toml.
+	exportDir := filepath.Join(t.TempDir(), "core")
+	if code, _, errOut := runCLI(t, "setup", "--to", exportDir, "core"); code != 0 {
+		t.Fatalf("setup --to core: code %d: %s", code, errOut)
+	}
+	compose, err := os.ReadFile(filepath.Join(exportDir, "universal-compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(compose), "ILMEK_UID") {
+		t.Error("exported compose file is not the docker one")
 	}
 }
 
