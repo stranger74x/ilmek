@@ -19,12 +19,24 @@ ilmek is built for a **lean host editor + CLI workflow**:
   `Containerfile` and `compose.yaml` files. Builds, tests, git, debugging, and
   automation stay in your shell where you already know the commands and have
   full scripting power—no proprietary wrapper, no headless IDE server inside the
-  container, and instant startup.
+  container, and sub-second startup.
 - **Not the right tool if:** you rely on editor-specific GUI extensions running
   inside the container (VS Code sidebar panels, GUI test explorers, integrated
   debug UIs, or remote extension hosts). Because ilmek uses zero editor plugins
   and speaks only standard LSP, it deliberately does not provide those features;
   Dev Containers / VS Code Remote is the better fit for that workflow.
+
+### Where ilmek sits (simplest to heaviest)
+
+| Approach | Editor support | Multi-container LSPs | General LSPs (YAML, TOML, Bash) | Host isolation & startup |
+|---|---|---|---|---|
+| **Editor inside container** (bind-mounted TUI) | Static TUI only (ABI/plugin/terminfo friction; no GUI) | One container per editor instance | Must install into each project image | Mounts editor config/sockets; fast |
+| **ilmek** (host editor + LSP shims) | Any LSP editor, zero plugins | Yes — route each LSP to its own container in one window | Baked once in `universal` container; never pollutes project images | Host editor, git, SSH, clipboard stay on host; sub-second |
+| **Dev Containers** (remote IDE server) | Narrow; outside VS Code implementations vary and have quirks | Compose can start multiple services, but attaches to one `service` per window | Extensions often re-download tools into the writable layer on rebuild | Headless IDE server in container; heavier, slower startup |
+
+Even if you don't want to hand-craft container setups, `ilmek setup` and
+`ilmek init <lang...>` give you sensible defaults out of the box—while keeping
+plain files underneath if you ever want full control.
 
 ## How it works
 
