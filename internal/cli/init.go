@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -231,11 +230,122 @@ func listAvailableTemplates(templatesDir string) []string {
 	return out
 }
 
-var (
-	snippetLineRe   = regexp.MustCompile(`^([ \t]*)\{\{SNIPPET:([a-zA-Z0-9_.-]+)\}\}[ \t]*\r?$`)
-	snippetInlineRe = regexp.MustCompile(`\{\{SNIPPET:([a-zA-Z0-9_.-]+)\}\}`)
-	listPlaceholder = regexp.MustCompile(`\{\{([A-Z][A-Z0-9_-]*)\}\}`)
-)
+func isListKeyChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func isSnippetSlotChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+}
+
+// expandListPlaceholders replaces {{LSPS}} and {{<UPPER_KEY>}} tokens without
+// pulling in regexp.
+func expandListPlaceholders(content, lspSub string, listVals map[string][]string, usedListKeys map[string]bool) string {
+	if !strings.Contains(content, "{{") {
+		return content
+	}
+	var b strings.Builder
+	b.Grow(len(content))
+	i := 0
+	for {
+		rel := strings.Index(content[i:], "{{")
+		if rel < 0 {
+			b.WriteString(content[i:])
+			return b.String()
+		}
+		start := i + rel
+		keyStart := start + 2
+		j := keyStart
+		if j < len(content) && content[j] >= 'A' && content[j] <= 'Z' {
+			j++
+			for j < len(content) && isListKeyChar(content[j]) {
+				j++
+			}
+			if j+1 < len(content) && content[j] == '}' && content[j+1] == '}' {
+				key := content[keyStart:j]
+				usedListKeys[key] = true
+				b.WriteString(content[i:start])
+				if key == "LSPS" {
+					b.WriteString(lspSub)
+				} else if vals := listVals[key]; len(vals) > 0 {
+					b.WriteByte(' ')
+					b.WriteString(strings.Join(vals, " "))
+				}
+				i = j + 2
+				continue
+			}
+		}
+		b.WriteString(content[i : start+1])
+		i = start + 1
+	}
+}
+
+// parseStandaloneSnippetLine reports whether line is a standalone
+// `{{SNIPPET:<slot>}}` line (optional leading/trailing spaces/tabs and CR).
+func parseStandaloneSnippetLine(line string) (indent, slot string, ok bool) {
+	trimmedCR := strings.TrimSuffix(line, "\r")
+	lead := 0
+	for lead < len(trimmedCR) && (trimmedCR[lead] == ' ' || trimmedCR[lead] == '\t') {
+		lead++
+	}
+	const prefix = "{{SNIPPET:"
+	rest := trimmedCR[lead:]
+	if !strings.HasPrefix(rest, prefix) {
+		return "", "", false
+	}
+	after := rest[len(prefix):]
+	closeIdx := strings.Index(after, "}}")
+	if closeIdx <= 0 {
+		return "", "", false
+	}
+	rawSlot := after[:closeIdx]
+	for i := 0; i < len(rawSlot); i++ {
+		if !isSnippetSlotChar(rawSlot[i]) {
+			return "", "", false
+		}
+	}
+	trail := after[closeIdx+2:]
+	for i := 0; i < len(trail); i++ {
+		if trail[i] != ' ' && trail[i] != '\t' {
+			return "", "", false
+		}
+	}
+	return trimmedCR[:lead], strings.ToLower(rawSlot), true
+}
+
+// expandInlineSnippets replaces inline {{SNIPPET:<slot>}} tokens in line.
+func expandInlineSnippets(line string, snippetsBySlot map[string][]string, usedSnippets map[string]bool) string {
+	const prefix = "{{SNIPPET:"
+	if !strings.Contains(line, prefix) {
+		return line
+	}
+	var b strings.Builder
+	b.Grow(len(line))
+	i := 0
+	for {
+		rel := strings.Index(line[i:], prefix)
+		if rel < 0 {
+			b.WriteString(line[i:])
+			return b.String()
+		}
+		start := i + rel
+		slotStart := start + len(prefix)
+		j := slotStart
+		for j < len(line) && isSnippetSlotChar(line[j]) {
+			j++
+		}
+		if j > slotStart && j+1 < len(line) && line[j] == '}' && line[j+1] == '}' {
+			slot := strings.ToLower(line[slotStart:j])
+			usedSnippets[slot] = true
+			b.WriteString(line[i:start])
+			b.WriteString(strings.Join(snippetsBySlot[slot], "\n\n"))
+			i = j + 2
+			continue
+		}
+		b.WriteString(line[i:slotStart])
+		i = slotStart
+	}
+}
 
 type templateWriteMode int
 
@@ -343,7 +453,11 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 	var lsps []string
 	var presets []langPreset
 
-	for _, lang := range langs {
+	sortedLangs := make([]string, len(langs))
+	copy(sortedLangs, langs)
+	sort.Strings(sortedLangs)
+
+	for _, lang := range sortedLangs {
 		if seenLang[lang] {
 			continue
 		}
@@ -465,18 +579,7 @@ func renderTemplateContent(
 ) string {
 	// 1. Expand {{LSPS}} and {{<UPPER_KEY>}} list placeholders first so that
 	// literal {{...}} tokens inside snippet bodies are never re-interpreted.
-	res := listPlaceholder.ReplaceAllStringFunc(content, func(match string) string {
-		key := match[2 : len(match)-2]
-		usedListKeys[key] = true
-		if key == "LSPS" {
-			return lspSub
-		}
-		vals := listVals[key]
-		if len(vals) == 0 {
-			return ""
-		}
-		return " " + strings.Join(vals, " ")
-	})
+	res := expandListPlaceholders(content, lspSub, listVals, usedListKeys)
 
 	// 2. Expand {{SNIPPET:<name>}} line-by-line so standalone placeholder lines
 	// preserve their leading indentation across multiline snippets and disappear
@@ -485,9 +588,7 @@ func renderTemplateContent(
 	rawLines := strings.Split(strings.TrimSuffix(res, "\n"), "\n")
 	outLines := make([]string, 0, len(rawLines))
 	for _, line := range rawLines {
-		if m := snippetLineRe.FindStringSubmatch(line); m != nil {
-			indent := m[1]
-			slot := strings.ToLower(m[2])
+		if indent, slot, ok := parseStandaloneSnippetLine(line); ok {
 			usedSnippets[slot] = true
 			blocks := snippetsBySlot[slot]
 			if len(blocks) == 0 {
@@ -504,12 +605,7 @@ func renderTemplateContent(
 			continue
 		}
 		if strings.Contains(line, "{{SNIPPET:") {
-			line = snippetInlineRe.ReplaceAllStringFunc(line, func(match string) string {
-				m := snippetInlineRe.FindStringSubmatch(match)
-				slot := strings.ToLower(m[1])
-				usedSnippets[slot] = true
-				return strings.Join(snippetsBySlot[slot], "\n\n")
-			})
+			line = expandInlineSnippets(line, snippetsBySlot, usedSnippets)
 		}
 		outLines = append(outLines, line)
 	}

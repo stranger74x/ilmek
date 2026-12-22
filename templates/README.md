@@ -49,7 +49,11 @@ ilmek run hx .                    # start your editor
 ## How placeholders work
 
 Every file under `templates/<name>/project/` is rendered with simple,
-purely-additive placeholder substitution (no control flow):
+purely-additive placeholder substitution (no control flow). Selected language
+names are deduplicated and **sorted alphabetically** before rendering so
+`ilmek init go python` and `ilmek init python go` produce byte-for-byte
+identical files (maximizing Containerfile layer cache hits across projects and
+keeping `ilmek init --diff` order-independent):
 
 - **`{{LSPS}}`** — filled from `lsps = [...]` in each selected `lang.toml`
   (formatted as TOML array entries for `.ilmek.toml`).

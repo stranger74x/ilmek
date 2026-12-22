@@ -717,3 +717,65 @@ func TestInitAppendEdgeCasesBOMPartialLineAndSymlinks(t *testing.T) {
 		}
 	}
 }
+
+func TestInitSortsLanguagesAlphabeticallyForDeterministicOutput(t *testing.T) {
+	isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	if code, _, errOut := runCLI(t, "init", "--project", projA, "rust", "go", "python"); code != 0 {
+		t.Fatalf("init rust go python: code %d: %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "init", "--project", projB, "python", "rust", "go"); code != 0 {
+		t.Fatalf("init python rust go: code %d: %s", code, errOut)
+	}
+
+	for _, rel := range []string{"dev/Containerfile", ".ilmek.toml"} {
+		a, err := os.ReadFile(filepath.Join(projA, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(projB, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(a) != string(b) {
+			t.Errorf("%s differed when languages were passed in different order:\n--- A ---\n%s\n--- B ---\n%s", rel, a, b)
+		}
+	}
+
+	// Verify alphabetical order in dev/Containerfile: Go before Python before Rust.
+	cfBytes, err := os.ReadFile(filepath.Join(projA, "dev", "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf := string(cfBytes)
+	iGo := strings.Index(cf, "# --- Go")
+	iPy := strings.Index(cf, "# --- Python")
+	iRs := strings.Index(cf, "# --- Rust")
+	if iGo < 0 || iGo >= iPy || iPy >= iRs {
+		t.Errorf("expected alphabetical snippet order Go < Python < Rust, got indices %d, %d, %d", iGo, iPy, iRs)
+	}
+
+	// `init --diff` with reordered languages must report no differences.
+	code, out, errOut := runCLI(t, "init", "--project", projA, "--diff", "python", "go", "rust")
+	if code != 0 || !strings.Contains(out, "up to date") {
+		t.Errorf("init --diff reordered: code %d, out %q, err %q", code, out, errOut)
+	}
+}
+
+func TestExpandListPlaceholdersAdjacentBraces(t *testing.T) {
+	listVals := map[string][]string{"PACKAGES": {"gcc", "git"}}
+	used := map[string]bool{}
+	got := expandListPlaceholders("{{{PACKAGES}} {{bad{{PACKAGES}} {{123}} {{SNIPPET:foo}}", "", listVals, used)
+	want := "{ gcc git {{bad gcc git {{123}} {{SNIPPET:foo}}"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if !used["PACKAGES"] || len(used) != 1 {
+		t.Errorf("unexpected used keys: %v", used)
+	}
+}
