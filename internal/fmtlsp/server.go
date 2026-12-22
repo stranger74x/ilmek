@@ -239,7 +239,14 @@ func (s *server) initialize(params json.RawMessage) error {
 		s.setupErr = err
 		return err
 	}
+	var stale func()
+	if s.ready {
+		stale = s.opts.Close // a repeated initialize: don't leak the first one's helpers
+	}
 	s.opts, s.ready, s.setupErr = opts, true, nil
+	if stale != nil {
+		go stale()
+	}
 	return nil
 }
 

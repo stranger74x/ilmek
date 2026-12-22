@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/config"
@@ -357,6 +358,9 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 	}
 	var exitErr *exec.ExitError
 	if errors.As(waitErr, &exitErr) {
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal()), nil // as a shell reports it: 137 for SIGKILL
+		}
 		return exitErr.ExitCode(), nil
 	}
 	return 1, fmt.Errorf("waiting for %s exec: %w", engineBin, waitErr)

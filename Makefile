@@ -26,7 +26,7 @@ TARGET           ?= $(DEV_CONTAINER)
 # compose reads these names from here (see COMPOSE), so each is written once.
 NAME          := $(notdir $(CURDIR))
 DEV_CONTAINER := $(NAME)-dev
-DEV_IMAGE     := localhost/$(NAME)-dev:local
+DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr A-Z a-z)-dev:local
 CONTAINER_DIR := /workspaces/$(NAME)
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(CONTAINER_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
                  $(COMPOSE_CMD) $(COMPOSE_FILES)

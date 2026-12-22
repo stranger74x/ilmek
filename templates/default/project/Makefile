@@ -9,7 +9,7 @@ COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE
 COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
 
 DEV_CONTAINER := $(NAME)-dev
-DEV_IMAGE     := localhost/$(NAME)-dev:local
+DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr A-Z a-z)-dev:local
 DEV_DIR       := /workspaces/$(NAME)
 EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
 # compose reads its names from here: compose.yaml + optional engine override

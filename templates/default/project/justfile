@@ -10,7 +10,7 @@ compose_override := env("COMPOSE_OVERRIDE", compose_default)
 compose_files    := "-f compose.yaml" + if compose_override != "" { " -f " + compose_override } else { "" }
 
 dev_container  := name + "-dev"
-dev_image      := "localhost/" + name + "-dev:local"
+dev_image      := "localhost/" + lowercase(name) + "-dev:local"
 dev_dir        := "/workspaces/" + name
 
 # Show available recipes by default.

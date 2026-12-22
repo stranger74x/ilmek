@@ -136,11 +136,8 @@ func Serve(in io.Reader, out io.Writer) error {
 				}
 				continue
 			}
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				return nil
-			}
+			// Wait for a slot in the run's own goroutine, not here: this loop
+			// must keep reading, or a cancel (or a fetch) queues behind it.
 			runCtx, cancel := context.WithCancel(ctx)
 			runsMu.Lock()
 			runs[id] = cancel
@@ -148,12 +145,19 @@ func Serve(in io.Reader, out io.Writer) error {
 			running.Add(1)
 			go func() {
 				defer running.Done()
-				status, payload := runCommand(runCtx, spec)
+				var status byte
+				var payload []byte
+				select {
+				case slots <- struct{}{}:
+					status, payload = runCommand(runCtx, spec)
+					<-slots // free before answering: a slow reader of answers must not stop new work
+				case <-runCtx.Done():
+					status, payload = proto.StatusErr, []byte("cancelled before it started")
+				}
 				runsMu.Lock()
 				delete(runs, id)
 				runsMu.Unlock()
 				cancel()
-				<-slots // free before answering: a slow reader of answers must not stop new work
 				if err := resp.send(id, status, payload); err != nil {
 					stop() // the shim cannot be answered: nothing more is worth doing
 				}

@@ -86,7 +86,14 @@ type Client struct {
 	dead atomic.Bool
 
 	closeOnce sync.Once
+
+	// runSlots limits the runs in flight to what the agent runs at once, so
+	// a request never waits in the agent's queue with its time limit ticking.
+	runSlots chan struct{}
 }
+
+// maxInFlightRuns matches the agent's own limit on concurrent runs.
+const maxInFlightRuns = 4
 
 // ErrDead is what a request gets once the agent has failed or been closed
 // (errors.Is it; the message says why).
@@ -152,7 +159,7 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Client{proc: cmdProc{cmd}, in: stdin, out: bufio.NewReader(stdout), pending: map[uint32]*call{}}
+	c := &Client{proc: cmdProc{cmd}, in: stdin, out: bufio.NewReader(stdout), pending: map[uint32]*call{}, runSlots: make(chan struct{}, maxInFlightRuns)}
 
 	timer := time.AfterFunc(StartTimeout, func() { _ = c.proc.Kill() })
 	defer timer.Stop()
@@ -388,6 +395,18 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 		return RunResult{}, &CommandError{Msg: "a run on a copy of a file needs " + proto.FilePlaceholder + " in an argument"}
 	}
 	body := proto.EncodeRun(proto.RunSpec{Timeout: r.Timeout, Dir: r.Dir, CopyOf: r.CopyOf, Argv: r.Argv, Stdin: r.Stdin})
+	if int64(len(body)) > proto.MaxBody {
+		// The agent would drop the connection over this; refuse it here.
+		return RunResult{}, &CommandError{Msg: fmt.Sprintf("a request of %d bytes, over the %d byte limit", len(body), proto.MaxBody)}
+	}
+	if c.runSlots != nil {
+		select {
+		case c.runSlots <- struct{}{}:
+			defer func() { <-c.runSlots }()
+		case <-ctx.Done():
+			return RunResult{}, ctx.Err()
+		}
+	}
 	id, cl, err := c.send(proto.KindRun, body, proto.MaxRunResult, r.Timeout+RunGrace)
 	if err != nil {
 		return RunResult{}, err
