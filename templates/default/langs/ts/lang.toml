@@ -1,2 +1,2 @@
-packages = []
+packages = ["libatomic1"]
 lsps = ["typescript-language-server"]
