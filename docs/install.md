@@ -104,9 +104,9 @@ universal image), and `ILMEK_UID` and
 
 ## Shell completions
 
-`ilmek completion <shell>` prints completion scripts for `bash`, `zsh`, and
-`fish` (including dynamic completion for `-t <template>`, `<lang>` presets, and
-`ilmek help <topic>`):
+`ilmek completion <shell>` prints completion scripts for `bash`, `zsh`, `fish`,
+and `powershell` (including dynamic completion for `-t <template>`, `<lang>`
+presets, and `ilmek help <topic>`):
 
 ```sh
 # bash
@@ -117,4 +117,9 @@ mkdir -p ~/.zfunc && ilmek completion zsh > ~/.zfunc/_ilmek
 
 # fish
 ilmek completion fish > ~/.config/fish/completions/ilmek.fish
+```
+
+```powershell
+# PowerShell (Windows PowerShell 5.1 or PowerShell 7+ — add to your $PROFILE)
+ilmek completion powershell | Out-String | Invoke-Expression
 ```

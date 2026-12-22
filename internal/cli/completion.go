@@ -11,14 +11,14 @@ import (
 
 func cmdCompletion(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("completion: expected shell name (bash, zsh, or fish)")
+		return fmt.Errorf("completion: expected shell name (bash, zsh, fish, or powershell)")
 	}
 	if args[0] == "-h" || args[0] == "--help" {
 		printUsage(os.Stdout)
 		return nil
 	}
 	if len(args) > 1 {
-		return fmt.Errorf("completion: unexpected argument %q (expected bash, zsh, or fish)", args[1])
+		return fmt.Errorf("completion: unexpected argument %q (expected bash, zsh, fish, or powershell)", args[1])
 	}
 	switch strings.ToLower(args[0]) {
 	case "bash":
@@ -30,8 +30,11 @@ func cmdCompletion(args []string) error {
 	case "fish":
 		_, err := fmt.Fprint(os.Stdout, fishCompletionScript)
 		return err
+	case "powershell", "pwsh":
+		_, err := fmt.Fprint(os.Stdout, powershellCompletionScript)
+		return err
 	default:
-		return fmt.Errorf("completion: unknown shell %q (expected bash, zsh, or fish)", args[0])
+		return fmt.Errorf("completion: unknown shell %q (expected bash, zsh, fish, or powershell)", args[0])
 	}
 }
 
@@ -161,7 +164,7 @@ _ilmek_completions() {
             ;;
         completion)
             if [[ ${COMP_CWORD} -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "${cur}") )
             fi
             ;;
         run)
@@ -264,7 +267,7 @@ _ilmek() {
         completion)
             if (( CURRENT == 3 )); then
                 local -a shells
-                shells=(bash zsh fish)
+                shells=(bash zsh fish powershell)
                 _describe 'shell' shells
             fi
             ;;
@@ -342,8 +345,126 @@ complete -c ilmek -n "__fish_seen_subcommand_from status" -l all -d "Include uni
 complete -c ilmek -n "__fish_seen_subcommand_from help; and test (count (commandline -opc)) -eq 2" -a "(ilmek __complete topics 2>/dev/null)"
 
 # completion
-complete -c ilmek -n "__fish_seen_subcommand_from completion; and test (count (commandline -opc)) -eq 2" -a "bash zsh fish"
+complete -c ilmek -n "__fish_seen_subcommand_from completion; and test (count (commandline -opc)) -eq 2" -a "bash zsh fish powershell"
 
 # run
 complete -c ilmek -n "__fish_seen_subcommand_from run" -xa "(__fish_complete_subcommand --fcs-skip=2)"
+`
+
+const powershellCompletionScript = `# PowerShell completion for ilmek
+# Install: add to your $PROFILE:
+#   ilmek completion powershell | Out-String | Invoke-Expression
+
+Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+
+    $tokens = @()
+    foreach ($el in $commandAst.CommandElements) {
+        $tokens += $el.Extent.Text
+    }
+    $completeEmpty = ($wordToComplete -eq '')
+    $argCount = $tokens.Count
+    if (-not $completeEmpty) {
+        $argCount -= 1
+    }
+
+    $makeResult = {
+        param($text, $tip)
+        if (-not $tip) { $tip = $text }
+        [System.Management.Automation.CompletionResult]::new($text, $text, 'ParameterValue', $tip)
+    }
+
+    $commands = [ordered]@{
+        'setup'      = 'Bootstrap config dir, default config, templates and shims'
+        'init'       = 'Initialize a project from a template and sync shims'
+        'sync'       = 'Create missing shims for declared LSPs'
+        'up'         = 'Start the universal container for a project'
+        'down'       = 'Stop the universal container for a project'
+        'status'     = 'Show universal container and project routes'
+        'doctor'     = 'Check engine, compose, config, shims, and containers'
+        'run'        = 'Exec command with shims first on PATH'
+        'clean'      = 'Remove cached out-of-project files'
+        'version'    = 'Print build version'
+        'format-lsp' = 'Run the formatter language server'
+        'completion' = 'Print shell completion script'
+        'help'       = 'Show usage or read an embedded doc topic'
+    }
+
+    if ($argCount -le 1) {
+        $commands.Keys | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
+            & $makeResult $_ $commands[$_]
+        }
+        return
+    }
+
+    $exe = $tokens[0]
+    $cmd = $tokens[1]
+    $prev = ''
+    if ($completeEmpty) {
+        $prev = $tokens[$tokens.Count - 1]
+    } elseif ($tokens.Count -ge 2) {
+        $prev = $tokens[$tokens.Count - 2]
+    }
+
+    switch ($cmd) {
+        'setup' {
+            if ($prev -eq '--engine') {
+                @('podman', 'docker') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'OCI engine' }
+                return
+            }
+            if ($prev -eq '--to' -or $prev -eq '--tool') {
+                return
+            }
+            if ($wordToComplete -like '-*') {
+                @('--engine', '--diff', '--tool', '--to') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+            } else {
+                @('core', 'templates') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Setup scope' }
+            }
+        }
+        'init' {
+            if ($prev -eq '-t' -or $prev -eq '--template') {
+                (& $exe __complete templates 2>$null) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Template' }
+                return
+            }
+            if ($prev -eq '--project' -or $prev -eq '--to' -or $prev -eq '--tool') {
+                return
+            }
+            if ($wordToComplete -like '-*') {
+                @('--project', '-t', '--template', '--list', '--diff', '--tool', '--to') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+                return
+            }
+            $tmpl = ''
+            for ($i = 2; $i -lt $argCount; $i++) {
+                if (($tokens[$i] -eq '-t' -or $tokens[$i] -eq '--template') -and ($i + 1 -lt $argCount)) {
+                    $tmpl = $tokens[$i + 1].Trim('"', "'")
+                } elseif ($tokens[$i] -like '--template=*') {
+                    $tmpl = $tokens[$i].Substring('--template='.Length).Trim('"', "'")
+                } elseif ($tokens[$i] -like '-t=*') {
+                    $tmpl = $tokens[$i].Substring('-t='.Length).Trim('"', "'")
+                }
+            }
+            (& $exe __complete langs $tmpl 2>$null) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Language preset' }
+        }
+        { $_ -in 'sync', 'up', 'down', 'doctor' } {
+            if ($prev -ne '--project' -and $wordToComplete -like '-*') {
+                @('--project') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Project directory' }
+            }
+        }
+        'status' {
+            if ($prev -ne '--project' -and $wordToComplete -like '-*') {
+                @('--project', '--all') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+            }
+        }
+        'help' {
+            if ($argCount -eq 2) {
+                (& $exe __complete topics 2>$null) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Help topic' }
+            }
+        }
+        'completion' {
+            if ($argCount -eq 2) {
+                @('bash', 'zsh', 'fish', 'powershell') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Shell' }
+            }
+        }
+    }
+}
 `

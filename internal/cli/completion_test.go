@@ -11,12 +11,12 @@ import (
 func TestCompletionScriptsAndValidation(t *testing.T) {
 	isolated(t)
 
-	for _, shell := range []string{"bash", "zsh", "fish"} {
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell", "pwsh"} {
 		code, out, errOut := runCLI(t, "completion", shell)
 		if code != 0 {
 			t.Fatalf("completion %s: code %d: %s", shell, code, errOut)
 		}
-		for _, want := range []string{"setup", "init", "doctor", "help", "completion", "__complete"} {
+		for _, want := range []string{"setup", "init", "doctor", "help", "completion", "__complete", "powershell"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("completion %s script missing %q", shell, want)
 			}
@@ -33,9 +33,41 @@ func TestCompletionScriptsAndValidation(t *testing.T) {
 	}
 
 	// Missing, unknown, or extra args fail cleanly.
-	for _, args := range [][]string{{"completion"}, {"completion", "powershell"}, {"completion", "bash", "extra"}} {
+	for _, args := range [][]string{{"completion"}, {"completion", "csh"}, {"completion", "bash", "extra"}} {
 		if code, _, _ := runCLI(t, args...); code == 0 {
 			t.Errorf("%v unexpectedly succeeded", args)
+		}
+	}
+}
+
+func TestCompletionAndUsageStayInSync(t *testing.T) {
+	isolated(t)
+
+	_, usage, _ := runCLI(t, "help")
+	commands := []string{
+		"setup", "init", "sync", "up", "down", "status",
+		"doctor", "run", "clean", "version", "format-lsp",
+		"completion", "help",
+	}
+	for _, cmd := range commands {
+		if !strings.Contains(usage, "ilmek "+cmd) {
+			t.Errorf("printUsage missing command %q", cmd)
+		}
+	}
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		code, script, errOut := runCLI(t, "completion", shell)
+		if code != 0 {
+			t.Fatalf("completion %s: code %d: %s", shell, code, errOut)
+		}
+		for _, cmd := range commands {
+			if !strings.Contains(script, cmd) {
+				t.Errorf("%s completion script missing command %q", shell, cmd)
+			}
+		}
+		for _, s := range []string{"bash", "zsh", "fish", "powershell"} {
+			if !strings.Contains(script, s) {
+				t.Errorf("%s completion script missing shell %q", shell, s)
+			}
 		}
 	}
 }
