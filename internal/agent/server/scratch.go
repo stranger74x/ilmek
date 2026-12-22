@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -113,29 +114,42 @@ func unwrapPathError(err error) error {
 }
 
 // readScratch reads the copy back after the command. It must still be a plain
-// file: a command (or whatever it started) that replaced it with a link, or
-// removed it, is told so and not followed.
+// file: a command (or whatever it started) that replaced it with a link, FIFO,
+// or removed it, is told so and never followed or blocked on.
 func readScratch(path string) ([]byte, error) {
-	fi, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, errors.New("the command removed the temporary copy it was given")
-	case err != nil:
-		return nil, err
-	case !fi.Mode().IsRegular():
-		return nil, errors.New("the temporary copy is no longer a plain file")
-	case fi.Size() > proto.MaxFileBytes:
-		return nil, fmt.Errorf("the command made the file %d bytes long, over the %d byte limit", fi.Size(), proto.MaxFileBytes)
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: the copy this helper made, checked to be a plain file just above
+	// O_NOFOLLOW|O_NONBLOCK + f.Stat on the open fd eliminates the Lstat->Open
+	// TOCTOU window (a FIFO swapped in would otherwise block OpenFile).
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the copy this helper made, checked on the open fd below
 	if err != nil {
-		return nil, err
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, errors.New("the command removed the temporary copy it was given")
+		case errors.Is(err, syscall.ELOOP):
+			return nil, errors.New("the temporary copy is no longer a plain file")
+		default:
+			return nil, err
+		}
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, proto.MaxFileBytes+1))
+
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("the temporary copy is no longer a plain file")
+	}
+	if fi.Size() > proto.MaxFileBytes {
+		return nil, fmt.Errorf("the command made the file %d bytes long, over the %d byte limit", fi.Size(), proto.MaxFileBytes)
+	}
+	var buf bytes.Buffer
+	if sz := fi.Size(); sz > 0 {
+		buf.Grow(int(min(sz, 1<<20)) + bytes.MinRead)
+	}
+	if _, err := buf.ReadFrom(io.LimitReader(f, proto.MaxFileBytes+1)); err != nil {
+		return nil, err
+	}
+	data := buf.Bytes()
 	if int64(len(data)) > proto.MaxFileBytes {
 		return nil, fmt.Errorf("the command made the file longer than the %d byte limit", proto.MaxFileBytes)
 	}

@@ -177,11 +177,16 @@ func (b *stdoutBuffer) Write(p []byte) (int, error) {
 }
 
 // setOnOverflow sets what is done when the command prints too much. It can be
-// called while the command is already printing.
+// called while the command is already printing; if it already overflowed, f is
+// invoked immediately.
 func (b *stdoutBuffer) setOnOverflow(f func()) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.onOverflow = f
+	alreadyOver := b.over
+	b.mu.Unlock()
+	if alreadyOver && f != nil {
+		f()
+	}
 }
 
 func (b *stdoutBuffer) overflowed() bool {

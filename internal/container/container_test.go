@@ -93,3 +93,19 @@ func TestAMissingEngineIsReportedAsSuch(t *testing.T) {
 		t.Errorf("a stopped container was reported as a missing engine: %v", err)
 	}
 }
+
+func TestComposeBinWhitespaceAndMissingCustomBinary(t *testing.T) {
+	// Whitespace-only ILMEK_COMPOSE_BIN must fall back to "<engine> compose" instead of panicking.
+	t.Setenv("ILMEK_COMPOSE_BIN", "   \t  ")
+	e := New("podman")
+	got := e.composeBin()
+	if len(got) != 2 || got[0] != "podman" || got[1] != "compose" {
+		t.Fatalf("composeBin with whitespace env = %v, want [podman compose]", got)
+	}
+
+	// Missing custom compose binary names the custom binary, not the engine binary.
+	t.Setenv("ILMEK_COMPOSE_BIN", "no-such-compose-tool-for-ilmek")
+	if _, err := e.ComposeVersion(); !errors.Is(err, ErrEngineMissing) || !strings.Contains(err.Error(), "no-such-compose-tool-for-ilmek") {
+		t.Errorf("ComposeVersion with missing custom bin: %v", err)
+	}
+}

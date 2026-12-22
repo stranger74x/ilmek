@@ -32,9 +32,11 @@ var ErrEngineMissing = errors.New("container engine not found")
 
 // missing turns the error of running the engine program into ErrEngineMissing
 // when the program was not there to run, and leaves any other error alone.
-func (e Engine) missing(err error) error {
+func (e Engine) missing(err error) error { return e.missingBin(e.Bin, err) }
+
+func (e Engine) missingBin(bin string, err error) error {
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w: %q is not installed, or not in the PATH of this program (oci_engine in config.toml says which engine to use)", ErrEngineMissing, e.Bin)
+		return fmt.Errorf("%w: %q is not installed, or not in the PATH of this program (oci_engine in config.toml says which engine to use)", ErrEngineMissing, bin)
 	}
 	return err
 }
@@ -101,7 +103,7 @@ func (e Engine) ComposeVersion() (string, error) {
 	argv := append(e.composeBin(), "version")
 	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // G204: running the user's own compose tool
 	if err != nil {
-		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+		if m := e.missingBin(argv[0], err); errors.Is(m, ErrEngineMissing) {
 			return "", m
 		}
 		return "", fmt.Errorf("%s version: %w", strings.Join(e.composeBin(), " "), wrapStderr(err))
@@ -218,8 +220,8 @@ func (e Engine) EnsureImage(image, labelKey, containerfile string) error {
 // what modern podman ships; callers needing podman-compose specifically can
 // set ILMEK_COMPOSE_BIN.
 func (e Engine) composeBin() []string {
-	if v := os.Getenv("ILMEK_COMPOSE_BIN"); v != "" {
-		return strings.Fields(v)
+	if fields := strings.Fields(os.Getenv("ILMEK_COMPOSE_BIN")); len(fields) > 0 {
+		return fields
 	}
 	return []string{e.Bin, "compose"}
 }
@@ -266,7 +268,7 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 	cmd.Env = append(cmd.Env, composeUserEnv()...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	err := e.missing(cmd.Run())
+	err := e.missingBin(argv[0], cmd.Run())
 	if err != nil && !errors.Is(err, ErrEngineMissing) {
 		// The tool printed its own reasons above; without this the last line
 		// would be a bare "exit status 125" that says nothing about what failed.
