@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/stranger74x/ilmek/docs"
 )
 
 func TestHelpListsAndLoadsAllEmbeddedTopics(t *testing.T) {
@@ -41,9 +44,30 @@ func TestHelpListsAndLoadsAllEmbeddedTopics(t *testing.T) {
 	if code == 0 {
 		t.Fatal("help nonexistent succeeded")
 	}
-	for _, want := range []string{`unknown topic "nonexistent"`, "available:", "configuration", "templates"} {
+	for _, want := range []string{`unknown topic "nonexistent"`, "available:", "index", "configuration", "templates"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+
+	// Passing a CLI subcommand name gives a helpful pointer instead of bare unknown-topic.
+	code, _, errOut = runCLI(t, "help", "init")
+	if code == 0 || !strings.Contains(errOut, "is a command") || !strings.Contains(errOut, "ilmek help templates") {
+		t.Fatalf("help init: code %d, err %q", code, errOut)
+	}
+
+	// Drift check: every embedded markdown file in docs.FS is registered in helpTopics.
+	entries, err := fs.ReadDir(docs.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		name := strings.TrimSuffix(e.Name(), ".md")
+		if _, ok := findHelpTopic(name); !ok {
+			t.Errorf("docs/%s is embedded in docs.FS but missing from helpTopics", e.Name())
 		}
 	}
 

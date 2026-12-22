@@ -126,11 +126,12 @@ Usage:
   ilmek version                       print the build this binary was made from
   ilmek format-lsp                    a language server for the editor to start, that formats
                                       files with the commands in the project's config
-  ilmek completion bash|zsh|fish      print shell completion script (completes commands, flags,
+  ilmek completion bash|zsh|fish|powershell
+                                      print shell completion script (completes commands, flags,
                                       templates, languages, and help topics)
   ilmek help    [TOPIC]               show this usage, or read an embedded doc topic
 `)
-	fmt.Fprintf(w, "                                      (topics: %s)\n", strings.Join(helpTopicNames(), ", "))
+	printHelpTopics(w)
 }
 
 // commandFlags is the flag set of one subcommand: always --project, plus

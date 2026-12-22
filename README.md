@@ -45,7 +45,8 @@ it's invoked under (BusyBox-style argv[0] dispatch), and carries the small
 in-container agent embedded inside it:
 
 - Invoked as **`ilmek`**: the management commands (`setup`, `init`, `sync`,
-  `up`, `down`, `status`, `doctor`, `run`, `clean`, `version`, `format-lsp`).
+  `up`, `down`, `status`, `doctor`, `run`, `clean`, `version`, `format-lsp`,
+  `completion`, `help`).
 - Invoked under **any other name** (e.g. `clangd`, `gopls`,
   `yaml-language-server`): **shim mode** — resolves routing for that name,
   starts the real language server inside the target container via
@@ -158,9 +159,28 @@ launches the shim (see [Editors that manage more than one project](docs/projects
 It does not tell the shims which project to use: each language server
 learns that from the editor itself.
 
+### Editor setup
+
+- **Editors that launch LSPs directly from `PATH`** (Helix, Emacs `eglot`,
+  Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer) work
+  out of the box with `ilmek run <editor>` — no editor config changes needed.
+- **Editors or plugins that bundle/auto-download their own LSPs** (such as
+  Neovim + Mason or language-specific VS Code extensions that ignore `PATH`)
+  will bypass the shim unless you disable auto-download and point them at the
+  shim name on `PATH` (or use a generic LSP client). For example:
+  - **Neovim** (native LSP without Mason): configure `vim.lsp.enable("gopls")`
+    and start with `ilmek run nvim` — Neovim picks up the `gopls` shim on `PATH`.
+  - **VS Code / generic LSP clients**: launch with `ilmek run code .` and point
+    the extension's server path setting to the shim (e.g. `~/.config/ilmek/shims/gopls`)
+    or use a generic LSP client that spawns the binary from `PATH`.
+
 ## Documentation
 
-- [Install](docs/install.md): docker, the compose tool, a static binary.
+All user-facing guides are also embedded inside the binary via `ilmek help <topic>`
+(start with `ilmek help index`, or run `ilmek help` for the full topic list):
+
+- [Documentation index](docs/index.md): quick start, mental model, editor integration, and offline topic map (`ilmek help index`).
+- [Install](docs/install.md): docker, the compose tool, shell completions, a static binary.
 - [Templates](templates/README.md): built-in universal Containerfile, project templates, and language presets (`ilmek init`).
 - [Configuration](docs/configuration.md): the files, the three forms, what is checked.
 - [Projects](docs/projects.md): how the project is found, editors with several projects.

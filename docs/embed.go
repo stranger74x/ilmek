@@ -4,5 +4,5 @@ package docs
 
 import "embed"
 
-//go:embed configuration.md projects.md formatting.md install.md paths.md agent.md shutdown.md debugging.md limits.md
+//go:embed index.md configuration.md projects.md formatting.md install.md paths.md agent.md shutdown.md debugging.md limits.md
 var FS embed.FS

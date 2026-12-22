@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +15,9 @@ import (
 )
 
 type helpTopic struct {
-	name string
-	load func() (string, error)
+	name    string
+	summary string
+	load    func() (string, error)
 }
 
 func docFileLoader(filename string) func() (string, error) {
@@ -29,16 +31,43 @@ func docFileLoader(filename string) func() (string, error) {
 }
 
 var helpTopics = []helpTopic{
-	{name: "configuration", load: docFileLoader("configuration.md")},
-	{name: "templates", load: func() (string, error) { return templates.ReadmeMD, nil }},
-	{name: "projects", load: docFileLoader("projects.md")},
-	{name: "formatting", load: docFileLoader("formatting.md")},
-	{name: "install", load: docFileLoader("install.md")},
-	{name: "paths", load: docFileLoader("paths.md")},
-	{name: "agent", load: docFileLoader("agent.md")},
-	{name: "shutdown", load: docFileLoader("shutdown.md")},
-	{name: "debugging", load: docFileLoader("debugging.md")},
-	{name: "limits", load: docFileLoader("limits.md")},
+	{name: "index", summary: "quick start, mental model, and documentation map", load: docFileLoader("index.md")},
+	{name: "install", summary: "binaries, platforms, Docker/compose, shell completions, building", load: docFileLoader("install.md")},
+	{name: "templates", summary: "universal Containerfile, project templates, and language presets", load: func() (string, error) { return templates.ReadmeMD, nil }},
+	{name: "configuration", summary: "config.toml, definitions.toml, .ilmek.toml, and validation", load: docFileLoader("configuration.md")},
+	{name: "projects", summary: "project root discovery and multi-project editors", load: docFileLoader("projects.md")},
+	{name: "formatting", summary: "containerized formatters via ilmek format-lsp", load: docFileLoader("formatting.md")},
+	{name: "paths", summary: "bidirectional URI translation and initialize rewriting", load: docFileLoader("paths.md")},
+	{name: "agent", summary: "embedded in-container agent and file cache", load: docFileLoader("agent.md")},
+	{name: "shutdown", summary: "process lifecycle and clean teardown", load: docFileLoader("shutdown.md")},
+	{name: "debugging", summary: "ILMEK_DEBUG trace output", load: docFileLoader("debugging.md")},
+	{name: "limits", summary: "scope boundaries and what ilmek does not do", load: docFileLoader("limits.md")},
+}
+
+// commandHelpHints maps CLI subcommand names to the most relevant embedded doc
+// topic so `ilmek help <subcommand>` gives a helpful pointer instead of a bare
+// unknown-topic error.
+var commandHelpHints = map[string]string{
+	"setup":      "configuration",
+	"init":       "templates",
+	"sync":       "configuration",
+	"up":         "templates",
+	"down":       "shutdown",
+	"status":     "projects",
+	"doctor":     "debugging",
+	"run":        "projects",
+	"clean":      "agent",
+	"version":    "install",
+	"format-lsp": "formatting",
+	"completion": "install",
+	"help":       "index",
+}
+
+func printHelpTopics(w io.Writer) {
+	fmt.Fprintln(w, "\nHelp topics (`ilmek help <TOPIC>`):")
+	for _, t := range helpTopics {
+		fmt.Fprintf(w, "  %-14s %s\n", t.name, t.summary)
+	}
 }
 
 func helpTopicNames() []string {
@@ -91,6 +120,9 @@ func cmdHelp(args []string) error {
 	}
 	topic, ok := findHelpTopic(args[0])
 	if !ok {
+		if hint, isCmd := commandHelpHints[strings.ToLower(strings.TrimSpace(args[0]))]; isCmd {
+			return fmt.Errorf("help: %q is a command, not a doc topic (run `ilmek help` for command usage, or `ilmek help %s`)", args[0], hint)
+		}
 		return fmt.Errorf("help: unknown topic %q (available: %s)", args[0], strings.Join(helpTopicNames(), ", "))
 	}
 	content, err := topic.load()

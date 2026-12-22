@@ -27,3 +27,12 @@ Helix keeps in its log (`:log-open` opens it). The lines start with
 
 Only paths and commands are written, never the contents of messages or files.
 With the switch off (the default) it costs one check of a boolean.
+
+## Scope boundary (ilmek vs. container engine)
+
+`ilmek doctor`, `ilmek status --all`, `ilmek clean`, and `ILMEK_DEBUG=1` cover
+ilmek-side issues (shims, routing, project discovery, missing in-container
+binaries, and cached files). Engine-level issues — container daemon startup,
+rootless UID/GID mapping, SELinux/AppArmor volume labels, or image registry
+errors — belong to your container engine; consult the Podman or Docker
+documentation for those.
