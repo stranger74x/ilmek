@@ -40,6 +40,9 @@ func cmdDoctor(args []string) error {
 		fmt.Printf("[info] "+format+"\n", a...)
 	}
 
+	// 0. Binary version and host platform (useful for bug reports).
+	info("%s (%s/%s)", versionString(), runtime.GOOS, runtime.GOARCH)
+
 	// 1. Embedded agents.
 	if agent.HasEmbedded() {
 		ok("embedded Linux agents present")
@@ -266,14 +269,18 @@ func checkDoctorShims(names []string, ok, warn func(string, ...any)) {
 			missing = append(missing, name)
 			continue
 		}
-		if runtime.GOOS != "windows" {
-			if fi.Mode()&os.ModeSymlink == 0 {
-				stale = append(stale, name)
-				continue
-			}
-			if target, err := os.Readlink(p); err != nil || (self != "" && target != self) {
+		if runtime.GOOS == "windows" {
+			if self != "" && hardlinkShimState(shimsDir, self, shimFileName(name)) != "ok" {
 				stale = append(stale, name)
 			}
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			stale = append(stale, name)
+			continue
+		}
+		if target, err := os.Readlink(p); err != nil || (self != "" && target != self) {
+			stale = append(stale, name)
 		}
 	}
 	if len(missing) == 0 && len(stale) == 0 {

@@ -55,7 +55,8 @@ esac
 	if code != 0 {
 		t.Fatalf("doctor healthy: code %d, out:\n%s\nerr: %s", code, out, errOut)
 	}
-	if !strings.Contains(out, "[ok]   config_version = 1") ||
+	if !strings.Contains(out, "[info] ilmek ") ||
+		!strings.Contains(out, "[ok]   config_version = 1") ||
 		!strings.Contains(out, "container myapp-dev: running (PID 4242)") ||
 		!strings.Contains(out, "all 2 routed binary(ies) found on PATH in myapp-dev") {
 		t.Errorf("unexpected doctor healthy output:\n%s", out)
