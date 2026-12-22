@@ -182,6 +182,7 @@ func (l Launcher) copyIn(bin []byte, dir, name string) error {
 // and the current mtime (so pruneSuperseded can tell newer copies from older).
 func makeAgentTar(name string, bin []byte) ([]byte, error) {
 	var buf bytes.Buffer
+	buf.Grow(len(bin) + 2048) // 512B header + 1024B EOF trailer + padding
 	tw := tar.NewWriter(&buf)
 	hdr := &tar.Header{
 		Name:     name,

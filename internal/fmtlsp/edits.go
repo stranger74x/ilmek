@@ -20,12 +20,14 @@ type textEdit struct {
 	NewText string `json:"newText"`
 }
 
-// textEdits turns whole-line edits against old into LSP edits. Every range
-// starts and ends at the beginning of a line, so there is no column to get
-// wrong: the one exception is the end of a file whose last line has no line
-// ending, where the end of the range is the end of that line.
-func textEdits(old string, edits []linediff.Edit) []textEdit {
-	lines := linediff.Lines(old)
+// textEditsFromLines turns whole-line edits against lines into LSP edits.
+// Every range starts and ends at the beginning of a line, so there is no
+// column to get wrong: the one exception is the end of a file whose last line
+// has no line ending, where the end of the range is the end of that line.
+func textEditsFromLines(lines []string, edits []linediff.Edit) []textEdit {
+	if len(edits) == 0 {
+		return []textEdit{}
+	}
 	at := func(line int) position {
 		if line < len(lines) {
 			return position{Line: line}

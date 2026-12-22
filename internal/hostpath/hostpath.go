@@ -175,7 +175,7 @@ func (f Flavor) TrimPrefix(p, prefix string) (rest string, ok bool) {
 		if p == prefix {
 			return "", true
 		}
-		if strings.HasPrefix(p, prefix+"/") {
+		if len(p) > len(prefix) && p[len(prefix)] == '/' && strings.HasPrefix(p, prefix) {
 			return p[len(prefix):], true
 		}
 		return "", false

@@ -504,11 +504,21 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 	}
 	diffStart := time.Now()
 	formatted := preserveCRLF(doc.text, string(text))
-	edits := linediff.Diff(doc.text, formatted)
+	var (
+		edits    []linediff.Edit
+		lspEdits []textEdit
+	)
+	if doc.text == formatted {
+		lspEdits = []textEdit{}
+	} else {
+		oldLines := linediff.Lines(doc.text)
+		edits = linediff.DiffLines(oldLines, linediff.Lines(formatted))
+		lspEdits = textEditsFromLines(oldLines, edits)
+	}
 	trace.Logf("formatted %s in %s (%d command(s) %s, diff %s): %d edits", base,
 		time.Since(start).Round(time.Millisecond), len(rule.Steps), took.Round(time.Millisecond),
 		time.Since(diffStart).Round(time.Microsecond), len(edits))
-	return textEdits(doc.text, edits), nil
+	return lspEdits, nil
 }
 
 // excerpt is the start of a formatter's standard error as one short line for

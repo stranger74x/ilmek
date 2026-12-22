@@ -113,7 +113,12 @@ func appendString(b []byte, s string) []byte {
 
 // EncodeRun is the body of a run request.
 func EncodeRun(r RunSpec) []byte {
-	b := binary.BigEndian.AppendUint32(nil, uint32(r.Timeout.Milliseconds()))
+	size := 4 + 4 + len(r.Dir) + 4 + len(r.CopyOf) + 4 + len(r.Stdin)
+	for _, a := range r.Argv {
+		size += 4 + len(a)
+	}
+	b := make([]byte, 0, size)
+	b = binary.BigEndian.AppendUint32(b, uint32(r.Timeout.Milliseconds()))
 	b = appendString(b, r.Dir)
 	b = appendString(b, r.CopyOf)
 	b = binary.BigEndian.AppendUint32(b, uint32(len(r.Argv)))
