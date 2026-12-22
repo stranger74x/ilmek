@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -245,9 +246,10 @@ func (c *Client) readLoop() {
 			c.fail(fmt.Errorf("agent: response of %d bytes, over the %d byte limit", n, limit))
 			return
 		}
-		// Read progressively instead of allocating n up front: n is the
-		// agent's claim, not yet the agent's delivery.
-		payload, err := io.ReadAll(io.LimitReader(c.out, int64(n)))
+		// Read exact-sized up to 64 KiB to avoid ReadAll's doubling growth
+		// on typical source files; above 64 KiB read progressively so an
+		// untrusted claim never allocates a large buffer up front.
+		payload, err := readPayload(c.out, n)
 		if err != nil {
 			c.fail(fmt.Errorf("agent: reading payload: %w", err))
 			return
@@ -267,6 +269,27 @@ func (c *Client) readLoop() {
 		}
 		c.mu.Unlock()
 	}
+}
+
+func readPayload(r io.Reader, n uint64) ([]byte, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	const directLimit = 64 << 10
+	if n <= directLimit {
+		buf := make([]byte, n)
+		got, err := io.ReadFull(r, buf)
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return buf[:got], nil
+		}
+		return buf[:got], err
+	}
+	var buf bytes.Buffer
+	buf.Grow(directLimit)
+	if _, err := io.CopyN(&buf, r, int64(n)); err != nil && !errors.Is(err, io.EOF) {
+		return buf.Bytes(), err
+	}
+	return buf.Bytes(), nil
 }
 
 // send writes a request and registers it. wait is how long the agent may

@@ -476,3 +476,34 @@ func TestTraceShowsWhatWasRewritten(t *testing.T) {
 		}
 	}
 }
+
+func TestBodyUnchangedURIDoesNotCopy(t *testing.T) {
+	firstToContainerMessage = false
+	m := pathmap.New("/home/user/proj", "/workspace", "/tmp/cache")
+	body := []byte(`{"uri":"file:///other/place.go","note":"\"file:///home/user/proj/a.go\""}`)
+	got := Body(body, m, ToContainer)
+	if &got[0] != &body[0] {
+		t.Errorf("expected unchanged body to be returned without copying")
+	}
+}
+
+func BenchmarkBodyRewriteManyURIs(b *testing.B) {
+	firstToContainerMessage = false
+	m := pathmap.New("/home/user/proj", "/workspace", "/tmp/cache")
+	var buf bytes.Buffer
+	buf.WriteString(`{"result":[`)
+	for i := 0; i < 100; i++ {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(`{"uri":"file:///workspace/pkg/sub/file.go","range":{"start":{"line":1,"character":0}}}`)
+	}
+	buf.WriteString(`]}`)
+	body := buf.Bytes()
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = Body(body, m, ToHost)
+	}
+}

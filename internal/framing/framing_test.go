@@ -222,3 +222,36 @@ func FuzzReadMessage(f *testing.F) {
 		}
 	})
 }
+
+func BenchmarkReadMessage(b *testing.B) {
+	body := bytes.Repeat([]byte("a"), 64<<10)
+	var wire bytes.Buffer
+	_ = WriteMessage(&wire, body)
+	raw := wire.Bytes()
+	var br *bufio.Reader
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if br == nil {
+			br = bufio.NewReader(bytes.NewReader(raw))
+		} else {
+			br.Reset(bytes.NewReader(raw))
+		}
+		if _, err := ReadMessage(br); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkWriteMessage(b *testing.B) {
+	body := bytes.Repeat([]byte("a"), 64<<10)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := WriteMessage(io.Discard, body); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

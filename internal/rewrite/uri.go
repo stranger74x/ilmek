@@ -87,15 +87,20 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 }
 
 // rewriteURIs is the scan behind Body: it finds every quoted file:// URI
-// and translates it, copying everything else as it is.
+// and translates it, copying everything else as it is. If no URI in body
+// actually changes (e.g. every match is escaped or outside the mapping),
+// body is returned untouched without allocating.
 func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 	var out bytes.Buffer
-	out.Grow(len(body) + 64) // the translated path is rarely much longer than the original
-	i := 0                   // start of the part of body not yet written to out
-	from := 0                // where to resume searching for the next marker
+	changedAny := false
+	i := 0    // start of the part of body not yet written to out
+	from := 0 // where to resume searching for the next marker
 	for {
 		idx := bytes.Index(body[from:], marker)
 		if idx < 0 {
+			if !changedAny {
+				return body
+			}
 			out.Write(body[i:])
 			break
 		}
@@ -112,32 +117,91 @@ func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 		if !ok {
 			// Malformed/truncated JSON - bail out and leave the remainder
 			// untouched rather than risk mangling it further.
+			if !changedAny {
+				return body
+			}
 			out.Write(body[i:])
 			break
 		}
 
-		out.Write(body[i:start])
-
 		literal := body[start : end+1] // includes both quotes
-		var uri string
-		if err := json.Unmarshal(literal, &uri); err != nil || pathmap.HasControlChars(uri) {
+		uri, valid := decodeJSONString(literal)
+		if !valid || pathmap.HasControlChars(uri) {
 			// Not a valid JSON string, or text that is clearly not a URI
 			// (a real one never carries a raw newline/tab/NUL) - pass
 			// through unchanged rather than guessing.
-			out.Write(literal)
-		} else if rewritten, changed := rewriteURI(uri, m, dir); changed {
-			if trace.On {
-				trace.Logf("%s %s -> %s", dirName(dir), literal, rewritten)
-			}
-			out.Write(rewritten)
-		} else {
-			out.Write(literal) // nothing to translate: keep the sender's exact bytes
+			from = end + 1
+			continue
 		}
-
-		i = end + 1
-		from = i
+		if prefix, head, tail, changed := rewriteURI(uri, m, dir); changed {
+			if !changedAny {
+				out.Grow(len(body) + 64)
+				changedAny = true
+			}
+			out.Write(body[i:start])
+			before := out.Len()
+			writeJSONStringParts(&out, prefix, head, tail)
+			if trace.On {
+				trace.Logf("%s %s -> %s", dirName(dir), literal, out.Bytes()[before:])
+			}
+			i = end + 1
+		}
+		from = end + 1
 	}
 	return out.Bytes()
+}
+
+// decodeJSONString decodes a JSON string literal (including quotes), using a
+// zero-reflection fast path for plain ASCII literals without escapes.
+func decodeJSONString(literal []byte) (string, bool) {
+	if len(literal) < 2 || literal[0] != '"' || literal[len(literal)-1] != '"' {
+		return "", false
+	}
+	inner := literal[1 : len(literal)-1]
+	plain := true
+	for _, b := range inner {
+		if b < 0x20 || b >= 0x7f || b == '\\' || b == '"' {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return string(inner), true
+	}
+	var s string
+	if err := json.Unmarshal(literal, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func isPlainJSONStringPart(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
+			return false
+		}
+	}
+	return true
+}
+
+// writeJSONStringParts writes prefix+head+tail as a JSON string literal directly
+// into out, avoiding intermediate string/slice allocations on the common ASCII path.
+func writeJSONStringParts(out *bytes.Buffer, prefix, head, tail string) {
+	if isPlainJSONStringPart(prefix) && isPlainJSONStringPart(head) && isPlainJSONStringPart(tail) {
+		out.WriteByte('"')
+		out.WriteString(prefix)
+		out.WriteString(head)
+		out.WriteString(tail)
+		out.WriteByte('"')
+		return
+	}
+	encoded, err := json.Marshal(prefix + head + tail)
+	if err != nil {
+		// a plain Go string; Marshal on a string cannot fail.
+		panic(err)
+	}
+	out.Write(encoded)
 }
 
 // isEscapedQuote reports whether the quote at body[at] is escaped, i.e.
@@ -179,9 +243,9 @@ func findStringEnd(body []byte, from int) (int, bool) {
 // disagree about which characters to percent-encode (a Go server writes
 // "(" as %28, an editor leaves it alone), and changing it would hand either
 // side a URI that is not what it sent.
-func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
+func rewriteURI(uri string, m pathmap.Mapper, dir Direction) (prefix, head, tail string, changed bool) {
 	const scheme = "file://"
-	prefix := scheme
+	prefix = scheme
 	rawPath := strings.TrimPrefix(uri, scheme)
 	if strings.HasPrefix(rawPath, "localhost/") {
 		prefix = "file://localhost"
@@ -194,7 +258,7 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 	// not part of any real path: the URI is text, not a reference to a file.
 	// Leave it exactly as it came, and never hand it on as a path.
 	if pathmap.HasControlChars(path) {
-		return nil, false
+		return "", "", "", false
 	}
 
 	var newPath string
@@ -204,27 +268,22 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) ([]byte, bool) {
 		newPath = m.ToHost(path)
 	}
 	if newPath == path {
-		return nil, false
+		return "", "", "", false
 	}
 
 	// What the two paths still share at the end was not touched by the
 	// mapper (it replaces a leading part): keep its original spelling.
 	keep := commonSuffixLen(path, newPath)
-	tail := rawPath[len(path)-keep:] // no percent-encoding in rawPath: same positions
+	tail = rawPath[len(path)-keep:] // no percent-encoding in rawPath: same positions
 	if offs != nil {
 		tail = rawPath[offs[len(path)-keep]:]
 	}
-	head := newPath[:len(newPath)-keep]
+	head = newPath[:len(newPath)-keep]
 	if offs != nil || strings.ContainsAny(head, " %#?") {
 		head = encodePercent(head)
 	}
 
-	encoded, err := json.Marshal(prefix + head + tail)
-	if err != nil {
-		// a plain Go string; Marshal on a string cannot fail.
-		panic(err)
-	}
-	return encoded, true
+	return prefix, head, tail, true
 }
 
 // commonSuffixLen is the length of the longest common ending of a and b.

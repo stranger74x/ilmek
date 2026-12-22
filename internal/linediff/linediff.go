@@ -29,7 +29,10 @@ var maxSteps = 1500
 // stays with the line), and a last line without an ending is a line too. The
 // empty text has no lines.
 func Lines(text string) []string {
-	var lines []string
+	if text == "" {
+		return nil
+	}
+	lines := make([]string, 0, strings.Count(text, "\n")+1)
 	for text != "" {
 		i := strings.IndexByte(text, '\n')
 		if i < 0 {

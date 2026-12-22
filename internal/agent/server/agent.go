@@ -22,6 +22,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -209,11 +210,16 @@ func readRegularFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %d bytes, over the %d byte limit", path, info.Size(), proto.MaxFileBytes)
 	}
 	// Read through a limit rather than trusting Stat: the file may be
-	// growing, and the response header needs the exact length.
-	data, err := io.ReadAll(io.LimitReader(f, proto.MaxFileBytes+1))
-	if err != nil {
+	// growing, and the response header needs the exact length. Pre-size
+	// with MinRead headroom so bytes.Buffer.ReadFrom does not double on EOF.
+	var buf bytes.Buffer
+	if sz := info.Size(); sz > 0 {
+		buf.Grow(int(min(sz, 1<<20)) + bytes.MinRead)
+	}
+	if _, err := buf.ReadFrom(io.LimitReader(f, proto.MaxFileBytes+1)); err != nil {
 		return nil, err
 	}
+	data := buf.Bytes()
 	if int64(len(data)) > proto.MaxFileBytes {
 		return nil, fmt.Errorf("%s: over the %d byte limit", path, proto.MaxFileBytes)
 	}

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 )
 
 // Limits on what ReadMessage accepts. One side of the pipe is a language
@@ -27,20 +26,51 @@ var (
 	maxBodyBytes  = 256 << 20
 )
 
-// readHeaderLine is r.ReadString('\n') with a limit on the line's length.
-func readHeaderLine(r *bufio.Reader) (string, error) {
-	var line []byte
+// readHeaderLine reads one '\n'-terminated header line with a limit on its
+// length. On the common path (the line fits in r's buffer), it returns the
+// slice directly without allocating.
+func readHeaderLine(r *bufio.Reader) ([]byte, error) {
+	chunk, err := r.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		if len(chunk) > maxHeaderLine {
+			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
+		}
+		return chunk, err
+	}
+	line := make([]byte, len(chunk), min(len(chunk)*2, maxHeaderLine+1))
+	copy(line, chunk)
 	for {
-		chunk, err := r.ReadSlice('\n')
+		if len(line) > maxHeaderLine {
+			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
+		}
+		chunk, err = r.ReadSlice('\n')
 		line = append(line, chunk...)
 		if len(line) > maxHeaderLine {
-			return "", fmt.Errorf("header line over %d bytes", maxHeaderLine)
+			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue // a longer line than the buffer: keep reading, within the limit
 		}
-		return string(line), err
+		return line, err
 	}
+}
+
+const contentLengthHeader = "content-length:"
+
+func hasContentLengthPrefix(line []byte) bool {
+	if len(line) < len(contentLengthHeader) {
+		return false
+	}
+	for i := 0; i < len(contentLengthHeader); i++ {
+		c := line[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != contentLengthHeader[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ReadMessage reads one Content-Length delimited message from r and returns
@@ -56,7 +86,7 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		line, err := readHeaderLine(r)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				if line == "" && !sawHeader {
+				if len(line) == 0 && !sawHeader {
 					return nil, io.EOF
 				}
 				return nil, io.ErrUnexpectedEOF
@@ -64,17 +94,17 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 			return nil, err
 		}
 		sawHeader = true
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
+		line = bytes.TrimRight(line, "\r\n")
+		if len(line) == 0 {
 			break // blank line ends the header block
 		}
 		headers++
 		if headers > maxHeaders {
 			return nil, fmt.Errorf("too many header lines (limit %d)", maxHeaders)
 		}
-		if strings.HasPrefix(strings.ToLower(line), "content-length:") {
-			v := strings.TrimSpace(line[len("content-length:"):])
-			n, err := strconv.Atoi(v)
+		if hasContentLengthPrefix(line) {
+			v := bytes.TrimSpace(line[len(contentLengthHeader):])
+			n, err := strconv.Atoi(string(v))
 			if err != nil || n < 0 {
 				return nil, fmt.Errorf("bad Content-Length header %q", v)
 			}
@@ -89,10 +119,26 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 	if contentLength > maxBodyBytes {
 		return nil, fmt.Errorf("message of %d bytes is over the %d byte limit", contentLength, maxBodyBytes)
 	}
-	// Read what actually arrives instead of allocating the announced
-	// length up front: the header is a claim, not yet a delivery.
+	if contentLength == 0 {
+		return nil, nil
+	}
+	// For messages up to 1 MiB, read directly into a single exact-sized slice
+	// (avoiding bytes.Buffer.ReadFrom's 2x growth on the final EOF check).
+	// Above 1 MiB, read progressively so an untrusted header claim never
+	// allocates a huge buffer up front.
+	const directReadLimit = 1 << 20
+	if contentLength <= directReadLimit {
+		body := make([]byte, contentLength)
+		if _, err := io.ReadFull(r, body); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF // the header promised more than came
+			}
+			return nil, err
+		}
+		return body, nil
+	}
 	var body bytes.Buffer
-	body.Grow(min(contentLength, 1<<20))
+	body.Grow(directReadLimit)
 	if _, err := io.CopyN(&body, r, int64(contentLength)); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF // the header promised more than came
@@ -105,10 +151,21 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 // WriteMessage writes body to w with a freshly computed Content-Length
 // header, matching the wire format LSP expects.
 func WriteMessage(w io.Writer, body []byte) error {
-	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "Content-Length: %d\r\n\r\n", len(body))
-	buf.Write(body)
-	_, err := w.Write(buf.Bytes())
+	var hdr [64]byte
+	return writeMessageWithBuf(w, body, &hdr)
+}
+
+func writeMessageWithBuf(w io.Writer, body []byte, hdr *[64]byte) error {
+	h := append(hdr[:0], "Content-Length: "...)
+	h = strconv.AppendInt(h, int64(len(body)), 10)
+	h = append(h, "\r\n\r\n"...)
+	if _, err := w.Write(h); err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	_, err := w.Write(body)
 	return err
 }
 
@@ -125,6 +182,8 @@ type RewriteFunc func(body []byte) []byte
 // should treat the pump as finished).
 func Pump(src io.Reader, dst io.Writer, rewrite RewriteFunc, onErr func(error)) {
 	r := bufio.NewReader(src)
+	w := bufio.NewWriter(dst)
+	var hdr [64]byte
 	for {
 		body, err := ReadMessage(r)
 		if err != nil {
@@ -134,7 +193,11 @@ func Pump(src io.Reader, dst io.Writer, rewrite RewriteFunc, onErr func(error)) 
 			return
 		}
 		newBody := rewrite(body)
-		if err := WriteMessage(dst, newBody); err != nil {
+		if err := writeMessageWithBuf(w, newBody, &hdr); err != nil {
+			onErr(err)
+			return
+		}
+		if err := w.Flush(); err != nil {
 			onErr(err)
 			return
 		}
