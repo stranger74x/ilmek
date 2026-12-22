@@ -22,7 +22,7 @@ COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$
 # shows the build output only on failure, removes the replaced image by id.
 # If the Containerfile COPYs files: hash them too (find dev -type f | sort | xargs sha256sum | sha256sum).
 dev-build: ## build the dev image if dev/Containerfile changed
-	@want=$$((sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile) | cut -c1-16); \
+	@want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
 	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
 	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
