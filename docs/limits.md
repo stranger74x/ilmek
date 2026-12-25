@@ -12,6 +12,12 @@
   waits (Windows has no `execve`, so one `ilmek.exe` parent stays alive);
   UNC (`\\server\share`), extended-length (`\\?\`), `\\wsl$`, drive-relative
   (`C:foo`), and 8.3 short paths are unsupported.
+- **No automatic host LSP fallback — by design.** Shims always route to
+  declared containers and fail loudly if a project has no route for that binary,
+  rather than silently falling back to a host-installed language server. To work
+  on a host-only project without containers, open your editor without
+  `ilmek run`, use per-project editor settings (such as `.zed/settings.json`),
+  or use `ilmek-vscode` (which only starts routed servers).
 - **No diagnostics or linters** (`format-lsp` only formats), and no
   incremental sync or range formatting: a buffer is sent whole.
 - **No daemon, no long-lived broker - decided, not postponed.** Every

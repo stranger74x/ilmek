@@ -63,6 +63,28 @@ Windows) dispatches on its filename (`gopls`, `clangd`, `yaml-language-server`,
 Remember to run `ilmek sync` after adding new LSP names to `definitions.toml`
 or `.ilmek.toml` so the corresponding shims exist.
 
+### Trade-offs to expect (GUI-first startup & host-only projects)
+
+- **Opening a GUI editor before starting containers:** Because ilmek never
+  auto-starts your project's `compose.yaml`, the terminal-first flow
+  (`make dev-up && ilmek run hx .`) is the smoothest path. If you prefer opening
+  a project directly from a desktop GUI launcher first, expect a small extra
+  step when containers are still stopped:
+  - **Zed / Kate** (with explicit `binary.path` shims) will find the shims
+    immediately and report `"container <name> is not running"` errors until you
+    start the container (for example from the editor's integrated terminal) and
+    restart LSPs (`lsp: restart` in Zed).
+  - **VS Code** (`ilmek-vscode`, with default `onlyRunning: true`) quietly skips
+    stopped containers on startup (logged in `ilmek: Show Output`); once you
+    start the container in the integrated terminal, run
+    **`ilmek: Restart Language Servers`**.
+- **No automatic fallback to host LSPs:** Shims are strictly container-only and
+  fail loudly when a project has no route for a shimmed binary (see
+  [Limits](limits.md)). If you mix host-native projects with containerized ones,
+  launch host-only repos without `ilmek run`, put Zed `binary.path` overrides in
+  per-project `.zed/settings.json` instead of global `settings.json`, or use
+  `ilmek-vscode` (which only launches servers routed for the open project).
+
 ## Helix
 
 Helix is the zero-config baseline: it has a built-in generic LSP client that
