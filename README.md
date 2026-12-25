@@ -170,7 +170,7 @@ learns that from the editor itself.
   unsupported and may fail on OS/container mismatches.
 
 See [Editor setup](docs/editors.md) (`ilmek help editors`) for reference
-configs (Helix, Zed, VS Code, Neovim, Emacs) and
+configs (Helix, Zed, VS Code, Neovim, Emacs, Kate) and
 [Multi-container setups](docs/multi-container.md) (`ilmek help multi-container`)
 for organizing repos with multiple dev containers.
 
@@ -181,7 +181,7 @@ All user-facing guides are also embedded inside the binary via `ilmek help <topi
 
 - [Documentation index](docs/index.md): quick start, mental model, editor integration, and offline topic map (`ilmek help index`).
 - [Install](docs/install.md): docker, the compose tool, shell completions, a static binary.
-- [Editor setup](docs/editors.md): generic LSP + terminal workflow, extension caveats, Helix, Zed, VS Code, Neovim, and Emacs (`ilmek help editors`).
+- [Editor setup](docs/editors.md): generic LSP + terminal workflow, extension caveats, Helix, Zed, VS Code, Neovim, Emacs, and Kate (`ilmek help editors`).
 - [Multi-container setups](docs/multi-container.md): routing multiple containers, Compose profiles, and per-directory subprojects (`ilmek help multi-container`).
 - [Templates](templates/README.md): built-in universal Containerfile, project templates, and language presets (`ilmek init`).
 - [Configuration](docs/configuration.md): the files, the three forms, what is checked.

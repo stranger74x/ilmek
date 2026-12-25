@@ -37,23 +37,28 @@ extension hosts, and integrated container debugging, use Dev Containers instead
 
 ## Two ways to launch shims
 
-Every shim in `~/.config/ilmek/shims/` dispatches on its filename (`gopls`,
-`clangd`, `yaml-language-server`, ...). Your editor just needs to start the
-shim instead of a host binary:
+Every shim in `~/.config/ilmek/shims/` (or `%LOCALAPPDATA%\ilmek\shims\` on
+Windows) dispatches on its filename (`gopls`, `clangd`, `yaml-language-server`,
+...). Your editor just needs to start the shim instead of a host binary:
 
-1. **Via `ilmek run <editor>` (simplest):** prepends `~/.config/ilmek/shims` to
-   the editor's `PATH` without modifying your shell's `PATH`.
+1. **Via `ilmek run <editor>` (simplest for terminal editors):** prepends the
+   shims directory to the editor's `PATH` without modifying your host `PATH`,
+   keeping plain non-coding edits (`hx`, `zed`) completely untouched.
    - **Single-instance GUI editors (Zed, VS Code):** if an instance is already
      running (for example, launched earlier from a desktop menu without
      `ilmek run`), `ilmek run zed .` or `ilmek run code .` hands off to the
      existing process and keeps that process's original `PATH` without the
      shims directory. Either close existing windows before launching with
      `ilmek run`, or use explicit shim paths below.
-2. **Via an explicit shim path:** configure the editor to launch
-   `~/.config/ilmek/shims/<server>` directly (use an absolute path if the editor
-   does not expand `~`). This is useful when starting a GUI editor from a
-   desktop launcher or managing multiple projects from one window (see
+2. **Via explicit shim paths (recommended for desktop-launched GUI editors):**
+   configure the editor to launch `~/.config/ilmek/shims/<server>` (or
+   `%LOCALAPPDATA%\ilmek\shims\<server>.exe` on Windows) directly using
+   absolute paths. Works identically from desktop launchers on Linux, macOS,
+   and Windows, avoids single-instance `PATH` issues, and never touches your
+   shell `PATH` (see
    [Editors that manage more than one project](projects.md#editors-that-manage-more-than-one-project)).
+   You can generate editor snippets directly from `ilmek status --all --json`
+   instead of writing entries by hand.
 
 Remember to run `ilmek sync` after adding new LSP names to `definitions.toml`
 or `.ilmek.toml` so the corresponding shims exist.
@@ -87,7 +92,10 @@ while letting you override binary lookup per server in `settings.json`.
 
 - **Zero-config path:** start Zed with `ilmek run zed .`. For languages Zed
   knows about, it finds the shim on `PATH` automatically (as long as
-  `ignore_system_version` is not set to `true`).
+  `ignore_system_version` is not set to `true` and the language adapter checks
+  `PATH`; some adapters such as `rust-analyzer` default to downloading their
+  own binary unless `"binary": { "path": ... }` or `"path_lookup": true` is
+  configured).
 - **Explicit `settings.json` snippet** (useful if you want to pin lookup
   behavior, pass extra server arguments, or launch Zed from a desktop menu
   without `ilmek run`):
@@ -113,6 +121,33 @@ while letting you override binary lookup per server in `settings.json`.
 Use an absolute path in `"path"` — tilde expansion (`~/...`) is not guaranteed.
 Note that `"ignore_system_version": true` tells Zed to *skip* `PATH` and
 download its own binary, so leave it `false` or omitted.
+
+### Generating a Zed `settings.json` snippet from `ilmek status --json`
+
+Instead of writing `"binary": { "path": ... }` entries by hand, generate the
+`"lsp"` block from `ilmek status --all --json` (omit `--all` for project-only
+routes) and paste it into Zed's settings file — `~/.config/zed/settings.json`
+on Linux/macOS, `%APPDATA%\Zed\settings.json` on Windows, or per-project
+`.zed/settings.json` if you only want containerized LSPs in that repository:
+
+**Linux / macOS (`jq`):**
+
+```sh
+ilmek status --all --json | jq '{lsp: (.routes | map({(.name): {binary: {path: .shim_path}}}) | add // {})}'
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$lsp = [ordered]@{}
+(ilmek status --all --json | ConvertFrom-Json).routes | ForEach-Object { $lsp[$_.name] = @{ binary = @{ path = $_.shim_path } } }
+@{ lsp = $lsp } | ConvertTo-Json -Depth 4
+```
+
+Most Zed server keys match the binary name (`gopls`, `clangd`, `rust-analyzer`,
+`jdtls`, `yaml-language-server`); if a server uses a different Zed key name
+(for example, Zed calls `vscode-json-language-server`
+`"json-language-server"`), adjust that key before pasting.
 
 ### Zed language extensions (e.g. Java / `jdtls`)
 
@@ -142,13 +177,40 @@ ilmek shim via `ilmek run zed .` or a `settings.json` entry:
 }
 ```
 
-### Known Zed gap: `ilmek format-lsp`
+### Formatting in Zed (`ilmek format-lsp`)
 
 Zed only configures LSP servers that are built into Zed or registered by an
 installed Zed extension — you cannot invent a brand-new LSP name purely in
-`settings.json`. Because of that, `ilmek format-lsp` cannot be attached with a
-config snippet alone yet (it requires a small Zed extension to register
-`format-lsp` as a language server).
+`settings.json`. To use `ilmek format-lsp` in Zed, install the minimal
+[ilmek-zed](https://github.com/stranger74x/ilmek-zed) companion extension
+(registers `ilmek-format` as an opt-in language server across common languages;
+supports both Zed's **Install Dev Extension** with host `rustup` and a
+containerized `make dev-up && make install-zed` build with no host Rust).
+
+Then opt in per language in `~/.config/zed/settings.json` (or per-project
+`.zed/settings.json`):
+
+```json
+{
+  "languages": {
+    "Go": {
+      "language_servers": ["ilmek-format", "..."],
+      "formatter": {
+        "language_server": {
+          "name": "ilmek-format"
+        }
+      },
+      "format_on_save": "on"
+    }
+  }
+}
+```
+
+By default `ilmek-format` resolves `ilmek` from `PATH` and runs
+`ilmek format-lsp`. You can override the binary path, arguments, or environment
+variables (such as `"ILMEK_DEBUG": "1"`) under `"lsp": { "ilmek-format": { "binary": { ... } } }`,
+and inspect formatter requests via `dev: open language server logs` →
+`ilmek-format`.
 
 ## VS Code
 
@@ -170,7 +232,7 @@ arbitrary stdio language servers requires an extension.
   naturally with ilmek. If you rely on VS Code's full extension ecosystem and
   integrated container debugging, Dev Containers is a better fit.
 
-## Neovim, Emacs, and other LSP editors
+## Neovim, Emacs, Kate, and other LSP editors
 
 Any editor that launches stdio LSP servers from `PATH` follows the same model
 as Helix:
@@ -182,6 +244,10 @@ as Helix:
 - **Emacs:** `eglot` (built in) and `lsp-mode` work out of the box with
   `ilmek run emacs .` as long as they resolve server executables from `PATH`
   rather than downloading their own copies.
+- **Kate:** KDE's built-in LSP Client plugin works out of the box with
+  `ilmek run kate .`, or with explicit shim paths in Kate's LSP Client *User
+  Server Settings* JSON (which you can also derive from
+  `ilmek status --all --json`).
 - **Other editors:** as long as the editor starts the shim over stdio and sends
   a workspace folder in its LSP `initialize` request (not single-file mode with
   no folder; see [Projects](projects.md#how-the-project-is-found)), it works

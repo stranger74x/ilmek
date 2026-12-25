@@ -55,9 +55,10 @@ language server binary from `PATH` (with `~/.config/ilmek/shims` first via
   unsupported and may fail on OS or container mismatches.
 
 See `ilmek help editors` for reference configs (Helix, Zed, VS Code, Neovim,
-Emacs) and why ilmek favors generic LSP clients plus terminal task runners over
-full language extensions. For formatting through containers, configure your
-editor to attach `ilmek format-lsp` (see `ilmek help formatting`).
+Emacs, Kate) and why ilmek favors generic LSP clients plus terminal task
+runners over full language extensions. For formatting through containers,
+configure your editor to attach `ilmek format-lsp` (see
+`ilmek help formatting`).
 
 ## Troubleshooting (ilmek vs. container engine)
 
@@ -94,7 +95,7 @@ Run `ilmek help <topic>` to read any guide offline (set `ILMEK_PAGER` or
 |---|---|
 | `index` | This quick start, mental model, and documentation map |
 | `install` | Release binaries, Windows/macOS notes, Docker/compose, shell completions, building from source |
-| `editors` | Generic LSP + terminal workflow, extension caveats, and Helix, Zed, VS Code, Neovim, and Emacs setup |
+| `editors` | Generic LSP + terminal workflow, extension caveats, and Helix, Zed, VS Code, Neovim, Emacs, and Kate setup |
 | `multi-container` | Routing multiple containers in `.ilmek.toml`, Compose profiles, and per-directory subprojects |
 | `templates` | Universal `Containerfile`, project templates, language presets, `ilmek init`, and `--diff`/`--to` |
 | `configuration` | `config.toml`, `definitions.toml`, `.ilmek.toml`, and validation rules |
