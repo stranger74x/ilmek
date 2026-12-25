@@ -33,7 +33,7 @@ func docFileLoader(filename string) func() (string, error) {
 var helpTopics = []helpTopic{
 	{name: "index", summary: "quick start, mental model, and documentation map", load: docFileLoader("index.md")},
 	{name: "install", summary: "binaries, platforms, Docker/compose, shell completions, building", load: docFileLoader("install.md")},
-	{name: "editors", summary: "generic LSP model, Helix, Zed, VS Code, Neovim, and Emacs", load: docFileLoader("editors.md")},
+	{name: "editors", summary: "generic LSP model, Helix, Zed, VS Code, Neovim, Emacs, and Kate", load: docFileLoader("editors.md")},
 	{name: "multi-container", summary: "routing multiple containers, Compose profiles, and subprojects", load: docFileLoader("multi-container.md")},
 	{name: "templates", summary: "universal Containerfile, project templates, and language presets", load: func() (string, error) { return templates.ReadmeMD, nil }},
 	{name: "configuration", summary: "config.toml, definitions.toml, .ilmek.toml, and validation", load: docFileLoader("configuration.md")},

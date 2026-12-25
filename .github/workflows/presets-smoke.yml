@@ -36,6 +36,8 @@ jobs:
           trap '/tmp/ilmek down --project /tmp/smoke-universal || true' EXIT
           /tmp/ilmek up --project /tmp/smoke-universal
           /tmp/ilmek doctor --project /tmp/smoke-universal
+          univ_container="$(/tmp/ilmek status --project /tmp/smoke-universal --all --json | jq -r '.universal.container')"
+          docker exec "${univ_container}" taplo lsp --help >/dev/null
 
   presets:
     if: github.event_name == 'schedule' || inputs.target != 'universal'
