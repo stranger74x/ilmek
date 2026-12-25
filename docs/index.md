@@ -54,8 +54,10 @@ language server binary from `PATH` (with `~/.config/ilmek/shims` first via
   `PATH`): disable auto-download and point the server path at the shim, or use
   a generic LSP client configured to launch the shim name on `PATH`.
 
-For formatting through containers, configure your editor to attach
-`ilmek format-lsp` (see `ilmek help formatting`).
+See `ilmek help editors` for reference configs (Helix, Zed, VS Code, Neovim,
+Emacs) and why ilmek favors generic LSP clients plus terminal task runners over
+full language extensions. For formatting through containers, configure your
+editor to attach `ilmek format-lsp` (see `ilmek help formatting`).
 
 ## Troubleshooting (ilmek vs. container engine)
 
@@ -63,7 +65,7 @@ When something does not work, start with:
 
 ```sh
 ilmek doctor                 # checks engine, compose, config, shims, and container binaries
-ilmek status --all           # shows resolved routes, formatters, and container states
+ilmek status --all           # shows resolved routes, formatters, and container states (--json for scripts)
 ILMEK_DEBUG=1 ilmek run ...  # traces routing, URI rewrites, and agent fetches on stderr
 ilmek clean                  # clears cached out-of-project files (/tmp/ilmek-cache)
 ```
@@ -92,6 +94,8 @@ Run `ilmek help <topic>` to read any guide offline (set `ILMEK_PAGER` or
 |---|---|
 | `index` | This quick start, mental model, and documentation map |
 | `install` | Release binaries, Windows/macOS notes, Docker/compose, shell completions, building from source |
+| `editors` | Generic LSP + terminal workflow, extension caveats, and Helix, Zed, VS Code, Neovim, and Emacs setup |
+| `multi-container` | Routing multiple containers in `.ilmek.toml`, Compose profiles, and per-directory subprojects |
 | `templates` | Universal `Containerfile`, project templates, language presets, `ilmek init`, and `--diff`/`--to` |
 | `configuration` | `config.toml`, `definitions.toml`, `.ilmek.toml`, and validation rules |
 | `projects` | How the project root is discovered and multi-project editors |

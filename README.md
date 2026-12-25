@@ -162,17 +162,17 @@ learns that from the editor itself.
 ### Editor setup
 
 - **Editors that launch LSPs directly from `PATH`** (Helix, Emacs `eglot`,
-  Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer) work
-  out of the box with `ilmek run <editor>` — no editor config changes needed.
-- **Editors or plugins that bundle/auto-download their own LSPs** (such as
-  Neovim + Mason or language-specific VS Code extensions that ignore `PATH`)
-  will bypass the shim unless you disable auto-download and point them at the
-  shim name on `PATH` (or use a generic LSP client). For example:
-  - **Neovim** (native LSP without Mason): configure `vim.lsp.enable("gopls")`
-    and start with `ilmek run nvim` — Neovim picks up the `gopls` shim on `PATH`.
-  - **VS Code / generic LSP clients**: launch with `ilmek run code .` and point
-    the extension's server path setting to the shim (e.g. `~/.config/ilmek/shims/gopls`)
-    or use a generic LSP client that spawns the binary from `PATH`.
+  Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer, Zed
+  with system binaries) work out of the box with `ilmek run <editor>`.
+- **Editors without a built-in generic LSP client** (such as VS Code) need a
+  minimal generic stdio LSP client pointed at the shims. Full language
+  extensions that bundle their own LSP or hardcode build/test/DAP buttons are
+  unsupported and may fail on OS/container mismatches.
+
+See [Editor setup](docs/editors.md) (`ilmek help editors`) for reference
+configs (Helix, Zed, VS Code, Neovim, Emacs) and
+[Multi-container setups](docs/multi-container.md) (`ilmek help multi-container`)
+for organizing repos with multiple dev containers.
 
 ## Documentation
 
@@ -181,6 +181,8 @@ All user-facing guides are also embedded inside the binary via `ilmek help <topi
 
 - [Documentation index](docs/index.md): quick start, mental model, editor integration, and offline topic map (`ilmek help index`).
 - [Install](docs/install.md): docker, the compose tool, shell completions, a static binary.
+- [Editor setup](docs/editors.md): generic LSP + terminal workflow, extension caveats, Helix, Zed, VS Code, Neovim, and Emacs (`ilmek help editors`).
+- [Multi-container setups](docs/multi-container.md): routing multiple containers, Compose profiles, and per-directory subprojects (`ilmek help multi-container`).
 - [Templates](templates/README.md): built-in universal Containerfile, project templates, and language presets (`ilmek init`).
 - [Configuration](docs/configuration.md): the files, the three forms, what is checked.
 - [Projects](docs/projects.md): how the project is found, editors with several projects.
