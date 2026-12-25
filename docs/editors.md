@@ -217,12 +217,30 @@ and inspect formatter requests via `dev: open language server logs` →
 VS Code does not include a built-in generic LSP client, so connecting it to
 arbitrary stdio language servers requires an extension.
 
-- **Generic stdio LSP client (recommended if you stay on VS Code):** install a
-  minimal generic LSP client extension (or build a thin wrapper on Microsoft's
-  `vscode-languageclient`) that spawns the shim names on `PATH` (launch with
-  `ilmek run code .`) or by absolute path (`~/.config/ilmek/shims/<server>`).
-  Tools or scripts that want to discover configured shims automatically can
-  query `ilmek status --project <dir> --all --json`.
+- **Companion extension (recommended if you stay on VS Code):** install the
+  minimal, auditable [ilmek-vscode](https://github.com/stranger74x/ilmek-vscode)
+  extension (built on Microsoft's official `vscode-languageclient` over stdio;
+  no task-runner UI, no DAP wrapper, and no remote server inside containers).
+  - Queries `ilmek status --project <workspace> --all --json` and launches
+    configured shims by explicit `shim_path` (no global `PATH` injection and no
+    single-instance `ilmek run code .` `PATH` caveat).
+  - Automatically attaches `ilmek format-lsp` when `[<container>.format]` rules
+    are configured and suppresses competing LSP formatting providers for covered
+    file patterns so `ilmek format-lsp` acts as the single formatter. If another
+    extension or built-in VS Code formatter also handles a language, set
+    `"editor.defaultFormatter": "stranger74x.ilmek"` for that language in
+    `settings.json`.
+  - Builds and packages inside its own Node/TypeScript dev container with no
+    host Node.js required (`make dev-up && make deps && make package`, then
+    `code --install-extension ilmek-*.vsix`).
+  - **Key settings & commands:** set `ilmek.binary` (for example
+    `"~/.local/bin/ilmek"`) if launching VS Code from a desktop menu without
+    `~/.local/bin` on `PATH`; override or add custom LSP mappings under
+    `ilmek.servers` (`languages`, `patterns`, `args`, `enabled`,
+    `initializationOptions`); run **`ilmek: Restart Language Servers`**
+    (`ilmek.restart`) after starting containers or running `ilmek sync`, and
+    **`ilmek: Show Output`** (`ilmek.showOutput`, optionally with
+    `"ilmek.debug": true`) to inspect started/skipped servers and shim traces.
 - **Full language extensions (unsupported / best-effort):** you can try
   disabling auto-download in a language extension and pointing its server path
   setting at `~/.config/ilmek/shims/<server>`, but expect non-LSP buttons
