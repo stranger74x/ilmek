@@ -481,3 +481,34 @@ func TestPrintStatusShowsAChainOfCommands(t *testing.T) {
 		t.Errorf("the row: %q", r)
 	}
 }
+
+func TestStatusJSONHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"ok", "ok"},
+		{"missing (run `ilmek sync`)", "missing"},
+		{"stale (run `ilmek sync`)", "stale"},
+		{"custom", "custom"},
+	} {
+		if got := shimStatusCode(tc.in); got != tc.want {
+			t.Errorf("shimStatusCode(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want containerStatus
+	}{
+		{"running", containerStatus{State: "running"}},
+		{"running (pid 7)", containerStatus{State: "running"}},
+		{"stopped", containerStatus{State: "stopped"}},
+		{"unknown", containerStatus{State: "unknown"}},
+		{"unknown: container engine not found", containerStatus{State: "unknown", Detail: "container engine not found"}},
+	} {
+		in := statusInput{State: func(string) string { return tc.raw }}
+		if got := containerStatusOf(in, "c"); got != tc.want {
+			t.Errorf("containerStatusOf(%q) = %+v, want %+v", tc.raw, got, tc.want)
+		}
+	}
+}

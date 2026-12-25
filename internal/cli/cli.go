@@ -804,18 +804,18 @@ func cmdStatus(args []string) error {
 	}
 
 	// One engine query per distinct container, however many routes share it.
-	cache := map[string]string{}
-	state := func(name string) string {
+	cache := map[string]containerStatus{}
+	statusFn := func(name string) containerStatus {
 		if s, ok := cache[name]; ok {
 			return s
 		}
-		s := "stopped"
+		s := containerStatus{State: "stopped"}
 		pid, err := engine.PID(name)
 		switch {
 		case err == nil:
-			s = fmt.Sprintf("running (pid %d)", pid)
+			s = containerStatus{State: "running", PID: pid}
 		case errors.Is(err, container.ErrEngineMissing):
-			s = "unknown: container engine not found" // not "stopped": nobody could be asked
+			s = containerStatus{State: "unknown", Detail: "container engine not found"} // not "stopped": nobody could be asked
 		}
 		cache[name] = s
 		return s
@@ -829,13 +829,41 @@ func cmdStatus(args []string) error {
 		FormatErr: formatsErr,
 		ShimsDir:  shimsDir,
 		Self:      self,
-		State:     state,
+		State:     func(name string) string { return statusFn(name).String() },
+		Status:    statusFn,
 		Readlink:  os.Readlink,
 	}
 	if asJSON {
 		return printStatusJSON(os.Stdout, in)
 	}
 	return printStatus(os.Stdout, in)
+}
+
+type containerStatus struct {
+	State  string // "running", "stopped", or "unknown"
+	PID    int    // set when State == "running"
+	Detail string // human-facing detail when State == "unknown"
+}
+
+func (s containerStatus) String() string {
+	switch s.State {
+	case "running":
+		if s.PID > 0 {
+			return fmt.Sprintf("running (pid %d)", s.PID)
+		}
+		return "running"
+	case "unknown":
+		if s.Detail != "" {
+			return "unknown: " + s.Detail
+		}
+		return "unknown"
+	default:
+		return "stopped"
+	}
+}
+
+func (s containerStatus) Running() bool {
+	return s.State == "running"
 }
 
 // statusInput is everything printStatus needs, with the two things that
@@ -849,60 +877,113 @@ type statusInput struct {
 	Formats   []config.FormatRule // the formatters found, sorted by pattern
 	FormatErr error               // why they could not be read, if they could not
 	ShimsDir  string
-	Self      string                            // path this binary's shims should point at
-	State     func(container string) string     // "running (pid N)" / "stopped"
-	Readlink  func(path string) (string, error) // os.Readlink
-	ShimState func(name string) string          // optional override for tests (OS-independent)
+	Self      string                                 // path this binary's shims should point at
+	State     func(container string) string          // "running (pid N)" / "stopped"
+	Status    func(container string) containerStatus // optional structured status (used by cmdStatus & JSON)
+	Readlink  func(path string) (string, error)      // os.Readlink
+	ShimState func(name string) string               // optional override for tests (OS-independent)
 }
 
 type statusJSON struct {
-	Project     string                `json:"project"`
-	ShimsDir    string                `json:"shims_dir"`
-	Universal   statusUniversalJSON   `json:"universal"`
-	Routes      []statusRouteJSON     `json:"routes"`
-	Formatters  []statusFormatterJSON `json:"formatters"`
-	FormatError string                `json:"format_error,omitempty"`
+	Project                    string                `json:"project"`
+	ShimsDir                   string                `json:"shims_dir"`
+	Universal                  statusUniversalJSON   `json:"universal"`
+	Routes                     []statusRouteJSON     `json:"routes"`
+	Formatters                 []statusFormatterJSON `json:"formatters"`
+	HiddenUniversalRoutes      int                   `json:"hidden_universal_routes,omitempty"`
+	HiddenUniversalBrokenShims int                   `json:"hidden_universal_broken_shims,omitempty"`
+	HiddenUniversalFormatters  int                   `json:"hidden_universal_formatters,omitempty"`
+	FormatError                string                `json:"format_error,omitempty"`
 }
 
 type statusUniversalJSON struct {
-	Container string `json:"container"`
-	State     string `json:"state"`
-	Running   bool   `json:"running"`
+	Container   string `json:"container"`
+	State       string `json:"state"`
+	StateDetail string `json:"state_detail,omitempty"`
+	PID         int    `json:"pid,omitempty"`
+	Running     bool   `json:"running"`
 }
 
 type statusRouteJSON struct {
-	Name      string `json:"name"`
-	Source    string `json:"source"`
-	Container string `json:"container"`
-	Mount     string `json:"mount"`
-	State     string `json:"state"`
-	Running   bool   `json:"running"`
-	Shim      string `json:"shim"`
-	ShimPath  string `json:"shim_path"`
+	Name              string `json:"name"`
+	Source            string `json:"source"`
+	Container         string `json:"container"`
+	ResolvedContainer string `json:"resolved_container"`
+	Mount             string `json:"mount"`
+	State             string `json:"state"`
+	StateDetail       string `json:"state_detail,omitempty"`
+	PID               int    `json:"pid,omitempty"`
+	Running           bool   `json:"running"`
+	Shim              string `json:"shim"`
+	ShimPath          string `json:"shim_path"`
 }
 
 type statusFormatterJSON struct {
-	Pattern   string     `json:"pattern"`
-	Source    string     `json:"source"`
-	Container string     `json:"container"`
-	State     string     `json:"state"`
-	Running   bool       `json:"running"`
-	Steps     [][]string `json:"steps"`
+	Pattern           string     `json:"pattern"`
+	Source            string     `json:"source"`
+	Container         string     `json:"container"`
+	ResolvedContainer string     `json:"resolved_container"`
+	State             string     `json:"state"`
+	StateDetail       string     `json:"state_detail,omitempty"`
+	PID               int        `json:"pid,omitempty"`
+	Running           bool       `json:"running"`
+	Steps             [][]string `json:"steps"`
 }
 
-func isRunningState(state string) bool {
-	return strings.HasPrefix(state, "running")
+func containerStatusOf(in statusInput, name string) containerStatus {
+	if in.Status != nil {
+		return in.Status(name)
+	}
+	raw := in.State(name)
+	switch {
+	case raw == "running" || strings.HasPrefix(raw, "running "):
+		return containerStatus{State: "running"}
+	case raw == "unknown":
+		return containerStatus{State: "unknown"}
+	case strings.HasPrefix(raw, "unknown: "):
+		return containerStatus{State: "unknown", Detail: strings.TrimPrefix(raw, "unknown: ")}
+	default:
+		return containerStatus{State: "stopped"}
+	}
+}
+
+func resolveStatusContainer(r config.Route, project, universal string) (display, resolved string, err error) {
+	if r.Container == config.UniversalKeyword {
+		return config.UniversalKeyword, universal, nil
+	}
+	c, err := r.ResolveContainer(project)
+	if err != nil {
+		return "", "", err
+	}
+	return c, c, nil
+}
+
+// shimStatusCode normalizes a human-facing shimState string to a stable
+// machine-readable code ("ok", "missing", "stale") for JSON output.
+func shimStatusCode(state string) string {
+	switch {
+	case state == "ok":
+		return "ok"
+	case strings.HasPrefix(state, "missing"):
+		return "missing"
+	case strings.HasPrefix(state, "stale"):
+		return "stale"
+	default:
+		return state
+	}
 }
 
 func printStatusJSON(w io.Writer, in statusInput) error {
-	univState := in.State(in.Universal)
+	univSt := containerStatusOf(in, in.Universal)
 	out := statusJSON{
 		Project:  in.Project,
 		ShimsDir: in.ShimsDir,
 		Universal: statusUniversalJSON{
-			Container: in.Universal,
-			State:     univState,
-			Running:   isRunningState(univState),
+			Container:   in.Universal,
+			State:       univSt.State,
+			StateDetail: univSt.Detail,
+			PID:         univSt.PID,
+			Running:     univSt.Running(),
 		},
 		Routes:     make([]statusRouteJSON, 0),
 		Formatters: make([]statusFormatterJSON, 0),
@@ -910,29 +991,29 @@ func printStatusJSON(w io.Writer, in statusInput) error {
 
 	for _, r := range in.Routes {
 		if !in.All && r.Source != config.SourceProject {
+			out.HiddenUniversalRoutes++
+			if shimStatusCode(shimState(in, r.Name)) != "ok" {
+				out.HiddenUniversalBrokenShims++
+			}
 			continue
 		}
-		displayContainer := r.Container
-		var stateOf string
-		if r.Container == config.UniversalKeyword {
-			stateOf = in.Universal
-		} else {
-			var err error
-			if displayContainer, err = r.ResolveContainer(in.Project); err != nil {
-				return err
-			}
-			stateOf = displayContainer
+		displayContainer, resolvedContainer, err := resolveStatusContainer(r.Route, in.Project, in.Universal)
+		if err != nil {
+			return err
 		}
-		st := in.State(stateOf)
+		st := containerStatusOf(in, resolvedContainer)
 		out.Routes = append(out.Routes, statusRouteJSON{
-			Name:      r.Name,
-			Source:    r.Source,
-			Container: displayContainer,
-			Mount:     r.ResolveMount(in.Project),
-			State:     st,
-			Running:   isRunningState(st),
-			Shim:      shimState(in, r.Name),
-			ShimPath:  filepath.Join(in.ShimsDir, shimFileName(r.Name)),
+			Name:              r.Name,
+			Source:            r.Source,
+			Container:         displayContainer,
+			ResolvedContainer: resolvedContainer,
+			Mount:             r.ResolveMount(in.Project),
+			State:             st.State,
+			StateDetail:       st.Detail,
+			PID:               st.PID,
+			Running:           st.Running(),
+			Shim:              shimStatusCode(shimState(in, r.Name)),
+			ShimPath:          filepath.Join(in.ShimsDir, shimFileName(r.Name)),
 		})
 	}
 
@@ -941,32 +1022,30 @@ func printStatusJSON(w io.Writer, in statusInput) error {
 	} else {
 		for _, r := range in.Formats {
 			if !in.All && r.Source != config.SourceProject {
+				out.HiddenUniversalFormatters++
 				continue
 			}
-			displayContainer := r.Container
-			var stateOf string
-			if r.Container == config.UniversalKeyword {
-				stateOf = in.Universal
-			} else {
-				var err error
-				if displayContainer, err = r.ResolveContainer(in.Project); err != nil {
-					return err
-				}
-				stateOf = displayContainer
+			displayContainer, resolvedContainer, err := resolveStatusContainer(r.Route, in.Project, in.Universal)
+			if err != nil {
+				return err
 			}
-			st := in.State(stateOf)
+			st := containerStatusOf(in, resolvedContainer)
 			out.Formatters = append(out.Formatters, statusFormatterJSON{
-				Pattern:   r.Pattern,
-				Source:    r.Source,
-				Container: displayContainer,
-				State:     st,
-				Running:   isRunningState(st),
-				Steps:     r.Steps,
+				Pattern:           r.Pattern,
+				Source:            r.Source,
+				Container:         displayContainer,
+				ResolvedContainer: resolvedContainer,
+				State:             st.State,
+				StateDetail:       st.Detail,
+				PID:               st.PID,
+				Running:           st.Running(),
+				Steps:             r.Steps,
 			})
 		}
 	}
 
 	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
 }
@@ -975,20 +1054,20 @@ func printStatus(w io.Writer, in statusInput) error {
 	// Without --all the universal rows are hidden, but not their problems:
 	// a universal LSP added to definitions.toml with no `sync` yet would
 	// otherwise fail with nothing here hinting at why.
-	var shown []config.SourcedRoute
-	var resolvedContainers []string
+	type statusRow struct {
+		route    config.SourcedRoute
+		display  string
+		resolved string
+	}
+	var shown []statusRow
 	hidden, hiddenBroken := 0, 0
 	for _, r := range in.Routes {
 		if in.All || r.Source == config.SourceProject {
-			c := r.Container
-			if c != config.UniversalKeyword {
-				var err error
-				if c, err = r.ResolveContainer(in.Project); err != nil {
-					return err
-				}
+			display, resolved, err := resolveStatusContainer(r.Route, in.Project, in.Universal)
+			if err != nil {
+				return err
 			}
-			shown = append(shown, r)
-			resolvedContainers = append(resolvedContainers, c)
+			shown = append(shown, statusRow{route: r, display: display, resolved: resolved})
 			continue
 		}
 		hidden++
@@ -1009,19 +1088,14 @@ func printStatus(w io.Writer, in statusInput) error {
 		} else {
 			fmt.Fprintln(tw, "NAME\tCONTAINER\tMOUNT\tSTATE\tSHIM")
 		}
-		for i, r := range shown {
-			displayContainer := resolvedContainers[i]
-			stateOf := displayContainer
-			if r.Container == config.UniversalKeyword {
-				stateOf = in.Universal
-			}
+		for _, row := range shown {
 			from := ""
 			if in.All {
-				from = r.Source + "\t"
+				from = row.route.Source + "\t"
 			}
 			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\t%s\n",
-				r.Name, from, displayContainer, r.ResolveMount(in.Project),
-				in.State(stateOf), shimState(in, r.Name))
+				row.route.Name, from, row.display, row.route.ResolveMount(in.Project),
+				in.State(row.resolved), shimState(in, row.route.Name))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -1048,20 +1122,20 @@ func printFormatters(w io.Writer, in statusInput) error {
 		fmt.Fprintf(w, "formatters: CONFIG ERROR, none are in use until it is fixed:\n  %v\n", in.FormatErr)
 		return nil //nolint:nilerr // the error is shown to the user right above: status itself worked
 	}
-	var shown []config.FormatRule
-	var resolvedContainers []string
+	type fmtRow struct {
+		rule     config.FormatRule
+		display  string
+		resolved string
+	}
+	var shown []fmtRow
 	hidden := 0
 	for _, r := range in.Formats {
 		if in.All || r.Source == config.SourceProject {
-			c := r.Container
-			if c != config.UniversalKeyword {
-				var err error
-				if c, err = r.ResolveContainer(in.Project); err != nil {
-					return err
-				}
+			display, resolved, err := resolveStatusContainer(r.Route, in.Project, in.Universal)
+			if err != nil {
+				return err
 			}
-			shown = append(shown, r)
-			resolvedContainers = append(resolvedContainers, c)
+			shown = append(shown, fmtRow{rule: r, display: display, resolved: resolved})
 		} else {
 			hidden++
 		}
@@ -1075,17 +1149,12 @@ func printFormatters(w io.Writer, in statusInput) error {
 		} else {
 			fmt.Fprintln(tw, "FORMATS\tCONTAINER\tSTATE\tCOMMAND")
 		}
-		for i, r := range shown {
-			displayContainer := resolvedContainers[i]
-			stateOf := displayContainer
-			if r.Container == config.UniversalKeyword {
-				stateOf = in.Universal
-			}
+		for _, row := range shown {
 			from := ""
 			if in.All {
-				from = r.Source + "\t"
+				from = row.rule.Source + "\t"
 			}
-			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", r.Pattern, from, displayContainer, in.State(stateOf), chainLine(r.Steps))
+			fmt.Fprintf(tw, "%s\t%s%s\t%s\t%s\n", row.rule.Pattern, from, row.display, in.State(row.resolved), chainLine(row.rule.Steps))
 		}
 		if err := tw.Flush(); err != nil {
 			return err

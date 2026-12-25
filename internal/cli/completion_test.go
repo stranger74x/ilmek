@@ -69,6 +69,13 @@ func TestCompletionAndUsageStayInSync(t *testing.T) {
 				t.Errorf("%s completion script missing shell %q", shell, s)
 			}
 		}
+		wantJSONFlag := "--json"
+		if shell == "fish" {
+			wantJSONFlag = "-l json"
+		}
+		if !strings.Contains(script, wantJSONFlag) {
+			t.Errorf("%s completion script missing status JSON flag %q", shell, wantJSONFlag)
+		}
 	}
 }
 
