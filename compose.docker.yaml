@@ -6,16 +6,15 @@
 #   (user:). `make dev-up` passes the two numbers as DEV_UID and DEV_GID.
 # - A new named volume that does not exist in the image belongs to root, and your
 #   user could not write in it. The small "volume-perms" service runs first, hands
-#   the two cache volumes to your user, and stops; "dev" waits for it.
+#   the shared cache volume to your user, and stops; "dev" waits for it.
 
 services:
   volume-perms:
     image: ${DEV_IMAGE:?run it through make dev-up}
     user: "0:0"
     volumes:
-      - go-pkg-cache:/go/pkg
-      - go-build-cache:/go/cache
-    command: ["chown", "-R", "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}", "/go/pkg", "/go/cache"]
+      - dev-cache:/cache
+    command: ["chown", "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}", "/cache"]
     restart: "no"
 
   dev:

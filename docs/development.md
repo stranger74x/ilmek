@@ -59,7 +59,7 @@ It only chooses the engine for the dev container: what ilmek uses for your
 projects is `oci_engine` in its own `config.toml`. `make help` shows which
 engine is set. For docker, `make dev-up` uses `compose.docker.yaml` on top of
 `compose.yaml`: docker has no `keep-id`, so that file runs the container as your
-own user id and first hands the cache volumes to it. It is checked with
+own user id and first hands the cache volume to it. It is checked with
 `docker compose config` but never run on a docker engine; fix what your docker
 disagrees with.
 
