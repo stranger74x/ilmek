@@ -3,3 +3,4 @@ COPY --from=mcr.microsoft.com/dotnet/sdk:latest /usr/share/dotnet /usr/share/dot
 ENV DOTNET_ROOT=/usr/share/dotnet \
     PATH="/usr/share/dotnet:/opt/dotnet-tools:${PATH}"
 RUN dotnet tool install --tool-path /opt/dotnet-tools csharp-ls
+ENV NUGET_PACKAGES=/cache/nuget

@@ -10,3 +10,4 @@ RUN set -eu; \
     zls_url="$(curl -sSfL "https://releases.zigtools.org/v1/zls/select-version?zig_version=${zig_ver}&compatibility=only-runtime" | jq -r --arg a "${arch}-linux" '.[$a].tarball')"; \
     curl -sSfL "$zls_url" | tar -xJ -C /usr/local/bin zls; \
     chmod 0755 /usr/local/bin/zls
+ENV ZIG_GLOBAL_CACHE_DIR=/cache/zig

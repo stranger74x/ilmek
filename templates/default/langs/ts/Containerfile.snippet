@@ -5,3 +5,4 @@
 COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
 RUN npm install -g typescript typescript-language-server \
     && npm cache clean --force
+ENV npm_config_cache=/cache/npm

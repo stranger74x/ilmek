@@ -8,3 +8,6 @@ RUN set -eu; \
     go install golang.org/x/tools/cmd/goimports@latest; \
     go install github.com/nametake/golangci-lint-langserver@latest; \
     rm -rf /tmp/gopath /tmp/gocache /tmp/gomod
+ENV GOPATH=/cache/go \
+    GOMODCACHE=/cache/go/mod \
+    GOCACHE=/cache/go/build

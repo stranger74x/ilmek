@@ -25,3 +25,11 @@ services:
       - ./justfile:${DEV_DIR}/justfile:ro,z
       - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,z
       - ./.git:${DEV_DIR}/.git:ro,z
+      - dev-cache:/cache
+
+volumes:
+  # Shared across projects for fast rebuilds and package cache reuse.
+  # Remove `name:` below for a per-project isolated cache (recommended for
+  # untrusted repositories).
+  dev-cache:
+    name: ilmek-dev-cache

@@ -4,3 +4,5 @@ RUN set -eu; \
     curl -sSfL https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz \
       | tar -xz -C /opt/jdtls; \
     ln -sf /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
+ENV MAVEN_OPTS="-Dmaven.repo.local=/cache/m2" \
+    GRADLE_USER_HOME=/cache/gradle

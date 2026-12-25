@@ -10,5 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Toolchain and language servers (populated from langs/ by `ilmek init`).
 {{SNIPPET:containerfile}}
-ENV HOME=/tmp/dev-home
+# Pre-create /cache world-writable (sticky bit) so a fresh named volume
+# initializes writable for non-root UIDs on both Podman (keep-id) and Docker.
+RUN mkdir -p /cache && chmod 1777 /cache
+ENV HOME=/tmp/dev-home \
+    XDG_CACHE_HOME=/cache/xdg
 CMD ["sleep", "infinity"]

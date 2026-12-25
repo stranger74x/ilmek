@@ -779,3 +779,60 @@ func TestExpandListPlaceholdersAdjacentBraces(t *testing.T) {
 		t.Errorf("unexpected used keys: %v", used)
 	}
 }
+
+func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
+	isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	proj := t.TempDir()
+	langs := []string{"go", "rust", "python", "ts", "java", "csharp", "zig"}
+	args := append([]string{"init", "--project", proj}, langs...)
+	if code, _, errOut := runCLI(t, args...); code != 0 {
+		t.Fatalf("init: code %d: %s", code, errOut)
+	}
+
+	composeBytes, err := os.ReadFile(filepath.Join(proj, "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := string(composeBytes)
+	for _, want := range []string{"- dev-cache:/cache", "dev-cache:", "name: ilmek-dev-cache"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("compose.yaml lacks %q:\n%s", want, compose)
+		}
+	}
+
+	cfBytes, err := os.ReadFile(filepath.Join(proj, "dev", "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cf := string(cfBytes)
+	for _, want := range []string{
+		"RUN mkdir -p /cache && chmod 1777 /cache",
+		"XDG_CACHE_HOME=/cache/xdg",
+		"GOMODCACHE=/cache/go/mod",
+		"GOCACHE=/cache/go/build",
+		"CARGO_HOME=/cache/cargo",
+		"UV_CACHE_DIR=/cache/uv",
+		"UV_LINK_MODE=copy",
+		"npm_config_cache=/cache/npm",
+		"-Dmaven.repo.local=/cache/m2",
+		"GRADLE_USER_HOME=/cache/gradle",
+		"NUGET_PACKAGES=/cache/nuget",
+		"ZIG_GLOBAL_CACHE_DIR=/cache/zig",
+	} {
+		if !strings.Contains(cf, want) {
+			t.Errorf("dev/Containerfile lacks %q:\n%s", want, cf)
+		}
+	}
+
+	// Rust runtime CARGO_HOME must come AFTER `rustup component add` so build-time
+	// installs stay in /usr/local/cargo and /cache remains clean for volume copy-up.
+	iRustup := strings.Index(cf, "RUN rustup component add")
+	iCargoCache := strings.Index(cf, "ENV CARGO_HOME=/cache/cargo")
+	if iRustup < 0 || iCargoCache <= iRustup {
+		t.Errorf("expected ENV CARGO_HOME=/cache/cargo after rustup component add (indices %d, %d)", iRustup, iCargoCache)
+	}
+}

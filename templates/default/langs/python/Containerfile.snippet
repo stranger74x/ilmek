@@ -9,3 +9,8 @@ RUN set -eu; \
     uv tool install basedpyright; \
     uv tool install ruff; \
     uv cache clean
+# Copy wheels from /cache/uv into project .venv (cross-mount hardlinks are not
+# possible; skips downloads and wheel builds cleanly without warnings).
+ENV UV_CACHE_DIR=/cache/uv \
+    UV_LINK_MODE=copy \
+    PIP_CACHE_DIR=/cache/pip

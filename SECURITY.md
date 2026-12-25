@@ -75,6 +75,12 @@ Please read this part. It is the honest limit of the design.
 - **It can read all of the project**, including secrets that sit in files
   there (a `.env`, a token in a config). Keep secrets out of project
   directories.
+- **The project template shares a named cache volume across projects.** For
+  fast rebuilds and package reuse, the default `compose.yaml` template mounts a
+  shared `ilmek-dev-cache` volume at `/cache`. A compromised process in one
+  container could poison cached artifacts read by another project sharing that
+  volume. For untrusted repositories, remove `name: ilmek-dev-cache` from
+  `compose.yaml` so Compose creates an isolated per-project cache volume.
 - **The network is whatever your container has.** By default a container can
   reach the internet, so a hostile dependency could send your source out. If a
   tool does not need the network, you can turn it off in your compose file
