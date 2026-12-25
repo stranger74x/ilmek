@@ -37,14 +37,10 @@ services:
       # core.hooksPath somewhere else, or set core.fsmonitor, and have the host run
       # a command the next time git is used there. Git is used on the host only.
       - ./.git:${DEV_DIR}/.git:ro,z
-      - go-pkg-cache:/go/pkg
-      - go-build-cache:/go/cache
+      - dev-cache:/cache
 
 volumes:
-  # Shared with every other project's dev container. Both are content-addressed,
-  # so different tool versions do not collide and identical ones are not fetched
-  # or compiled twice.
-  go-pkg-cache:
-    name: global-go-pkg-cache
-  go-build-cache:
-    name: global-go-build-cache
+  # Shared with every other ilmek project's dev container (matches
+  # templates/default/project/compose.yaml).
+  dev-cache:
+    name: ilmek-dev-cache
