@@ -94,6 +94,14 @@ against them—use `--diff`, `--tool <cmd>` (or `ILMEK_DIFF_TOOL`), or `--to <di
   `<cmd> <your-file> <temp-reference>` for each differing file, then removes
   the temporary directory when done.
 
+When deciding between `--diff` and `--to`: while `config_version` in
+`config.toml` matches the binary's version, file paths align 1:1 so
+`ilmek setup --diff` / `--tool` is enough to review and merge updated defaults
+in place. When a release bumps `config_version` (flagged by `ilmek doctor`),
+the layout or schema changed — export fresh defaults with
+`ilmek setup --to <dir>` and compare directories (`diff -ru`, `meld`, etc.) to
+migrate cleanly.
+
 ## The universal container, and `.git` read-only
 
 By default, `ilmek up` builds `localhost/ilmek-universal:local` from

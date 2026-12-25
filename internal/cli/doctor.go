@@ -70,9 +70,9 @@ func cmdDoctor(args []string) error {
 	ok("oci_engine = %q", root.OCIEngine)
 	switch {
 	case root.ConfigVersion == 0:
-		warn("config.toml has no config_version (current is %d); run `ilmek setup --diff` to review updated defaults", config.CurrentConfigVersion)
+		warn("config.toml has no config_version (current is %d); export fresh defaults with `ilmek setup --to <dir>` to compare layouts, or run `ilmek setup --diff`", config.CurrentConfigVersion)
 	case root.ConfigVersion < config.CurrentConfigVersion:
-		warn("config_version = %d is older than %d; run `ilmek setup --diff` to review updated defaults", root.ConfigVersion, config.CurrentConfigVersion)
+		warn("config_version = %d is older than %d (layout or schema changed); export fresh defaults with `ilmek setup --to <dir>` for a directory diff, or run `ilmek setup --diff`", root.ConfigVersion, config.CurrentConfigVersion)
 	case root.ConfigVersion > config.CurrentConfigVersion:
 		info("config_version = %d (newer than this binary's %d)", root.ConfigVersion, config.CurrentConfigVersion)
 	default:

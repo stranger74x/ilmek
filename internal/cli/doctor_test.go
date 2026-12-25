@@ -70,7 +70,7 @@ esac
 	if code != 0 {
 		t.Fatalf("doctor without config_version: code %d, out:\n%s\nerr: %s", code, out, errOut)
 	}
-	if !strings.Contains(out, "has no config_version") || !strings.Contains(out, "ilmek setup --diff") {
+	if !strings.Contains(out, "has no config_version") || !strings.Contains(out, "ilmek setup --to") || !strings.Contains(out, "ilmek setup --diff") {
 		t.Errorf("expected config_version warning in doctor output:\n%s", out)
 	}
 

@@ -122,6 +122,8 @@ ilmek init --tool vimdiff go python      # merge selectively into this project
 ilmek init --to /tmp/ref go python       # export rendered template to a new/empty directory
 ```
 
-`ilmek doctor` also checks `config_version` in `~/.config/ilmek/config.toml`
-and lets you know when a newer `ilmek` version ships updated defaults to review
-with `ilmek setup --diff`.
+`ilmek doctor` checks `config_version` in `~/.config/ilmek/config.toml`: while
+your version matches, use `ilmek setup --diff` / `--tool` to pick up in-place
+updates to existing defaults; when a release bumps `config_version` for a
+layout or schema change, `ilmek doctor` warns you to export fresh defaults with
+`ilmek setup --to <dir>` and run a directory diff to migrate.

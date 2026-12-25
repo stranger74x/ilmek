@@ -199,9 +199,11 @@ func (r Route) ResolveMount(projectRoot string) string {
 }
 
 // CurrentConfigVersion is written into ~/.config/ilmek/config.toml by
-// `ilmek setup`. Bump this whenever a release changes default config or
-// template layouts so `ilmek doctor` can advise users to review updates with
-// `ilmek setup --diff`.
+// `ilmek setup`. Bump this only on structural or layout changes (new or
+// renamed core files, config schema changes, or directory layout shifts) so
+// `ilmek doctor` advises users to export fresh defaults with `ilmek setup --to`
+// for a directory diff. Routine content updates to existing defaults keep the
+// same version and can be reviewed in place with `ilmek setup --diff`.
 const CurrentConfigVersion = 1
 
 // DefaultTemplate is the template folder used by `ilmek init` when -t /
