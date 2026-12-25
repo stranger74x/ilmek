@@ -119,22 +119,37 @@ web-%:
 	$(MAKE) -C web $*
 ```
 
-#### Handling `.ilmek.toml` when using `ilmek init` in a subdirectory
+#### Handling `.ilmek.toml`, mounts, and container names in a subdirectory
 
-Remember that ilmek finds the project root by walking up to the **nearest**
-`.ilmek.toml` or `.git`, and **does not merge** nested `.ilmek.toml` files (see
-[Projects](projects.md#how-the-project-is-found)). When you run `ilmek init`
-inside a subdirectory, pick whichever workflow fits how you open your editor:
+When you run `ilmek init` inside a subdirectory (`cd web && ilmek init ts`),
+there are three template defaults to adjust before running `make -C web dev-up`:
 
-- **One editor window at the repo root:** copy the subdirectory's route block
-  into the root `.ilmek.toml` (giving its container a distinct name such as
-  `{name}-web-dev` matching the subdir's `compose.yaml`, and mounting the repo
-  root so paths resolve consistently) and remove the subdirectory's
-  `.ilmek.toml`. Opening your editor at the repo root now routes every language
-  to its matching container in one window.
-- **Separate editor windows per subproject:** keep the subdirectory's
-  `.ilmek.toml` in place and open your editor inside that subdirectory. Each
-  subdirectory acts as its own ilmek project.
+1. **Remove the `./.git` mount line in `web/compose.yaml`:** the default
+   template mounts `./.git:${DEV_DIR}/.git:ro,z`, which fails (or creates an
+   empty `web/.git` directory) because `.git` lives at the repository root, not
+   in `web/`. (If you mount the repo root below, point it at `../.git` instead.)
+2. **Qualify the container and image names in `web/Makefile` / `web/justfile`:**
+   by default `NAME` is the directory basename (`web`), which produces
+   `web-dev` and `localhost/web-dev:local` and would collide with any other
+   repository that also has a `web/` folder. Set a repo-qualified name such as
+   `DEV_CONTAINER := my-repo-web-dev` and `DEV_IMAGE := localhost/my-repo-web-dev:local`.
+3. **Pick how `.ilmek.toml` is organized** — remember that ilmek finds the
+   project root by walking up to the **nearest** `.ilmek.toml` or `.git`, and
+   **does not merge** nested `.ilmek.toml` files (see
+   [Projects](projects.md#how-the-project-is-found)):
+
+   - **One editor window at the repo root:** copy the subdirectory's route
+     block into the root `.ilmek.toml` (using the container name from step 2,
+     such as `{name}-web-dev`, and `mount = "/workspaces/{name}"`), delete
+     `web/.ilmek.toml`, and update `web/compose.yaml` + `web/Makefile` so the
+     container mounts the repo root (`..:${DEV_DIR}:z` with
+     `DEV_DIR := /workspaces/my-repo`) and adjusts or removes the `./.ilmek.toml`
+     and overlay mount lines to match the repo-root layout. Opening your editor
+     at the repo root now routes every language to its matching container in
+     one window.
+   - **Separate editor windows per subproject:** keep `web/.ilmek.toml` in
+     place (matching the container name from step 2) and open your editor
+     inside `web/`. Each subdirectory acts as its own ilmek project.
 
 ## SELinux note: use `:z`, not `:Z`
 
@@ -143,7 +158,10 @@ when multiple containers mount the same repository at the same time — starting
 the second container relabels the directory exclusively for itself and locks
 the first container out with permission errors. Use the **shared** label `:z`
 (and `:ro,z` for read-only overlays) on every container sharing the checkout,
-or omit the label on hosts without SELinux.
+or omit the label on hosts without SELinux. On Linux, `universal-compose.yaml`
+and `universal-compose.git.yaml` use the Compose long-syntax equivalent
+(`bind: { selinux: z }`), which is compatible with `:z` on project containers
+and ignored on hosts without SELinux.
 
 ## Verifying a multi-container setup
 

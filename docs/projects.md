@@ -84,3 +84,24 @@ What the editor setup still has to do:
 at the project root (`mount`, from the routing entry) - we don't rely on
 the container image's own default `working_dir` or on the compose file
 happening to be set correctly.
+
+## Inspecting resolved routing (`ilmek status --json`)
+
+`ilmek status [--project DIR] [--all] [--json]` reports the resolved project
+root, universal container, LSP routes, and formatters. Pass `--json` for
+machine-readable output (scripts or generic LSP launchers):
+
+- Top-level fields: `project`, `shims_dir`, `universal` (`container`, `state`,
+  optional `pid`/`state_detail`, `running`), `routes` (array, never `null`),
+  `formatters` (array, never `null`), optional `format_error`, and when `--all`
+  is omitted, optional `hidden_universal_routes`,
+  `hidden_universal_broken_shims`, and `hidden_universal_formatters` counts.
+- `state` is one of `"running"`, `"stopped"`, or `"unknown"` (with
+  `state_detail`, e.g. when the container engine is missing); `pid` is included
+  when `running` is `true`.
+- Each route includes `name`, `source` (`"project"` or `"universal"`),
+  `container` (config/display name, which may be `"universal"`),
+  `resolved_container` (the concrete OCI container name), `mount`, container
+  state fields, `shim` (`"ok"`, `"missing"`, or `"stale"`), and `shim_path`.
+- Each formatter includes `pattern`, `source`, `container`,
+  `resolved_container`, container state fields, and `steps` (`string[][]`).

@@ -43,6 +43,12 @@ shim instead of a host binary:
 
 1. **Via `ilmek run <editor>` (simplest):** prepends `~/.config/ilmek/shims` to
    the editor's `PATH` without modifying your shell's `PATH`.
+   - **Single-instance GUI editors (Zed, VS Code):** if an instance is already
+     running (for example, launched earlier from a desktop menu without
+     `ilmek run`), `ilmek run zed .` or `ilmek run code .` hands off to the
+     existing process and keeps that process's original `PATH` without the
+     shims directory. Either close existing windows before launching with
+     `ilmek run`, or use explicit shim paths below.
 2. **Via an explicit shim path:** configure the editor to launch
    `~/.config/ilmek/shims/<server>` directly (use an absolute path if the editor
    does not expand `~`). This is useful when starting a GUI editor from a
