@@ -8,6 +8,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -114,10 +115,10 @@ Usage:
                                       (run after editing definitions.toml or .ilmek.toml)
   ilmek up      [--project DIR]       start the universal container for a project
   ilmek down    [--project DIR]       stop the universal container for a project
-  ilmek status  [--project DIR] [--all]
+  ilmek status  [--project DIR] [--all] [--json]
                                       show the universal container, the project's own
                                       routes and formatters (or why they cannot be read);
-                                      --all adds the universal ones
+                                      --all adds the universal ones, --json prints JSON
   ilmek doctor  [--project DIR]       check engine, compose, config, shims, universal image,
                                       and whether routed binaries exist in running containers
   ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
@@ -763,8 +764,10 @@ func universalComposeFiles(project string) (files []string, gitNote string, err 
 func cmdStatus(args []string) error {
 	f := newFlags("status")
 	all := false
+	asJSON := false
 	f.BoolVar(&all, "all", false, "")
 	f.BoolVar(&all, "a", false, "")
+	f.BoolVar(&asJSON, "json", false, "")
 	found, err := f.parseProject(args)
 	if err != nil {
 		return err
@@ -817,7 +820,7 @@ func cmdStatus(args []string) error {
 		cache[name] = s
 		return s
 	}
-	return printStatus(os.Stdout, statusInput{
+	in := statusInput{
 		Project:   project,
 		Universal: universal,
 		All:       all,
@@ -828,7 +831,11 @@ func cmdStatus(args []string) error {
 		Self:      self,
 		State:     state,
 		Readlink:  os.Readlink,
-	})
+	}
+	if asJSON {
+		return printStatusJSON(os.Stdout, in)
+	}
+	return printStatus(os.Stdout, in)
 }
 
 // statusInput is everything printStatus needs, with the two things that
@@ -846,6 +853,122 @@ type statusInput struct {
 	State     func(container string) string     // "running (pid N)" / "stopped"
 	Readlink  func(path string) (string, error) // os.Readlink
 	ShimState func(name string) string          // optional override for tests (OS-independent)
+}
+
+type statusJSON struct {
+	Project     string                `json:"project"`
+	ShimsDir    string                `json:"shims_dir"`
+	Universal   statusUniversalJSON   `json:"universal"`
+	Routes      []statusRouteJSON     `json:"routes"`
+	Formatters  []statusFormatterJSON `json:"formatters"`
+	FormatError string                `json:"format_error,omitempty"`
+}
+
+type statusUniversalJSON struct {
+	Container string `json:"container"`
+	State     string `json:"state"`
+	Running   bool   `json:"running"`
+}
+
+type statusRouteJSON struct {
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	Container string `json:"container"`
+	Mount     string `json:"mount"`
+	State     string `json:"state"`
+	Running   bool   `json:"running"`
+	Shim      string `json:"shim"`
+	ShimPath  string `json:"shim_path"`
+}
+
+type statusFormatterJSON struct {
+	Pattern   string     `json:"pattern"`
+	Source    string     `json:"source"`
+	Container string     `json:"container"`
+	State     string     `json:"state"`
+	Running   bool       `json:"running"`
+	Steps     [][]string `json:"steps"`
+}
+
+func isRunningState(state string) bool {
+	return strings.HasPrefix(state, "running")
+}
+
+func printStatusJSON(w io.Writer, in statusInput) error {
+	univState := in.State(in.Universal)
+	out := statusJSON{
+		Project:  in.Project,
+		ShimsDir: in.ShimsDir,
+		Universal: statusUniversalJSON{
+			Container: in.Universal,
+			State:     univState,
+			Running:   isRunningState(univState),
+		},
+		Routes:     make([]statusRouteJSON, 0),
+		Formatters: make([]statusFormatterJSON, 0),
+	}
+
+	for _, r := range in.Routes {
+		if !in.All && r.Source != config.SourceProject {
+			continue
+		}
+		displayContainer := r.Container
+		var stateOf string
+		if r.Container == config.UniversalKeyword {
+			stateOf = in.Universal
+		} else {
+			var err error
+			if displayContainer, err = r.ResolveContainer(in.Project); err != nil {
+				return err
+			}
+			stateOf = displayContainer
+		}
+		st := in.State(stateOf)
+		out.Routes = append(out.Routes, statusRouteJSON{
+			Name:      r.Name,
+			Source:    r.Source,
+			Container: displayContainer,
+			Mount:     r.ResolveMount(in.Project),
+			State:     st,
+			Running:   isRunningState(st),
+			Shim:      shimState(in, r.Name),
+			ShimPath:  filepath.Join(in.ShimsDir, shimFileName(r.Name)),
+		})
+	}
+
+	if in.FormatErr != nil {
+		out.FormatError = in.FormatErr.Error()
+	} else {
+		for _, r := range in.Formats {
+			if !in.All && r.Source != config.SourceProject {
+				continue
+			}
+			displayContainer := r.Container
+			var stateOf string
+			if r.Container == config.UniversalKeyword {
+				stateOf = in.Universal
+			} else {
+				var err error
+				if displayContainer, err = r.ResolveContainer(in.Project); err != nil {
+					return err
+				}
+				stateOf = displayContainer
+			}
+			st := in.State(stateOf)
+			out.Formatters = append(out.Formatters, statusFormatterJSON{
+				Pattern:   r.Pattern,
+				Source:    r.Source,
+				Container: displayContainer,
+				State:     st,
+				Running:   isRunningState(st),
+				Steps:     r.Steps,
+			})
+		}
+	}
+
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
 }
 
 func printStatus(w io.Writer, in statusInput) error {

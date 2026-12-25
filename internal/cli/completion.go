@@ -154,7 +154,7 @@ _ilmek_completions() {
             if [[ "${prev}" == "--project" ]]; then
                 COMPREPLY=( $(compgen -d -- "${cur}") )
             elif [[ "${cur}" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--project --all" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "--project --all --json" -- "${cur}") )
             fi
             ;;
         help)
@@ -255,7 +255,8 @@ _ilmek() {
         status)
             _arguments \
                 '--project[project directory]:directory:_directories' \
-                '--all[include universal routes]'
+                '--all[include universal routes]' \
+                '--json[output status as JSON]'
             ;;
         help)
             if (( CURRENT == 3 )); then
@@ -340,6 +341,7 @@ complete -c ilmek -n "__fish_seen_subcommand_from init" -a "(ilmek __complete la
 # sync, up, down, doctor, status
 complete -c ilmek -n "__fish_seen_subcommand_from sync up down doctor status" -l project -xa "(__fish_complete_directories)" -d "Project directory"
 complete -c ilmek -n "__fish_seen_subcommand_from status" -l all -d "Include universal routes"
+complete -c ilmek -n "__fish_seen_subcommand_from status" -l json -d "Output status as JSON"
 
 # help
 complete -c ilmek -n "__fish_seen_subcommand_from help; and test (count (commandline -opc)) -eq 2" -a "(ilmek __complete topics 2>/dev/null)"
@@ -452,7 +454,7 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
         }
         'status' {
             if ($prev -ne '--project' -and $wordToComplete -like '-*') {
-                @('--project', '--all') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+                @('--project', '--all', '--json') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
             }
         }
         'help' {
