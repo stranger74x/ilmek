@@ -10,17 +10,18 @@
 # Optional extras you can add to `npm install -g` below (and to definitions.toml):
 #   dockerfile-language-server-nodejs
 #   @microsoft/compose-language-service
-#   @tombi-toml/tombi   # modern alternative to @taplo/cli (binary: tombi)
+#   @tombi-toml/tombi   # modern alternative to taplo (binary: tombi)
 
 FROM docker.io/library/node:lts-slim
 
 COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/shellcheck
+# npm's @taplo/cli omits the LSP feature; copy the full multi-arch binary instead.
+COPY --from=docker.io/tamasfe/taplo:full /usr/bin/taplo /usr/local/bin/taplo
 
 RUN npm install -g \
     yaml-language-server \
     bash-language-server \
     vscode-langservers-extracted \
-    @taplo/cli \
     && npm cache clean --force
 
 ENV HOME=/tmp
