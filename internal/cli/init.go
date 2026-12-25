@@ -23,7 +23,7 @@ func setupReferenceFiles(engine string) (map[string]string, error) {
 		"config.toml":                rootConfig(engine),
 		"definitions.toml":           defaultDefinitions,
 		"universal-compose.yaml":     universalCompose(engine),
-		"universal-compose.git.yaml": universalComposeGit,
+		"universal-compose.git.yaml": universalComposeGit(),
 	}
 	err := fs.WalkDir(templates.FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

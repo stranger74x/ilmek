@@ -104,17 +104,28 @@ func TestUniversalComposeLongSyntaxAndVMFlavour(t *testing.T) {
 					t.Errorf("%s/%s compose lacks %q", goos, eng, want)
 				}
 			}
-			if goos != "linux" {
-				for _, forbid := range []string{"userns_mode:", "    user:", "x-podman:"} {
+			if goos == "linux" {
+				if !strings.Contains(c, "selinux: z") {
+					t.Errorf("%s/%s compose must set shared SELinux label selinux: z", goos, eng)
+				}
+			} else {
+				for _, forbid := range []string{"userns_mode:", "    user:", "x-podman:", "selinux:"} {
 					if strings.Contains(c, forbid) {
 						t.Errorf("%s/%s compose must not contain %q", goos, eng, forbid)
 					}
 				}
 			}
 		}
-	}
-	if !strings.Contains(universalComposeGit, "read_only: true") || !strings.Contains(universalComposeGit, "type: bind") {
-		t.Error("universalComposeGit must use long-syntax bind mount with read_only: true")
+		gitCompose := universalComposeGitForOS(goos)
+		if !strings.Contains(gitCompose, "read_only: true") || !strings.Contains(gitCompose, "type: bind") {
+			t.Errorf("%s universalComposeGit must use long-syntax bind mount with read_only: true", goos)
+		}
+		if goos == "linux" && !strings.Contains(gitCompose, "selinux: z") {
+			t.Errorf("%s universalComposeGit must set shared SELinux label selinux: z", goos)
+		}
+		if goos != "linux" && strings.Contains(gitCompose, "selinux:") {
+			t.Errorf("%s universalComposeGit must not set selinux:", goos)
+		}
 	}
 }
 

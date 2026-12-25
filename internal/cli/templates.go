@@ -131,6 +131,10 @@ services:
       - type: bind
         source: ${ILMEK_PROJECT_ROOT}
         target: /workspaces/${ILMEK_PROJECT_NAME}
+        # Shared SELinux label (:z) so universal can share the checkout with
+        # project containers on SELinux hosts (ignored on non-SELinux hosts).
+        bind:
+          selinux: z
     command: ["sleep", "infinity"]
 `
 
@@ -153,6 +157,10 @@ services:
       - type: bind
         source: ${ILMEK_PROJECT_ROOT}
         target: /workspaces/${ILMEK_PROJECT_NAME}
+        # Shared SELinux label (:z) so universal can share the checkout with
+        # project containers on SELinux hosts (ignored on non-SELinux hosts).
+        bind:
+          selinux: z
     command: ["sleep", "infinity"]
 `
 
@@ -178,8 +186,19 @@ services:
     command: ["sleep", "infinity"]
 `
 
-// universalComposeGit is universal-compose.git.yaml, the same for every engine.
-const universalComposeGit = `# ilmek: the read-only .git of the universal container.
+// universalComposeGit is universal-compose.git.yaml for the current host OS.
+func universalComposeGit() string {
+	return universalComposeGitForOS(runtime.GOOS)
+}
+
+func universalComposeGitForOS(goos string) string {
+	if goos == "linux" {
+		return universalComposeGitHead + universalComposeGitLinux
+	}
+	return universalComposeGitHead + universalComposeGitVM
+}
+
+const universalComposeGitHead = `# ilmek: the read-only .git of the universal container.
 # ~/.config/ilmek/universal-compose.git.yaml
 #
 # ilmek adds this file on top of universal-compose.yaml (a second -f),
@@ -203,6 +222,12 @@ services:
         target: /workspaces/${ILMEK_PROJECT_NAME}/.git
         read_only: true
 `
+
+const universalComposeGitLinux = `        bind:
+          selinux: z
+`
+
+const universalComposeGitVM = ""
 
 // plantedProjectFile is what `ilmek up` writes as .ilmek.toml in a
 // directory with neither that file nor a .git above it. Its first line is the
