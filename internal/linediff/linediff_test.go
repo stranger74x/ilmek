@@ -231,3 +231,47 @@ func FuzzDiff(f *testing.F) {
 		}
 	})
 }
+
+func BenchmarkDiffLines(b *testing.B) {
+	b.Run("SmallEdit5k", func(b *testing.B) {
+		oldLines := make([]string, 5000)
+		newLines := make([]string, 5000)
+		for i := range oldLines {
+			line := fmt.Sprintf("line %d\n", i)
+			oldLines[i], newLines[i] = line, line
+		}
+		newLines[10] = "changed 10\n"
+		newLines[4990] = "changed 4990\n"
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = DiffLines(oldLines, newLines)
+		}
+	})
+	b.Run("PureInsert2k", func(b *testing.B) {
+		newLines := make([]string, 2000)
+		for i := range newLines {
+			newLines[i] = fmt.Sprintf("line %d\n", i)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = DiffLines(nil, newLines)
+		}
+	})
+	b.Run("UnreachableSizeDiff", func(b *testing.B) {
+		oldLines := make([]string, 100)
+		newLines := make([]string, 2500)
+		for i := range oldLines {
+			oldLines[i] = fmt.Sprintf("old %d\n", i)
+		}
+		for i := range newLines {
+			newLines[i] = fmt.Sprintf("new %d\n", i)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = DiffLines(oldLines, newLines)
+		}
+	})
+}

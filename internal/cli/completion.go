@@ -20,18 +20,21 @@ func cmdCompletion(args []string) error {
 	if len(args) > 1 {
 		return fmt.Errorf("completion: unexpected argument %q (expected bash, zsh, fish, or powershell)", args[1])
 	}
+	topics := helpTopicNames()
+	spaceTopics := strings.Join(topics, " ")
+	quotedTopics := "'" + strings.Join(topics, "', '") + "'"
 	switch strings.ToLower(args[0]) {
 	case "bash":
-		_, err := fmt.Fprint(os.Stdout, bashCompletionScript)
+		_, err := fmt.Fprint(os.Stdout, strings.ReplaceAll(bashCompletionScript, "__TOPICS_SPACE__", spaceTopics))
 		return err
 	case "zsh":
-		_, err := fmt.Fprint(os.Stdout, zshCompletionScript)
+		_, err := fmt.Fprint(os.Stdout, strings.ReplaceAll(zshCompletionScript, "__TOPICS_SPACE__", spaceTopics))
 		return err
 	case "fish":
-		_, err := fmt.Fprint(os.Stdout, fishCompletionScript)
+		_, err := fmt.Fprint(os.Stdout, strings.ReplaceAll(fishCompletionScript, "__TOPICS_SPACE__", spaceTopics))
 		return err
 	case "powershell", "pwsh":
-		_, err := fmt.Fprint(os.Stdout, powershellCompletionScript)
+		_, err := fmt.Fprint(os.Stdout, strings.ReplaceAll(powershellCompletionScript, "__TOPICS_PS__", quotedTopics))
 		return err
 	default:
 		return fmt.Errorf("completion: unknown shell %q (expected bash, zsh, fish, or powershell)", args[0])
@@ -159,7 +162,7 @@ _ilmek_completions() {
             ;;
         help)
             if [[ ${COMP_CWORD} -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "$(ilmek __complete topics 2>/dev/null)" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "__TOPICS_SPACE__" -- "${cur}") )
             fi
             ;;
         completion)
@@ -261,7 +264,7 @@ _ilmek() {
         help)
             if (( CURRENT == 3 )); then
                 local -a topics
-                topics=(${(f)"$(ilmek __complete topics 2>/dev/null)"})
+                topics=(__TOPICS_SPACE__)
                 _describe 'topic' topics
             fi
             ;;
@@ -336,7 +339,7 @@ complete -c ilmek -n "__fish_seen_subcommand_from init" -l list -d "List availab
 complete -c ilmek -n "__fish_seen_subcommand_from init" -l diff -d "Diff project against template"
 complete -c ilmek -n "__fish_seen_subcommand_from init" -l tool -r -d "Interactive diff tool"
 complete -c ilmek -n "__fish_seen_subcommand_from init" -l to -xa "(__fish_complete_directories)" -d "Export rendered template to directory"
-complete -c ilmek -n "__fish_seen_subcommand_from init" -a "(ilmek __complete langs (__ilmek_init_template) 2>/dev/null)"
+complete -c ilmek -n "__fish_seen_subcommand_from init; and not __fish_contains_opt list; and not string match -qr '^-' -- (commandline -ct)" -a "(ilmek __complete langs (__ilmek_init_template) 2>/dev/null)"
 
 # sync, up, down, doctor, status
 complete -c ilmek -n "__fish_seen_subcommand_from sync up down doctor status" -l project -xa "(__fish_complete_directories)" -d "Project directory"
@@ -344,7 +347,7 @@ complete -c ilmek -n "__fish_seen_subcommand_from status" -l all -d "Include uni
 complete -c ilmek -n "__fish_seen_subcommand_from status" -l json -d "Output status as JSON"
 
 # help
-complete -c ilmek -n "__fish_seen_subcommand_from help; and test (count (commandline -opc)) -eq 2" -a "(ilmek __complete topics 2>/dev/null)"
+complete -c ilmek -n "__fish_seen_subcommand_from help; and test (count (commandline -opc)) -eq 2" -a "__TOPICS_SPACE__"
 
 # completion
 complete -c ilmek -n "__fish_seen_subcommand_from completion; and test (count (commandline -opc)) -eq 2" -a "bash zsh fish powershell"
@@ -459,7 +462,7 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
         }
         'help' {
             if ($argCount -eq 2) {
-                (& $exe __complete topics 2>$null) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Help topic' }
+                @(__TOPICS_PS__) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Help topic' }
             }
         }
         'completion' {

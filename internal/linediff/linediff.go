@@ -69,6 +69,16 @@ func DiffLines(a, b []string) []Edit {
 	if len(ma) == 0 && len(mb) == 0 {
 		return nil
 	}
+	if len(ma) == 0 || len(mb) == 0 {
+		return []Edit{{Start: pre, End: pre + len(ma), New: strings.Join(mb, "")}}
+	}
+	diffLen := len(ma) - len(mb)
+	if diffLen < 0 {
+		diffLen = -diffLen
+	}
+	if diffLen > maxSteps {
+		return []Edit{{Start: pre, End: pre + len(ma), New: strings.Join(mb, "")}}
+	}
 
 	keepA, keepB, ok := match(ma, mb)
 	if !ok {
@@ -103,7 +113,8 @@ func DiffLines(a, b []string) []Edit {
 // belong to it. ok is false when the texts differ by more than maxSteps.
 func match(a, b []string) (keepA, keepB []bool, ok bool) {
 	// Compare numbers, not strings: a line is compared many times.
-	ids := make(map[string]int, len(a)+len(b))
+	// Pre-size for max(len(a), len(b)) since a and b share most lines.
+	ids := make(map[string]int, max(len(a), len(b)))
 	num := func(lines []string) []int {
 		out := make([]int, len(lines))
 		for i, l := range lines {
@@ -122,16 +133,20 @@ func match(a, b []string) (keepA, keepB []bool, ok bool) {
 	limit := min(maxSteps, n+m)
 	off := limit + 1
 	v := make([]int, 2*limit+3) // v[off+k]: the furthest x reached on diagonal k
-	// trace[d] is v as it was before step d, for the part step d reads
-	// (diagonals -d-1 .. d+1): what the walk back needs.
-	trace := make([][]int, 0, 16)
+	// Compact flat arena for Myers trace: step d >= 1 only reads the d diagonals
+	// with parity (d-1)%2 in [-(d-1), +(d-1)], stored contiguously starting at
+	// index d*(d-1)/2. This uses ~4x less memory and ~10 allocations instead of
+	// 1,501 per-step slices.
+	trace := make([]int, 0, 64)
 
 	found := -1
 search:
 	for d := 0; d <= limit; d++ {
-		snap := make([]int, 2*d+3)
-		copy(snap, v[off-d-1:off+d+2])
-		trace = append(trace, snap)
+		if d > 0 {
+			for k := -(d - 1); k <= d-1; k += 2 {
+				trace = append(trace, v[off+k])
+			}
+		}
 		for k := -d; k <= d; k += 2 {
 			var px int
 			if k == -d || (k != d && v[off+k-1] < v[off+k+1]) {
@@ -158,10 +173,11 @@ search:
 	keepA, keepB = make([]bool, n), make([]bool, m)
 	px, py := n, m
 	for d := found; d >= 0; d-- {
-		at := func(k int) int { return trace[d][k+d+1] }
 		k := px - py
 		startX, startY := 0, 0
 		if d > 0 {
+			base := d * (d - 1) / 2
+			at := func(diag int) int { return trace[base+(diag+(d-1))/2] }
 			prevK := k - 1
 			if k == -d || (k != d && at(k-1) < at(k+1)) {
 				prevK = k + 1
@@ -170,20 +186,14 @@ search:
 			startY = startX - prevK
 			// The step itself (one line added or removed) lands here; what
 			// follows it is a run of equal lines.
+			px0, py0 := startX+1, startY
 			if prevK == k+1 {
-				px0, py0 := startX, startY+1
-				for px > px0 && py > py0 {
-					px--
-					py--
-					keepA[px], keepB[py] = true, true
-				}
-			} else {
-				px0, py0 := startX+1, startY
-				for px > px0 && py > py0 {
-					px--
-					py--
-					keepA[px], keepB[py] = true, true
-				}
+				px0, py0 = startX, startY+1
+			}
+			for px > px0 && py > py0 {
+				px--
+				py--
+				keepA[px], keepB[py] = true, true
 			}
 		} else {
 			for px > 0 && py > 0 {

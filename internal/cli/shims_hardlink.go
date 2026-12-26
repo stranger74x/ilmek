@@ -9,8 +9,47 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+// targetHashCache memoizes sha256File(target) keyed by (path, size, modtime)
+// so Windows copy-fallback checks don't hash the entire ilmek.exe binary once
+// per shim during sync/status/doctor.
+var targetHashCache struct {
+	mu      sync.Mutex
+	path    string
+	size    int64
+	modTime time.Time
+	sum     [sha256.Size]byte
+	valid   bool
+}
+
+func cachedTargetSHA256(target string, targetInfo fs.FileInfo) ([sha256.Size]byte, error) {
+	targetHashCache.mu.Lock()
+	if targetHashCache.valid &&
+		targetHashCache.path == target &&
+		targetHashCache.size == targetInfo.Size() &&
+		targetHashCache.modTime.Equal(targetInfo.ModTime()) {
+		sum := targetHashCache.sum
+		targetHashCache.mu.Unlock()
+		return sum, nil
+	}
+	targetHashCache.mu.Unlock()
+
+	sum, err := sha256File(target)
+	if err != nil {
+		return sum, err
+	}
+	targetHashCache.mu.Lock()
+	targetHashCache.path = target
+	targetHashCache.size = targetInfo.Size()
+	targetHashCache.modTime = targetInfo.ModTime()
+	targetHashCache.sum = sum
+	targetHashCache.valid = true
+	targetHashCache.mu.Unlock()
+	return sum, nil
+}
 
 // ensureHardlinkShim ensures shimsDir/fileName is a hardlink to target (or,
 // when hardlinking fails across volumes or on a filesystem without hardlinks,
@@ -19,21 +58,27 @@ import (
 // <fileName>.old.<ns> if .old is still locked) and leftovers are swept on the
 // next sync.
 func ensureHardlinkShim(shimsDir, target, fileName string, linkFn func(oldname, newname string) error) (changed, copied bool, err error) {
-	dst := filepath.Join(shimsDir, fileName)
 	sweepOldShims(shimsDir, fileName)
+	return ensureHardlinkShimNoSweep(shimsDir, target, fileName, linkFn)
+}
+
+func ensureHardlinkShimNoSweep(shimsDir, target, fileName string, linkFn func(oldname, newname string) error) (changed, copied bool, err error) {
+	dst := filepath.Join(shimsDir, fileName)
 
 	targetInfo, err := os.Stat(target)
 	if err != nil {
 		return false, false, err
 	}
-	if existingInfo, err := os.Stat(dst); err == nil {
+	var retiredPath string
+	if existingInfo, err := os.Lstat(dst); err == nil {
 		if existingInfo.IsDir() {
 			return false, false, fs.ErrExist
 		}
-		if sameFileOrContent(dst, target, existingInfo, targetInfo) {
+		if existingInfo.Mode()&os.ModeSymlink == 0 && sameFileOrContent(dst, target, existingInfo, targetInfo) {
 			return false, false, nil
 		}
-		if err := retireShim(dst); err != nil {
+		retiredPath, err = retireShim(dst)
+		if err != nil {
 			return false, false, err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -44,9 +89,28 @@ func ensureHardlinkShim(shimsDir, target, fileName string, linkFn func(oldname, 
 		return true, false, nil
 	}
 	if err := copyFileAtomic(target, shimsDir, dst); err != nil {
+		// Roll back the retired shim if replacement failed so dst isn't lost.
+		if retiredPath != "" {
+			_ = os.Rename(retiredPath, dst)
+		}
 		return false, false, err
 	}
 	return true, true, nil
+}
+
+// sweepAllOldShims removes retired *.old / *.old.<ns> leftovers across shimsDir
+// in a single ReadDir pass (O(N) per sync instead of O(N^2)).
+func sweepAllOldShims(shimsDir string) {
+	entries, err := os.ReadDir(shimsDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".old") || strings.Contains(name, ".old.") {
+			_ = os.Remove(filepath.Join(shimsDir, name))
+		}
+	}
 }
 
 // sweepOldShims removes retired <fileName>.old* leftovers from previous syncs.
@@ -64,13 +128,16 @@ func sweepOldShims(shimsDir, fileName string) {
 	}
 }
 
-func retireShim(dst string) error {
+func retireShim(dst string) (string, error) {
 	old := dst + ".old"
-	if _, err := os.Stat(old); err == nil {
+	if _, err := os.Lstat(old); err == nil {
 		// Previous .old is still locked by a running session; use a unique name.
 		old = fmt.Sprintf("%s.old.%d", dst, time.Now().UnixNano())
 	}
-	return os.Rename(dst, old)
+	if err := os.Rename(dst, old); err != nil {
+		return "", err
+	}
+	return old, nil
 }
 
 // sameFileOrContent reports whether dst is either the exact same file as
@@ -86,7 +153,7 @@ func sameFileOrContent(dst, target string, dstInfo, targetInfo fs.FileInfo) bool
 	if err != nil {
 		return false
 	}
-	h2, err := sha256File(target)
+	h2, err := cachedTargetSHA256(target, targetInfo)
 	if err != nil {
 		return false
 	}

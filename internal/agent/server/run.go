@@ -43,13 +43,9 @@ func runCommand(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 	}
 	copySpec := spec
 	copySpec.Argv, copySpec.Stdin = argv, nil
-	status, payload := runPlain(ctx, copySpec)
+	status, exit, stderr, errPayloadBytes := runPlainExec(ctx, copySpec, false)
 	if status != proto.StatusOK {
-		return status, payload
-	}
-	exit, _, stderr, err := proto.DecodeRunResult(payload)
-	if err != nil {
-		return proto.StatusErr, errPayload(err)
+		return status, errPayloadBytes
 	}
 	if exit != 0 {
 		return proto.StatusOK, proto.EncodeRunResult(int32(exit), nil, stderr)
@@ -61,14 +57,21 @@ func runCommand(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 	return proto.StatusOK, proto.EncodeRunResult(0, data, stderr)
 }
 
-// runPlain runs the command of spec with its standard input and returns the
-// response for it.
+func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
+	status, _, _, payload := runPlainExec(ctx, spec, true)
+	return status, payload
+}
+
+// runPlainExec runs the command of spec with its standard input. When
+// captureStdout is true, payload is the encoded RunResult; when false (for
+// {file} in-place runs whose stdout is ignored), stdout is discarded directly
+// without buffering or encoding, and exit+stderr are returned.
 //
 // The command is started in a process group of its own, and the group is
 // what is killed: when the time is up, when ctx ends (a cancel, or the agent
 // going away), when it prints too much, and once more when it has exited, so
 // that nothing it started outlives it.
-func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
+func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (status byte, exit int, stderrBytes []byte, payload []byte) {
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // G204: running the command the host asked for is what the helper is for
 	cmd.Dir = spec.Dir
 	if len(spec.Stdin) > 0 {
@@ -76,24 +79,29 @@ func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 	}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return proto.StatusErr, errPayload(err)
+		return proto.StatusErr, 0, nil, errPayload(err)
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
-		return proto.StatusErr, errPayload(err)
+		return proto.StatusErr, 0, nil, errPayload(err)
 	}
-	out := &stdoutBuffer{max: int(maxStdout)}
+	var out *stdoutBuffer
+	stdoutDst := io.Discard
+	if captureStdout {
+		out = &stdoutBuffer{max: int(maxStdout)}
+		stdoutDst = out
+	}
 	errHead := &stderrHead{max: proto.StderrKept}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return proto.StatusErr, errPayload(err)
+		return proto.StatusErr, 0, nil, errPayload(err)
 	}
 
 	var ioWG sync.WaitGroup
 	ioWG.Add(2)
 	go func() {
 		defer ioWG.Done()
-		_, _ = io.Copy(out, stdoutPipe)
+		_, _ = io.Copy(stdoutDst, stdoutPipe)
 	}()
 	go func() {
 		defer ioWG.Done()
@@ -123,7 +131,9 @@ func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		}
 	}
-	out.setOnOverflow(killGroup)
+	if out != nil {
+		out.setOnOverflow(killGroup)
+	}
 	timer := time.AfterFunc(spec.Timeout, func() {
 		mu.Lock()
 		if !reaped {
@@ -183,27 +193,31 @@ func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 
 	switch {
 	case wasTimedOut:
-		return proto.StatusTimeout, proto.EncodeRunResult(-1, nil, errHead.bytes())
+		return proto.StatusTimeout, -1, nil, proto.EncodeRunResult(-1, nil, errHead.bytes())
 	case wasStopped:
-		return proto.StatusErr, []byte("cancelled")
-	case out.overflowed():
-		return proto.StatusErr, []byte(fmt.Sprintf("%s printed more than %d bytes", spec.Argv[0], maxStdout))
+		return proto.StatusErr, 0, nil, []byte("cancelled")
+	case out != nil && out.overflowed():
+		return proto.StatusErr, 0, nil, []byte(fmt.Sprintf("%s printed more than %d bytes", spec.Argv[0], maxStdout))
 	case heldOutput:
-		return proto.StatusErr, []byte(spec.Argv[0] + " left a process running that kept its output open")
+		return proto.StatusErr, 0, nil, []byte(spec.Argv[0] + " left a process running that kept its output open")
 	}
 	state := cmd.ProcessState
 	if state == nil {
-		return proto.StatusErr, errPayload(err)
+		return proto.StatusErr, 0, nil, errPayload(err)
 	}
-	exit := state.ExitCode()
+	exit = state.ExitCode()
 	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		exit = 128 + int(ws.Signal()) // as a shell says it
 	}
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
-		return proto.StatusErr, errPayload(err)
+		return proto.StatusErr, 0, nil, errPayload(err)
 	}
-	return proto.StatusOK, proto.EncodeRunResult(int32(exit), out.bytes(), errHead.bytes())
+	stderrBytes = errHead.bytes()
+	if !captureStdout {
+		return proto.StatusOK, exit, stderrBytes, nil
+	}
+	return proto.StatusOK, exit, stderrBytes, proto.EncodeRunResult(int32(exit), out.bytes(), stderrBytes)
 }
 
 // errPayload is an error as the payload of a StatusErr response.

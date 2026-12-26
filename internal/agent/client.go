@@ -403,14 +403,24 @@ func (c *Client) send(kind byte, body []byte, limit int64, wait time.Duration, s
 }
 
 func (c *Client) write(id uint32, kind byte, body []byte) error {
-	frame := make([]byte, 9, 9+len(body))
-	binary.BigEndian.PutUint32(frame[0:4], id)
-	frame[4] = kind
-	binary.BigEndian.PutUint32(frame[5:9], uint32(len(body)))
-	frame = append(frame, body...)
+	var hdr [9]byte
+	binary.BigEndian.PutUint32(hdr[0:4], id)
+	hdr[4] = kind
+	binary.BigEndian.PutUint32(hdr[5:9], uint32(len(body)))
+
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	_, err := c.in.Write(frame)
+	if len(body) <= 4096 {
+		var small [9 + 4096]byte
+		copy(small[:9], hdr[:])
+		copy(small[9:], body)
+		_, err := c.in.Write(small[:9+len(body)])
+		return err
+	}
+	if _, err := c.in.Write(hdr[:]); err != nil {
+		return err
+	}
+	_, err := c.in.Write(body)
 	return err
 }
 

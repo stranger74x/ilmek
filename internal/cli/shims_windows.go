@@ -10,7 +10,7 @@ func shimFileName(name string) string { return name + ".exe" }
 // to target, falling back to a copy with a warning note if hardlinking fails
 // (for example across volumes or on FAT/exFAT).
 func ensureShim(shimsDir, target, name string) (changed bool, note string, err error) {
-	changed, copied, err := ensureHardlinkShim(shimsDir, target, shimFileName(name), os.Link)
+	changed, copied, err := ensureHardlinkShimNoSweep(shimsDir, target, shimFileName(name), os.Link)
 	if copied {
 		note = "copied (hardlink failed; keep ilmek.exe on the same NTFS volume as shims to avoid copies)"
 	}

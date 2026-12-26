@@ -167,3 +167,18 @@ func TestCacheEncodeDecode(t *testing.T) {
 		t.Error("CacheDecode accepted truncated hex escape")
 	}
 }
+
+func BenchmarkCacheEncodeWindows(b *testing.B) {
+	b.Run("CleanPath", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			_ = Windows.CacheEncode("/usr/local/go/src/os/file.go")
+		}
+	})
+	b.Run("EscapedPath", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			_ = Windows.CacheEncode("/usr/include/foo:bar/con.h")
+		}
+	})
+}

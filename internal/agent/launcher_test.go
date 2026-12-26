@@ -189,11 +189,11 @@ func TestLauncherDetectsArchAndReportsErrors(t *testing.T) {
 
 func TestMakeAgentTarSetsMode0755(t *testing.T) {
 	payload := []byte("fake-elf-bytes")
-	raw, err := makeAgentTar(NamePrefix+"0123456789ab", payload)
+	r, err := newAgentTarReader(NamePrefix+"0123456789ab", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := tar.NewReader(bytes.NewReader(raw))
+	tr := tar.NewReader(r)
 	hdr, err := tr.Next()
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +204,9 @@ func TestMakeAgentTarSetsMode0755(t *testing.T) {
 	got, err := io.ReadAll(tr)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Errorf("payload = %q, %v", got, err)
+	}
+	if _, err := tr.Next(); !errors.Is(err, io.EOF) {
+		t.Errorf("expected io.EOF after single entry, got %v", err)
 	}
 }
 

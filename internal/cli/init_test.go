@@ -244,6 +244,7 @@ echo "$*" >> "` + calls + `"
 case "$1 $2" in
 "image inspect")
   case "$*" in
+  *.Id*Labels*) [ -f "` + state + `" ] && { cat "` + state + `.id"; cat "` + state + `"; } || exit 1 ;;
   *Labels*) [ -f "` + state + `" ] && cat "` + state + `" || exit 1 ;;
   *) [ -f "` + state + `.id" ] && cat "` + state + `.id" || exit 1 ;;
   esac ;;

@@ -228,18 +228,20 @@ func (e Engine) EnsureImage(image, labelKey, containerfile string) error {
 	sum := sha256.Sum256(data)
 	want := hex.EncodeToString(sum[:])[:16]
 
-	have, err := e.ImageLabel(image, labelKey)
-	if err != nil {
-		if errors.Is(err, ErrEngineMissing) {
-			return err
-		}
-	} else if have == want {
-		return nil
-	}
-
+	// Inspect both image ID and recipe label in a single engine call.
 	var oldID string
-	if idOut, err := exec.Command(e.Bin, "image", "inspect", "-f", "{{.Id}}", image).Output(); err == nil { //nolint:gosec // G204
-		oldID = strings.TrimSpace(string(idOut))
+	inspectFmt := fmt.Sprintf("{{.Id}}\n{{if .Config}}{{with .Config.Labels}}{{index . %q}}{{end}}{{end}}", labelKey)
+	if out, err := exec.Command(e.Bin, "image", "inspect", "-f", inspectFmt, image).Output(); err != nil { //nolint:gosec // G204
+		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
+			return m
+		}
+	} else {
+		idLine, labelLine, _ := strings.Cut(string(out), "\n")
+		oldID = strings.TrimSpace(idLine)
+		have := strings.TrimSpace(labelLine)
+		if have == want {
+			return nil
+		}
 	}
 
 	fmt.Printf("building %s (%s)...\n", image, want)

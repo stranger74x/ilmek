@@ -62,10 +62,21 @@ func New(host, container, cacheRoot string) Mapper {
 func NewWithFlavor(host, container, cacheRoot string, f hostpath.Flavor) Mapper {
 	return Mapper{
 		H:      normalizeHostRoot(host, f),
-		C:      strings.TrimRight(container, "/"),
+		C:      trimTrailingSlashes(container),
 		R:      normalizeHostRoot(cacheRoot, f),
 		Flavor: f,
 	}
+}
+
+func trimTrailingSlashes(p string) string {
+	if p == "" {
+		return ""
+	}
+	trimmed := strings.TrimRight(p, "/")
+	if trimmed == "" {
+		return "/"
+	}
+	return trimmed
 }
 
 func normalizeHostRoot(p string, f hostpath.Flavor) string {
@@ -74,7 +85,7 @@ func normalizeHostRoot(p string, f hostpath.Flavor) string {
 			p = slash
 		}
 	}
-	return strings.TrimRight(p, "/")
+	return trimTrailingSlashes(p)
 }
 
 // ToContainer rewrites a path the editor is sending inward (outgoing),
@@ -88,7 +99,7 @@ func (m Mapper) ToContainer(p string) string {
 	}
 	if rest, ok := m.Flavor.TrimPrefix(in, m.R); ok {
 		if rest == "" {
-			return ""
+			return "/"
 		}
 		if dec, ok := m.Flavor.CacheDecode(rest); ok {
 			return dec
@@ -96,9 +107,51 @@ func (m Mapper) ToContainer(p string) string {
 		return rest
 	}
 	if rest, ok := m.Flavor.TrimPrefix(in, m.H); ok {
-		return m.C + rest
+		return joinPrefix(m.C, rest)
 	}
 	return p
+}
+
+// ToContainerPrefix is the zero-allocation prefix fast path of ToContainer for
+// URI rewriting: when p maps cleanly by replacing its first strip bytes with
+// head (keeping p[strip:] verbatim), it returns (head, strip, "", false, true).
+// When full decoding is needed (Windows cache escaping or native backslashes),
+// it falls back to returning (full, isFull=true, changed=true).
+func (m *Mapper) ToContainerPrefix(p string) (head string, strip int, full string, isFull, changed bool) {
+	if m.Flavor.IsWindows() && m.Flavor.LooksLikeNativeAbs(p) {
+		mapped := m.ToContainer(p)
+		return "", 0, mapped, true, mapped != p
+	}
+	if rest, ok := m.Flavor.TrimPrefix(p, m.R); ok {
+		if rest == "" {
+			return "/", len(p), "", false, p != "/"
+		}
+		if m.Flavor.IsWindows() && strings.ContainsRune(rest, '%') {
+			if dec, ok := m.Flavor.CacheDecode(rest); ok {
+				return "", 0, dec, true, dec != p
+			}
+		}
+		return "", len(p) - len(rest), "", false, len(rest) != len(p)
+	}
+	if rest, ok := m.Flavor.TrimPrefix(p, m.H); ok {
+		head = m.C
+		if head == "/" && strings.HasPrefix(rest, "/") {
+			head = ""
+		}
+		strip = len(p) - len(rest)
+		if head == p[:strip] {
+			return "", 0, "", false, false
+		}
+		return head, strip, "", false, true
+	}
+	return "", 0, "", false, false
+}
+
+func joinPrefix(prefix, rest string) string {
+	if prefix == "/" && strings.HasPrefix(rest, "/") {
+		return rest
+	}
+	return prefix + rest
 }
 
 // ToHost rewrites a path the container LSP is sending outward (incoming),
@@ -117,12 +170,12 @@ func (m Mapper) ToHost(p string) string {
 		return p
 	}
 	if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok {
-		return m.H + rest
+		return joinPrefix(m.H, rest)
 	}
 	// outside the project mount entirely (system headers, other
 	// packages inside the container)
 	if m.Materialize != nil {
-		if hostPath, err := m.Materialize(p); err == nil {
+		if hostPath, err := m.Materialize(strings.Clone(p)); err == nil {
 			if m.Flavor.IsWindows() && m.Flavor.LooksLikeNativeAbs(hostPath) {
 				if slash, err := m.Flavor.FromNative(hostPath); err == nil {
 					return slash
@@ -133,7 +186,34 @@ func (m Mapper) ToHost(p string) string {
 		// materialization failed - fall through to the best-effort
 		// R+path form below rather than losing the reference entirely
 	}
-	return m.R + m.Flavor.CacheEncode(p)
+	if m.R == "" {
+		return p
+	}
+	return joinPrefix(m.R, m.Flavor.CacheEncode(p))
+}
+
+// ToHostPrefix is the zero-allocation prefix fast path of ToHost for URI
+// rewriting when p is already lexically clean and inside the project mount C.
+func (m *Mapper) ToHostPrefix(p string) (head string, strip int, full string, isFull, changed bool) {
+	if strings.HasPrefix(p, "/") && isCleanAbs(p) {
+		if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok {
+			head = m.H
+			if head == "/" && strings.HasPrefix(rest, "/") {
+				head = ""
+			}
+			strip = len(p) - len(rest)
+			if head == p[:strip] {
+				return "", 0, "", false, false
+			}
+			return head, strip, "", false, true
+		}
+	}
+	mapped := m.ToHost(p)
+	return "", 0, mapped, true, mapped != p
+}
+
+func isCleanAbs(p string) bool {
+	return !strings.Contains(p, "//") && !strings.Contains(p, "/.")
 }
 
 // cleanAbs lexically cleans an absolute path (collapsing ".", ".." and
@@ -141,6 +221,9 @@ func (m Mapper) ToHost(p string) string {
 // slash if there was one. Anything that is not absolute is returned as is.
 func cleanAbs(p string) string {
 	if !strings.HasPrefix(p, "/") {
+		return p
+	}
+	if isCleanAbs(p) {
 		return p
 	}
 	cleaned := path.Clean(p)

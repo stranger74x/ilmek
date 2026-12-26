@@ -25,11 +25,12 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 	if tool == "" {
 		tool = strings.TrimSpace(os.Getenv("ILMEK_DIFF_TOOL"))
 	}
-	tmpDir, err := os.MkdirTemp("", "ilmek-diff-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmpDir)
+	var tmpDir string
+	defer func() {
+		if tmpDir != "" {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
 
 	rels := make([]string, 0, len(refFiles))
 	for rel := range refFiles {
@@ -37,8 +38,13 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 	}
 	sort.Strings(rels)
 
-	var diffCount int
-	var missing []string
+	var (
+		diffBin   string
+		gitBin    string
+		lookedUp  bool
+		diffCount int
+		missing   []string
+	)
 	for _, rel := range rels {
 		refContent := refFiles[rel]
 		destPath := filepath.Join(destDir, filepath.FromSlash(rel))
@@ -55,6 +61,13 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 		}
 		diffCount++
 
+		if tmpDir == "" {
+			tmpDir, err = os.MkdirTemp("", "ilmek-diff-*")
+			if err != nil {
+				return err
+			}
+		}
+
 		refPath := filepath.Join(tmpDir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(refPath), 0o755); err != nil { //nolint:gosec // G301: temp dir for non-secret template diff
 			return err
@@ -70,7 +83,14 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 			}
 			continue
 		}
-		if err := printUnifiedDiff(destPath, refPath, rel); err != nil {
+		if !lookedUp {
+			diffBin, _ = exec.LookPath("diff")
+			if diffBin == "" {
+				gitBin, _ = exec.LookPath("git")
+			}
+			lookedUp = true
+		}
+		if err := printUnifiedDiff(diffBin, gitBin, destPath, refPath, rel); err != nil {
 			return err
 		}
 	}
@@ -120,8 +140,8 @@ func runDiffTool(tool, destPath, refPath string) error {
 	return nil
 }
 
-func printUnifiedDiff(destPath, refPath, rel string) error {
-	if diffBin, err := exec.LookPath("diff"); err == nil {
+func printUnifiedDiff(diffBin, gitBin, destPath, refPath, rel string) error {
+	if diffBin != "" {
 		cmd := exec.Command(diffBin, "-u", "-L", rel+" (yours)", "-L", rel+" (reference)", destPath, refPath) //nolint:gosec // G204: invoking system diff
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -132,8 +152,8 @@ func printUnifiedDiff(destPath, refPath, rel string) error {
 		}
 		return err
 	}
-	if gitBin, err := exec.LookPath("git"); err == nil {
-		cmd := exec.Command(gitBin, "diff", "--no-index", "--", destPath, refPath) //nolint:gosec // G204: invoking git diff
+	if gitBin != "" {
+		cmd := exec.Command(gitBin, "--no-pager", "diff", "--no-index", "--", destPath, refPath) //nolint:gosec // G204: invoking git diff
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		err := cmd.Run()

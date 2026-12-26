@@ -42,12 +42,18 @@ const maxConcurrentRuns = 4
 
 // Main runs the agent on the process's own stdio and returns the exit code.
 func Main() int {
-	if self, err := os.Executable(); err == nil {
-		pruneSuperseded(self)
-	}
-	sweepScratch()
 	defer finishScratchList()
-	if err := Serve(os.Stdin, os.Stdout); err != nil {
+	onReady := func() {
+		// Prune old binaries and orphaned scratch files asynchronously after
+		// Hello is flushed so startup latency is unaffected by a busy /tmp.
+		go func() {
+			if self, err := os.Executable(); err == nil {
+				pruneSuperseded(self)
+			}
+			sweepScratch()
+		}()
+	}
+	if err := serve(os.Stdin, os.Stdout, onReady); err != nil {
 		fmt.Fprintf(os.Stderr, "ilmek-agent: %v\n", err)
 		return 1
 	}
@@ -69,13 +75,20 @@ func (r *responder) send(id uint32, status byte, payload []byte) error {
 
 // Serve answers requests from in on out until in reaches EOF.
 func Serve(in io.Reader, out io.Writer) error {
-	br := bufio.NewReader(in)
-	resp := &responder{bw: bufio.NewWriter(out)}
+	return serve(in, out, nil)
+}
+
+func serve(in io.Reader, out io.Writer, onReady func()) error {
+	br := bufio.NewReaderSize(in, 64<<10)
+	resp := &responder{bw: bufio.NewWriterSize(out, 64<<10)}
 	if _, err := resp.bw.WriteString(proto.Hello); err != nil {
 		return err
 	}
 	if err := resp.bw.Flush(); err != nil {
 		return err
+	}
+	if onReady != nil {
+		onReady()
 	}
 
 	// Everything that runs belongs to ctx: when Serve returns, for whatever

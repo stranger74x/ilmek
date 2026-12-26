@@ -15,7 +15,7 @@ package shim
 
 import (
 	"bufio"
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -155,7 +156,7 @@ func Resolve(binaryName, projectRoot string) (Target, error) {
 // tool that checks `gopls version`) is refused with a message.
 func Run(binaryName string, extraArgs []string) (int, error) {
 	trace.SetName(binaryName)
-	stdin := bufio.NewReader(os.Stdin)
+	stdin := bufio.NewReaderSize(os.Stdin, 64<<10)
 
 	if stdinIsCharDevice() || !startsLikeLSP(stdin) {
 		return 1, fmt.Errorf("this is not a language server session: %s here is a shim for the language "+
@@ -167,9 +168,6 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	if err != nil {
 		return 1, fmt.Errorf("reading the editor's first message: %w", err)
 	}
-	var framed bytes.Buffer
-	_ = framing.WriteMessage(&framed, first)
-	stdin = bufio.NewReader(io.MultiReader(&framed, stdin)) // the server still gets it
 	folders, err := project.FromInitialize(first)
 	if err != nil {
 		return 1, err
@@ -184,22 +182,13 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if _, err := t.Engine.PID(t.Container); err != nil {
-		if errors.Is(err, container.ErrEngineMissing) {
-			return 1, err // the engine is the problem, not the container
-		}
-		return 1, fmt.Errorf(
-			"container %q for %q is not running - is it started? "+
-				"(`ilmek up` for the universal environment, or check your "+
-				"project's own compose.yaml)", t.Container, binaryName)
-	}
 
 	cache := matcache.New(t.Engine.Bin, t.Container)
 	mapper := t.Mapper
 	mapper.Materialize = cache.EnsureLocal
 	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
 
-	return proxyExec(stdin, t.Engine, t.Container, t.Binary, extraArgs, mapper, cache)
+	return proxyExecWithFirst(first, stdin, t.Engine, t.Container, t.Binary, extraArgs, mapper, cache)
 }
 
 // stdinIsCharDevice reports whether stdin is a terminal (or /dev/null).
@@ -256,6 +245,10 @@ func rewriteArg(a string, m pathmap.Mapper) string {
 //     name-based way to reach in without risking an unrelated process (see
 //     docs/shutdown.md), so the documented recourse is `ilmek down`.
 func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+	return proxyExecWithFirst(nil, stdin, engine, containerName, binaryName, extraArgs, mapper, cache)
+}
+
+func proxyExecWithFirst(first []byte, stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {
 		args = append(args, rewriteArg(a, mapper))
@@ -278,6 +271,13 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		return 1, err
 	}
 	if err := cmd.Start(); err != nil {
+		// Distinguish a missing engine binary from other exec failures.
+		pidCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, pidErr := engine.PIDContext(pidCtx, containerName)
+		cancel()
+		if errors.Is(pidErr, container.ErrEngineMissing) {
+			return 1, pidErr
+		}
 		return 1, fmt.Errorf("starting %s exec: %w", engine.Bin, err)
 	}
 	defer attachChild(cmd.Process)()
@@ -292,12 +292,30 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 	}
 	s := newSession(binaryName, cmd.Process, shutdownGrace, toTool)
 	ignoreBrokenPipe()
-	pumpLSP(s, stdin, toTool, fromTool, mapper)
+	var gotServerMsg atomic.Bool
+	pumpLSP(s, first, stdin, toTool, fromTool, mapper, &gotServerMsg)
 	// Wait first, then finish: a pump can end while the server is still
 	// alive (the editor's pipe broke), and the countdown it armed is what
 	// bounds this Wait. finish then marks exited and waits for any escalation.
 	waitErr := cmd.Wait()
 	s.finish()
+	if waitErr != nil && !gotServerMsg.Load() {
+		// Avoid paying an upfront `inspect` on every healthy LSP startup; only
+		// check container state if exec exited non-zero before delivering a
+		// single LSP message.
+		pidCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, pidErr := engine.PIDContext(pidCtx, containerName)
+		cancel()
+		switch {
+		case errors.Is(pidErr, container.ErrEngineMissing):
+			return 1, pidErr
+		case pidErr != nil:
+			return 1, fmt.Errorf(
+				"container %q for %q is not running - is it started? "+
+					"(`ilmek up` for the universal environment, or check your "+
+					"project's own compose.yaml)", containerName, binaryName)
+		}
+	}
 	return tracedExit(binaryName, engine.Bin, waitErr)
 }
 
@@ -313,13 +331,24 @@ func startsLikeLSP(r *bufio.Reader) bool {
 // output ends: the server exited, crashed, or was stopped. When the editor's
 // side ends first, the tool's stdin is closed and the session's grace timer
 // starts, and the server's output ends when it exits (or is killed).
-func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Reader, mapper pathmap.Mapper) {
+func pumpLSP(s *session, first []byte, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Reader, mapper pathmap.Mapper, gotServerMsg *atomic.Bool) {
+	toCtr := rewrite.NewRewriter(mapper)
+	toHost := rewrite.NewRewriter(mapper)
 	go func() { // editor -> server: host paths become container paths
 		defer s.closeToolStdin()
 		defer s.arm()
 		defer trace.Logf("the editor's side ended")
+		if len(first) > 0 {
+			rewritten := toCtr.Body(first, rewrite.ToContainer)
+			if err := framing.WriteMessage(toTool, rewritten); err != nil {
+				if !errors.Is(err, os.ErrClosed) {
+					fmt.Fprintf(os.Stderr, "ilmek: editor->lsp: %v\n", err)
+				}
+				return
+			}
+		}
 		framing.Pump(in, toTool,
-			func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToContainer) },
+			func(body []byte) []byte { return toCtr.Body(body, rewrite.ToContainer) },
 			func(err error) {
 				if !errors.Is(err, os.ErrClosed) { // our own close on a signal, not a fault
 					fmt.Fprintf(os.Stderr, "ilmek: editor->lsp: %v\n", err)
@@ -335,8 +364,13 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 	defer s.arm()            // server gone or editor unreachable: start the countdown
 	defer s.closeToolStdin() // let a still-alive server see stdin EOF immediately instead of waiting shutdownGrace
 	defer trace.Logf("the server's output ended")
-	framing.Pump(bufio.NewReader(fromTool), os.Stdout,
-		func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
+	framing.Pump(fromTool, os.Stdout,
+		func(body []byte) []byte {
+			if gotServerMsg != nil {
+				gotServerMsg.Store(true)
+			}
+			return toHost.Body(body, rewrite.ToHost)
+		},
 		func(err error) {
 			fmt.Fprintf(os.Stderr, "ilmek: lsp->editor: %v\n", err)
 		})

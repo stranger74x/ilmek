@@ -28,6 +28,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
+	"unsafe"
 
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/trace"
@@ -65,6 +67,44 @@ const (
 // session in this process to accidentally share the flag with.
 var firstToContainerMessage = true
 
+// maxRetainedBuf caps how large a Rewriter's reusable scratch buffer stays
+// between messages so a single multi-megabyte message does not pin memory for
+// the rest of the session.
+const maxRetainedBuf = 1 << 20
+
+// Rewriter translates file:// URIs (and initialize's processId/rootPath on the
+// first ToContainer message) for one direction of one LSP session, reusing its
+// scratch buffer across messages. Not safe for concurrent use: each pump
+// direction should own its own Rewriter.
+type Rewriter struct {
+	m                pathmap.Mapper
+	firstToContainer bool
+	out              bytes.Buffer
+}
+
+// NewRewriter creates a per-session Rewriter bound to m.
+func NewRewriter(m pathmap.Mapper) *Rewriter {
+	return &Rewriter{m: m, firstToContainer: true}
+}
+
+// Body rewrites body in direction dir, reusing the Rewriter's scratch buffer.
+// The returned slice is valid until the next call to Body on this Rewriter.
+func (rw *Rewriter) Body(body []byte, dir Direction) []byte {
+	body = rw.rewriteURIs(body, dir)
+	if dir == ToContainer && rw.firstToContainer {
+		rw.firstToContainer = false
+		body = rewriteRootPath(StripProcessID(body, dir), &rw.m)
+	}
+	return body
+}
+
+func (rw *Rewriter) rewriteURIs(body []byte, dir Direction) []byte {
+	if idx := bytes.Index(body, marker); idx >= 0 {
+		return rewriteURIs(body, &rw.m, dir, idx, &rw.out)
+	}
+	return body
+}
+
 // Body rewrites every file:// URI found in a raw JSON-RPC message body.
 // A body with nothing to rewrite is returned as it is, not copied: most of
 // the bytes that pass through (completion lists, semantic tokens) hold no
@@ -76,12 +116,13 @@ var firstToContainerMessage = true
 // separate calls the caller has to remember to wire up, so every existing
 // call site gets the fix automatically.
 func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
-	if bytes.Contains(body, marker) {
-		body = rewriteURIs(body, m, dir)
+	if idx := bytes.Index(body, marker); idx >= 0 {
+		var out bytes.Buffer
+		body = rewriteURIs(body, &m, dir, idx, &out)
 	}
 	if dir == ToContainer && firstToContainerMessage {
 		firstToContainerMessage = false
-		body = rewriteRootPath(StripProcessID(body, dir), m)
+		body = rewriteRootPath(StripProcessID(body, dir), &m)
 	}
 	return body
 }
@@ -90,13 +131,12 @@ func Body(body []byte, m pathmap.Mapper, dir Direction) []byte {
 // and translates it, copying everything else as it is. If no URI in body
 // actually changes (e.g. every match is escaped or outside the mapping),
 // body is returned untouched without allocating.
-func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
-	var out bytes.Buffer
+func rewriteURIs(body []byte, m *pathmap.Mapper, dir Direction, firstIdx int, out *bytes.Buffer) []byte {
 	changedAny := false
 	i := 0    // start of the part of body not yet written to out
 	from := 0 // where to resume searching for the next marker
+	idx := firstIdx
 	for {
-		idx := bytes.Index(body[from:], marker)
 		if idx < 0 {
 			if !changedAny {
 				return body
@@ -110,6 +150,7 @@ func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 			// Tail of a \" escape inside another string, not the start
 			// of a URI string. Leave it alone and keep looking.
 			from = start + 1
+			idx = bytes.Index(body[from:], marker)
 			continue
 		}
 
@@ -125,49 +166,69 @@ func rewriteURIs(body []byte, m pathmap.Mapper, dir Direction) []byte {
 		}
 
 		literal := body[start : end+1] // includes both quotes
-		uri, valid := decodeJSONString(literal)
-		if !valid || pathmap.HasControlChars(uri) {
+		uri, plain, valid := decodeJSONString(literal)
+		if !valid || (!plain && pathmap.HasControlChars(uri)) {
 			// Not a valid JSON string, or text that is clearly not a URI
 			// (a real one never carries a raw newline/tab/NUL) - pass
 			// through unchanged rather than guessing.
 			from = end + 1
+			idx = bytes.Index(body[from:], marker)
 			continue
 		}
 		if prefix, head, tail, changed := rewriteURI(uri, m, dir); changed {
 			if !changedAny {
-				out.Grow(len(body) + 64)
+				if out.Cap() > maxRetainedBuf {
+					*out = bytes.Buffer{}
+				} else {
+					out.Reset()
+				}
+				if out.Cap() < len(body)+64 {
+					out.Grow(len(body) + 64)
+				}
 				changedAny = true
 			}
 			out.Write(body[i:start])
 			before := out.Len()
-			writeJSONStringParts(&out, prefix, head, tail)
+			writeJSONStringParts(out, prefix, head, tail)
 			if trace.On {
 				trace.Logf("%s %s -> %s", dirName(dir), literal, out.Bytes()[before:])
 			}
 			i = end + 1
 		}
 		from = end + 1
+		idx = bytes.Index(body[from:], marker)
 	}
 	return out.Bytes()
 }
 
 // decodeJSONString decodes a JSON string literal (including quotes), using a
-// zero-reflection fast path for plain ASCII literals without escapes.
-func decodeJSONString(literal []byte) (string, bool) {
+// zero-allocation, zero-reflection fast path for plain UTF-8 literals without
+// escapes or control characters. The returned string may alias literal when
+// plain is true, so callers must not mutate literal or retain the string past
+// literal's lifetime.
+func decodeJSONString(literal []byte) (string, bool, bool) {
 	if len(literal) < 2 || literal[0] != '"' || literal[len(literal)-1] != '"' {
-		return "", false
+		return "", false, false
 	}
 	inner := literal[1 : len(literal)-1]
-	plain := true
+	hasHigh := false
 	for _, b := range inner {
-		if b < 0x20 || b >= 0x7f || b == '\\' || b == '"' {
-			plain = false
-			break
+		if b < 0x20 || b == 0x7f || b == '\\' || b == '"' {
+			s, ok := decodeEscapedJSONString(literal)
+			return s, false, ok
+		}
+		if b >= 0x80 {
+			hasHigh = true
 		}
 	}
-	if plain {
-		return string(inner), true
+	if hasHigh && !utf8.Valid(inner) {
+		s, ok := decodeEscapedJSONString(literal)
+		return s, false, ok
 	}
+	return unsafe.String(unsafe.SliceData(inner), len(inner)), true, true //nolint:gosec // G103: read-only transient view of body during rewriteURIs
+}
+
+func decodeEscapedJSONString(literal []byte) (string, bool) {
 	var s string
 	if err := json.Unmarshal(literal, &s); err != nil {
 		return "", false
@@ -178,11 +239,15 @@ func decodeJSONString(literal []byte) (string, bool) {
 func isPlainJSONStringPart(s string) bool {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
-		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
+		if b < 0x20 || b == 0x7f || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' {
+			return false
+		}
+		if b == 0xe2 && i+2 < len(s) && s[i+1] == 0x80 && (s[i+2] == 0xa8 || s[i+2] == 0xa9) {
+			// U+2028 / U+2029 are escaped by json.Marshal.
 			return false
 		}
 	}
-	return true
+	return utf8.ValidString(s)
 }
 
 // writeJSONStringParts writes prefix+head+tail as a JSON string literal directly
@@ -243,13 +308,13 @@ func findStringEnd(body []byte, from int) (int, bool) {
 // disagree about which characters to percent-encode (a Go server writes
 // "(" as %28, an editor leaves it alone), and changing it would hand either
 // side a URI that is not what it sent.
-func rewriteURI(uri string, m pathmap.Mapper, dir Direction) (prefix, head, tail string, changed bool) {
+func rewriteURI(uri string, m *pathmap.Mapper, dir Direction) (prefix, head, tail string, changed bool) {
 	const scheme = "file://"
 	prefix = scheme
 	rawPath := strings.TrimPrefix(uri, scheme)
-	if strings.HasPrefix(rawPath, "localhost/") {
-		prefix = "file://localhost"
-		rawPath = strings.TrimPrefix(rawPath, "localhost")
+	if len(rawPath) > 9 && rawPath[9] == '/' && strings.EqualFold(rawPath[:9], "localhost") {
+		prefix = uri[:len(scheme)+9]
+		rawPath = rawPath[9:]
 	}
 
 	path, offs := decodePercent(rawPath)
@@ -257,33 +322,57 @@ func rewriteURI(uri string, m pathmap.Mapper, dir Direction) (prefix, head, tail
 	// A raw newline, tab or NUL (possible here through %0A and friends) is
 	// not part of any real path: the URI is text, not a reference to a file.
 	// Leave it exactly as it came, and never hand it on as a path.
-	if pathmap.HasControlChars(path) {
+	if offs != nil && pathmap.HasControlChars(path) {
 		return "", "", "", false
 	}
 
-	var newPath string
+	var (
+		pHead  string
+		strip  int
+		full   string
+		isFull bool
+	)
 	if dir == ToContainer {
-		newPath = m.ToContainer(path)
+		pHead, strip, full, isFull, changed = m.ToContainerPrefix(path)
 	} else {
-		newPath = m.ToHost(path)
+		pHead, strip, full, isFull, changed = m.ToHostPrefix(path)
 	}
-	if newPath == path {
+	if !changed {
 		return "", "", "", false
 	}
 
-	// What the two paths still share at the end was not touched by the
-	// mapper (it replaces a leading part): keep its original spelling.
-	keep := commonSuffixLen(path, newPath)
-	tail = rawPath[len(path)-keep:] // no percent-encoding in rawPath: same positions
-	if offs != nil {
-		tail = rawPath[offs[len(path)-keep]:]
+	if !isFull {
+		head = pHead
+		if offs == nil {
+			tail = rawPath[strip:]
+		} else {
+			tail = rawPath[offs[strip]:]
+		}
+	} else {
+		// What the two paths still share at the end was not touched by the
+		// mapper (it replaces a leading part): keep its original spelling.
+		keep := commonSuffixLen(path, full)
+		if offs == nil {
+			tail = rawPath[len(path)-keep:]
+		} else {
+			tail = rawPath[offs[len(path)-keep]:]
+		}
+		head = full[:len(full)-keep]
 	}
-	head = newPath[:len(newPath)-keep]
-	if offs != nil || strings.ContainsAny(head, " %#?") {
+	if needsPercentEncode(head) {
 		head = encodePercent(head)
 	}
 
 	return prefix, head, tail, true
+}
+
+func needsPercentEncode(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isPathSafe(s[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // commonSuffixLen is the length of the longest common ending of a and b.
@@ -305,6 +394,7 @@ func decodePercent(raw string) (path string, offs []int) {
 		return raw, nil
 	}
 	var b strings.Builder
+	b.Grow(len(raw))
 	offs = make([]int, 0, len(raw)+1)
 	for i := 0; i < len(raw); i++ {
 		offs = append(offs, i)
@@ -327,6 +417,7 @@ func decodePercent(raw string) (path string, offs []int) {
 // path-safe characters literal.
 func encodePercent(path string) string {
 	var b strings.Builder
+	b.Grow(len(path) + 8)
 	for i := 0; i < len(path); i++ {
 		c := path[i]
 		if isPathSafe(c) {
@@ -397,33 +488,40 @@ func StripProcessID(body []byte, dir Direction) []byte {
 		return body
 	}
 
-	idx := bytes.Index(body, processIDMarker)
-	if idx < 0 {
-		return body
-	}
+	for from := 0; from < len(body); {
+		idx := bytes.Index(body[from:], processIDMarker)
+		if idx < 0 {
+			return body
+		}
+		start := from + idx
+		if isEscapedQuote(body, start) {
+			from = start + 1
+			continue
+		}
+		i := skipJSONSpace(body, start+len(processIDMarker))
+		if i >= len(body) || body[i] != ':' {
+			from = start + len(processIDMarker)
+			continue
+		}
+		i = skipJSONSpace(body, i+1)
 
-	i := idx + len(processIDMarker) // just past the closing quote of "processId"
-	i = skipJSONSpace(body, i)
-	if i >= len(body) || body[i] != ':' {
-		return body // malformed; leave untouched
+		valueStart := i
+		valueEnd, ok := findScalarEnd(body, i)
+		if !ok {
+			return body
+		}
+		if bytes.Equal(body[valueStart:valueEnd], []byte("null")) {
+			return body
+		}
+		if trace.On {
+			trace.Logf("initialize: processId %s set to null", body[valueStart:valueEnd])
+		}
+		out := make([]byte, 0, len(body)-(valueEnd-valueStart)+4)
+		out = append(out, body[:valueStart]...)
+		out = append(out, "null"...)
+		return append(out, body[valueEnd:]...)
 	}
-	i++
-	i = skipJSONSpace(body, i)
-
-	valueStart := i
-	valueEnd, ok := findScalarEnd(body, i)
-	if !ok {
-		return body
-	}
-
-	if trace.On && string(body[valueStart:valueEnd]) != "null" {
-		trace.Logf("initialize: processId %s set to null", body[valueStart:valueEnd])
-	}
-	var out bytes.Buffer
-	out.Write(body[:valueStart])
-	out.WriteString("null")
-	out.Write(body[valueEnd:])
-	return out.Bytes()
+	return body
 }
 
 // dirName is a Direction as the trace shows it.
@@ -443,40 +541,49 @@ var rootPathMarker = []byte(`"rootPath"`)
 // the one host path in a message that the file:// scan cannot see. Only a
 // string that the mapper actually changes is touched; null, a missing key or
 // a path outside the project stay as they are.
-func rewriteRootPath(body []byte, m pathmap.Mapper) []byte {
-	idx := bytes.Index(body, rootPathMarker)
-	if idx < 0 {
-		return body
+func rewriteRootPath(body []byte, m *pathmap.Mapper) []byte {
+	for from := 0; from < len(body); {
+		idx := bytes.Index(body[from:], rootPathMarker)
+		if idx < 0 {
+			return body
+		}
+		start := from + idx
+		if isEscapedQuote(body, start) {
+			from = start + 1
+			continue
+		}
+		i := skipJSONSpace(body, start+len(rootPathMarker))
+		if i >= len(body) || body[i] != ':' {
+			from = start + len(rootPathMarker)
+			continue
+		}
+		i = skipJSONSpace(body, i+1)
+		if i >= len(body) || body[i] != '"' {
+			return body // null (or not a string): nothing to translate
+		}
+		end, ok := findStringEnd(body, i+1)
+		if !ok {
+			return body
+		}
+		var path string
+		if json.Unmarshal(body[i:end+1], &path) != nil || pathmap.HasControlChars(path) {
+			return body
+		}
+		mapped := m.ToContainer(path)
+		if mapped == path {
+			return body
+		}
+		quoted, err := json.Marshal(mapped)
+		if err != nil {
+			return body
+		}
+		trace.Logf("initialize: rootPath %q -> %q", path, mapped)
+		out := make([]byte, 0, len(body)+len(quoted))
+		out = append(out, body[:i]...)
+		out = append(out, quoted...)
+		return append(out, body[end+1:]...)
 	}
-	i := skipJSONSpace(body, idx+len(rootPathMarker))
-	if i >= len(body) || body[i] != ':' {
-		return body // malformed; leave untouched
-	}
-	i = skipJSONSpace(body, i+1)
-	if i >= len(body) || body[i] != '"' {
-		return body // null (or not a string): nothing to translate
-	}
-	end, ok := findStringEnd(body, i+1)
-	if !ok {
-		return body
-	}
-	var path string
-	if json.Unmarshal(body[i:end+1], &path) != nil || pathmap.HasControlChars(path) {
-		return body
-	}
-	mapped := m.ToContainer(path)
-	if mapped == path {
-		return body
-	}
-	quoted, err := json.Marshal(mapped)
-	if err != nil {
-		return body
-	}
-	trace.Logf("initialize: rootPath %q -> %q", path, mapped)
-	out := make([]byte, 0, len(body)+len(quoted))
-	out = append(out, body[:i]...)
-	out = append(out, quoted...)
-	return append(out, body[end+1:]...)
+	return body
 }
 
 // skipJSONSpace advances past JSON's insignificant whitespace (space, tab,

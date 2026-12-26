@@ -144,7 +144,7 @@ func cleanWindowsSlash(p string) string {
 	if rest == "" || rest == "/" {
 		return drive + "/"
 	}
-	cleaned := path.Clean("/" + rest)
+	cleaned := path.Clean(rest)
 	if cleaned == "/" {
 		return drive + "/"
 	}
@@ -235,11 +235,55 @@ func (f Flavor) CacheEncode(containerPath string) string {
 	if f != Windows || !strings.HasPrefix(containerPath, "/") {
 		return containerPath
 	}
-	segs := strings.Split(containerPath[1:], "/")
-	for i, seg := range segs {
-		segs[i] = encodeWindowsSegment(seg)
+	if !pathNeedsWindowsEncode(containerPath) {
+		return containerPath
 	}
-	return "/" + strings.Join(segs, "/")
+	var b strings.Builder
+	b.Grow(len(containerPath) + 16)
+	rest := containerPath[1:]
+	for {
+		b.WriteByte('/')
+		seg, after, hasSlash := strings.Cut(rest, "/")
+		writeEncodedWindowsSegment(&b, seg)
+		if !hasSlash {
+			break
+		}
+		rest = after
+	}
+	return b.String()
+}
+
+func pathNeedsWindowsEncode(containerPath string) bool {
+	rest := containerPath[1:]
+	for {
+		seg, after, hasSlash := strings.Cut(rest, "/")
+		if segNeedsWindowsEncode(seg) {
+			return true
+		}
+		if !hasSlash {
+			return false
+		}
+		rest = after
+	}
+}
+
+func segNeedsWindowsEncode(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	if isWindowsReserved(seg) {
+		return true
+	}
+	last := seg[len(seg)-1]
+	if last == '.' || last == ' ' {
+		return true
+	}
+	for i := 0; i < len(seg); i++ {
+		if needsWindowsEscape(seg[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // CacheDecode reverses CacheEncode. On POSIX and Darwin it returns relPath
@@ -248,22 +292,31 @@ func (f Flavor) CacheDecode(relPath string) (string, bool) {
 	if f != Windows || !strings.HasPrefix(relPath, "/") {
 		return relPath, true
 	}
-	segs := strings.Split(relPath[1:], "/")
-	for i, seg := range segs {
-		dec, ok := decodeWindowsSegment(seg)
-		if !ok {
-			return "", false
-		}
-		segs[i] = dec
-	}
-	return "/" + strings.Join(segs, "/"), true
-}
-
-func encodeWindowsSegment(seg string) string {
-	if seg == "" {
-		return ""
+	if !strings.ContainsRune(relPath, '%') {
+		return relPath, true
 	}
 	var b strings.Builder
+	b.Grow(len(relPath))
+	rest := relPath[1:]
+	for {
+		b.WriteByte('/')
+		seg, after, hasSlash := strings.Cut(rest, "/")
+		if !writeDecodedWindowsSegment(&b, seg) {
+			return "", false
+		}
+		if !hasSlash {
+			break
+		}
+		rest = after
+	}
+	return b.String(), true
+}
+
+func writeEncodedWindowsSegment(b *strings.Builder, seg string) {
+	if seg == "" {
+		return
+	}
+	const hexDigits = "0123456789ABCDEF"
 	if isWindowsReserved(seg) {
 		b.WriteString("%_")
 	}
@@ -271,38 +324,38 @@ func encodeWindowsSegment(seg string) string {
 		c := seg[i]
 		trailing := i == len(seg)-1 && (c == '.' || c == ' ')
 		if trailing || needsWindowsEscape(c) {
-			fmt.Fprintf(&b, "%%%02X", c)
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0xF])
 		} else {
 			b.WriteByte(c)
 		}
 	}
-	return b.String()
 }
 
-func decodeWindowsSegment(seg string) (string, bool) {
+func writeDecodedWindowsSegment(b *strings.Builder, seg string) bool {
 	seg = strings.TrimPrefix(seg, "%_")
 	if !strings.ContainsRune(seg, '%') {
-		return seg, true
+		b.WriteString(seg)
+		return true
 	}
-	var b strings.Builder
-	b.Grow(len(seg))
 	for i := 0; i < len(seg); i++ {
 		if seg[i] != '%' {
 			b.WriteByte(seg[i])
 			continue
 		}
 		if i+2 >= len(seg) {
-			return "", false
+			return false
 		}
 		hi, ok1 := fromHex(seg[i+1])
 		lo, ok2 := fromHex(seg[i+2])
 		if !ok1 || !ok2 {
-			return "", false
+			return false
 		}
 		b.WriteByte(hi<<4 | lo)
 		i += 2
 	}
-	return b.String(), true
+	return true
 }
 
 func needsWindowsEscape(c byte) bool {
@@ -336,12 +389,22 @@ func isWindowsReserved(seg string) bool {
 	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
 		stem = stem[:dot]
 	}
-	stem = strings.TrimRight(stem, " ")
-	switch strings.ToUpper(stem) {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return true
+	for len(stem) > 0 && stem[len(stem)-1] == ' ' {
+		stem = stem[:len(stem)-1]
 	}
-	return false
+	switch len(stem) {
+	case 3:
+		return strings.EqualFold(stem, "CON") ||
+			strings.EqualFold(stem, "PRN") ||
+			strings.EqualFold(stem, "AUX") ||
+			strings.EqualFold(stem, "NUL")
+	case 4:
+		d := stem[3]
+		if d < '1' || d > '9' {
+			return false
+		}
+		return strings.EqualFold(stem[:3], "COM") || strings.EqualFold(stem[:3], "LPT")
+	default:
+		return false
+	}
 }

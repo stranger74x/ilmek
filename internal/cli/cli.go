@@ -8,6 +8,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 
 	"github.com/stranger74x/ilmek/internal/agent"
@@ -283,6 +285,28 @@ func cmdSetup(args []string) error {
 		}
 	}
 
+	var dir string
+	if !isExport {
+		dir, err = config.Dir()
+		if err != nil {
+			return err
+		}
+		if !isDiff {
+			alreadySetup, err := isConfigDirInitialized(dir)
+			if err != nil {
+				return err
+			}
+			if alreadySetup {
+				fmt.Printf("%s is already set up (nothing changed)\n", dir)
+				fmt.Println("  review changes vs defaults: ilmek setup --diff [core|templates]")
+				fmt.Println("  merge interactively:        ilmek setup --tool \"nvim -d\" [core|templates]")
+				fmt.Println("  export fresh defaults:      ilmek setup --to <dir> [core|templates]")
+				fmt.Println("  update shims:               ilmek sync")
+				return nil
+			}
+		}
+	}
+
 	refFiles, err := setupReferenceFiles(engine)
 	if err != nil {
 		return err
@@ -290,11 +314,6 @@ func cmdSetup(args []string) error {
 
 	if isExport {
 		return exportSetupFiles(*toFlag, refFiles, scopes)
-	}
-
-	dir, err := config.Dir()
-	if err != nil {
-		return err
 	}
 
 	if isDiff {
@@ -306,19 +325,6 @@ func cmdSetup(args []string) error {
 			return err
 		}
 		return diffReferenceFiles(dir, scoped, *toolFlag, "only in binary defaults", "ilmek setup --to <dir>")
-	}
-
-	alreadySetup, err := isConfigDirInitialized(dir)
-	if err != nil {
-		return err
-	}
-	if alreadySetup {
-		fmt.Printf("%s is already set up (nothing changed)\n", dir)
-		fmt.Println("  review changes vs defaults: ilmek setup --diff [core|templates]")
-		fmt.Println("  merge interactively:        ilmek setup --tool \"nvim -d\" [core|templates]")
-		fmt.Println("  export fresh defaults:      ilmek setup --to <dir> [core|templates]")
-		fmt.Println("  update shims:               ilmek sync")
-		return nil
 	}
 
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: the config directory holds routes and shims, nothing secret; 755 as for any config directory
@@ -525,6 +531,7 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
+	sweepAllOldShims(shimsDir)
 	// A file of yours where a shim should go is left alone, and does not stop
 	// the others: a sync that quit at the first one would leave every later
 	// program without a shim, and say nothing about them.
@@ -803,18 +810,77 @@ func cmdStatus(args []string) error {
 		return err
 	}
 
-	// One engine query per distinct container, however many routes share it.
-	cache := map[string]containerStatus{}
+	// Probe all unique containers concurrently (one engine call per distinct
+	// container, with a bounded timeout and short-circuit on missing engine).
+	uniqueNames := map[string]struct{}{universal: {}}
+	for _, r := range routes {
+		if !all && r.Source == config.SourceUniversal {
+			continue
+		}
+		if _, resolved, err := resolveStatusContainer(r.Route, project, universal); err == nil {
+			uniqueNames[resolved] = struct{}{}
+		}
+	}
+	if formatsErr == nil {
+		for _, r := range formats {
+			if !all && r.Source == config.SourceUniversal {
+				continue
+			}
+			if r.Container == config.UniversalKeyword {
+				uniqueNames[universal] = struct{}{}
+			} else if c, err := r.ResolveContainer(project); err == nil {
+				uniqueNames[c] = struct{}{}
+			}
+		}
+	}
+
+	probeCtx, cancelProbes := context.WithTimeout(context.Background(), doctorProbeTimeout)
+	defer cancelProbes()
+
+	var (
+		cacheMu       sync.Mutex
+		engineMissing bool
+		cache         = make(map[string]containerStatus, len(uniqueNames))
+		wg            sync.WaitGroup
+	)
+	for name := range uniqueNames {
+		wg.Add(1)
+		go func(cName string) {
+			defer wg.Done()
+			s := containerStatus{State: "stopped"}
+			pid, err := engine.PIDContext(probeCtx, cName)
+			switch {
+			case err == nil:
+				s = containerStatus{State: "running", PID: pid}
+			case errors.Is(err, container.ErrEngineMissing):
+				s = containerStatus{State: "unknown", Detail: "container engine not found"}
+				cacheMu.Lock()
+				engineMissing = true
+				cacheMu.Unlock()
+			}
+			cacheMu.Lock()
+			cache[cName] = s
+			cacheMu.Unlock()
+		}(name)
+	}
+	wg.Wait()
+
 	statusFn := func(name string) containerStatus {
 		if s, ok := cache[name]; ok {
 			return s
 		}
+		if engineMissing {
+			s := containerStatus{State: "unknown", Detail: "container engine not found"}
+			cache[name] = s
+			return s
+		}
 		s := containerStatus{State: "stopped"}
-		pid, err := engine.PID(name)
+		pid, err := engine.PIDContext(probeCtx, name)
 		switch {
 		case err == nil:
 			s = containerStatus{State: "running", PID: pid}
 		case errors.Is(err, container.ErrEngineMissing):
+			engineMissing = true
 			s = containerStatus{State: "unknown", Detail: "container engine not found"} // not "stopped": nobody could be asked
 		}
 		cache[name] = s

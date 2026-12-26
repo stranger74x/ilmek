@@ -507,3 +507,24 @@ func BenchmarkBodyRewriteManyURIs(b *testing.B) {
 		_ = Body(body, m, ToHost)
 	}
 }
+
+func BenchmarkRewriterManyURIs(b *testing.B) {
+	m := pathmap.New("/home/user/proj", "/workspace", "/tmp/cache")
+	rw := NewRewriter(m)
+	var buf bytes.Buffer
+	buf.WriteString(`{"result":[`)
+	for i := 0; i < 100; i++ {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(`{"uri":"file:///workspace/pkg/sub/file.go","range":{"start":{"line":1,"character":0}}}`)
+	}
+	buf.WriteString(`]}`)
+	body := buf.Bytes()
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = rw.Body(body, ToHost)
+	}
+}

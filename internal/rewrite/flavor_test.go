@@ -28,7 +28,7 @@ func TestWindowsURIAndRootPathRewriting(t *testing.T) {
 
 	// Initialize rootPath with Windows backslashes
 	initMsg := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":123,"rootPath":"C:\\Users\\Rick\\My Proj","rootUri":"file:///c%3A/Users/Rick/My%20Proj"}}`)
-	gotInit := string(rewriteRootPath(rewriteURIs(initMsg, m, ToContainer), m))
+	gotInit := string(rewriteRootPath(NewRewriter(m).rewriteURIs(initMsg, ToContainer), &m))
 	wantInit := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":123,"rootPath":"/workspaces/proj","rootUri":"file:///workspaces/proj"}}`
 	if gotInit != wantInit {
 		t.Errorf("initialize:\n got  %s\n want %s", gotInit, wantInit)

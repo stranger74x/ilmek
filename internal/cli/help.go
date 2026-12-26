@@ -131,8 +131,10 @@ func cmdHelp(args []string) error {
 	if err != nil {
 		return fmt.Errorf("help: %w", err)
 	}
-	if pager := resolveHelpPager(); pager != "" && isStdoutTerminal() {
-		return displayHelpInPager(pager, topic.name, content)
+	if isStdoutTerminal() {
+		if pager := resolveHelpPager(); pager != "" {
+			return displayHelpInPager(pager, topic.name, content)
+		}
 	}
 	_, err = fmt.Fprint(os.Stdout, content)
 	return err

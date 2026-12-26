@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 )
 
 var (
@@ -19,16 +20,24 @@ var (
 	// Out is where lines go (a variable so tests can read them).
 	Out io.Writer = os.Stderr
 
+	mu   sync.Mutex
 	name = "ilmek"
 )
 
 // SetName says which shim the lines belong to: the editor's log mixes the
 // stderr of every server.
-func SetName(n string) { name = n }
+func SetName(n string) {
+	mu.Lock()
+	name = n
+	mu.Unlock()
+}
 
 // Logf writes one line when tracing is on.
 func Logf(format string, args ...any) {
-	if On {
-		fmt.Fprintf(Out, "ilmek[%s] debug: %s\n", name, fmt.Sprintf(format, args...))
+	if !On {
+		return
 	}
+	mu.Lock()
+	defer mu.Unlock()
+	fmt.Fprintf(Out, "ilmek[%s] debug: "+format+"\n", append([]any{name}, args...)...)
 }

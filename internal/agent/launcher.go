@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os/exec"
 	"path"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -52,13 +54,31 @@ func (l Launcher) StartContext(ctx context.Context) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	binFn := l.Binary
-	if binFn == nil {
+	dir := l.Dir
+	if dir == "" {
+		dir = "/tmp"
+	}
+
+	// Fast warm-start path for release builds: skip both container arch inspects
+	// AND gzip decompression by trying the host-arch agent binary first if it is
+	// already cached in the container.
+	if l.Binary == nil {
 		if !HasEmbedded() {
 			return nil, ErrNoEmbeddedAgent
 		}
-		binFn = EmbeddedBinary
+		if l.Arch == nil {
+			if hash, err := EmbeddedHash(runtime.GOARCH); err == nil {
+				remote := path.Join(dir, NamePrefix+hash)
+				if cl, err := l.launchContext(ctx, remote); err == nil {
+					return cl, nil
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+		}
 	}
+
 	var arch string
 	var err error
 	if l.Arch != nil {
@@ -72,16 +92,24 @@ func (l Launcher) StartContext(ctx context.Context) (*Client, error) {
 		}
 		return nil, fmt.Errorf("detecting container architecture: %w", err)
 	}
-	bin, err := binFn(arch)
-	if err != nil {
-		return nil, err
-	}
 
-	dir := l.Dir
-	if dir == "" {
-		dir = "/tmp"
+	var (
+		bin  []byte
+		name string
+	)
+	if l.Binary == nil {
+		hash, err := EmbeddedHash(arch)
+		if err != nil {
+			return nil, err
+		}
+		name = NamePrefix + hash
+	} else {
+		bin, err = l.Binary(arch)
+		if err != nil {
+			return nil, err
+		}
+		name = NamePrefix + bytesHash(bin)
 	}
-	name := NamePrefix + bytesHash(bin)
 	remote := path.Join(dir, name)
 
 	cl, err := l.launchContext(ctx, remote)
@@ -106,7 +134,14 @@ func (l Launcher) StartContext(ctx context.Context) (*Client, error) {
 			return nil, ctx.Err()
 		}
 	}
-	// Not there yet (the first time in this container) - stream it in.
+	// Not there yet (the first time in this container) - decompress lazily if
+	// using embedded agents and stream it in.
+	if bin == nil {
+		bin, err = EmbeddedBinary(arch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := l.copyInContext(ctx, bin, dir, name); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -193,7 +228,7 @@ func (l Launcher) launchContext(ctx context.Context, remote string) (*Client, er
 }
 
 func (l Launcher) copyInContext(parent context.Context, bin []byte, dir, name string) error {
-	archive, err := makeAgentTar(name, bin)
+	archive, err := newAgentTarReader(name, bin)
 	if err != nil {
 		return fmt.Errorf("packing the agent archive: %w", err)
 	}
@@ -202,7 +237,7 @@ func (l Launcher) copyInContext(parent context.Context, bin []byte, dir, name st
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, l.Engine, "cp", "-", l.Container+":"+dir) //nolint:gosec // G204: the user's own engine, streaming the embedded agent into their own container
-	cmd.Stdin = bytes.NewReader(archive)
+	cmd.Stdin = archive
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if parent.Err() != nil {
@@ -217,12 +252,12 @@ func (l Launcher) copyInContext(parent context.Context, bin []byte, dir, name st
 	return nil
 }
 
-// makeAgentTar builds a single-entry tar archive containing name with mode 0755
-// and the current mtime (so pruneSuperseded can tell newer copies from older).
-func makeAgentTar(name string, bin []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Grow(len(bin) + 2048) // 512B header + 1024B EOF trailer + padding
-	tw := tar.NewWriter(&buf)
+// newAgentTarReader streams a single-entry tar archive containing name (mode
+// 0755, current mtime) directly from bin without copying the full ~3 MiB
+// binary into a second buffer.
+func newAgentTarReader(name string, bin []byte) (io.Reader, error) {
+	var hdrBuf bytes.Buffer
+	tw := tar.NewWriter(&hdrBuf)
 	hdr := &tar.Header{
 		Name:     name,
 		Typeflag: tar.TypeReg,
@@ -233,13 +268,11 @@ func makeAgentTar(name string, bin []byte) ([]byte, error) {
 	if err := tw.WriteHeader(hdr); err != nil {
 		return nil, err
 	}
-	if _, err := tw.Write(bin); err != nil {
-		return nil, err
-	}
-	if err := tw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	// tar pads file content to a 512-byte boundary, followed by two 512-byte
+	// zero blocks as EOF marker.
+	pad := (512 - (len(bin) % 512)) % 512
+	trailer := make([]byte, pad+1024)
+	return io.MultiReader(bytes.NewReader(hdrBuf.Bytes()), bytes.NewReader(bin), bytes.NewReader(trailer)), nil
 }
 
 // bytesHash returns a short, stable name component for the agent binary.

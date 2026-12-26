@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,12 +12,16 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/naming"
 )
+
+const doctorProbeTimeout = 15 * time.Second
 
 func cmdDoctor(args []string) error {
 	found, err := parseProjectOnly("doctor", args)
@@ -85,42 +90,54 @@ func cmdDoctor(args []string) error {
 	}
 	engine := container.New(root.OCIEngine)
 
-	engineOK := false
-	if ver, err := engine.Version(); err != nil {
-		fail("engine: %v", err)
-	} else {
-		ok("engine: %s", ver)
-		engineOK = true
-	}
+	// Run engine version, compose version, and universal image check in parallel
+	// (each spawns an external CLI process).
+	probeCtx, cancelProbes := context.WithTimeout(context.Background(), doctorProbeTimeout)
+	defer cancelProbes()
 
-	if ver, err := engine.ComposeVersion(); err != nil {
-		fail("compose: %v", err)
-	} else {
-		ok("compose: %s", ver)
-	}
-
-	// 4. Universal definitions + compose + image freshness.
-	univRoutes, univErr := config.LoadUniversal()
-	if univErr != nil {
-		fail("definitions.toml: %v", univErr)
-	} else {
-		ok("definitions.toml: %d universal LSP(s)", len(univRoutes))
-	}
-
-	composePath, err := config.UniversalComposePath()
-	if err == nil {
-		if composeData, err := os.ReadFile(composePath); errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G304
-			warn("universal-compose.yaml missing (export a fresh copy with `ilmek setup --to <dir> core`)")
-		} else if err != nil {
-			fail("universal-compose.yaml: %v", err)
-		} else if engineOK {
-			checkDoctorUniversalImage(engine, string(composeData), ok, warn, info)
+	var (
+		engVer     string
+		engErr     error
+		composeVer string
+		composeErr error
+		composeStr string
+		composeRdE error
+		hasCompose bool
+	)
+	if composePath, err := config.UniversalComposePath(); err == nil {
+		hasCompose = true
+		var composeData []byte
+		composeData, composeRdE = os.ReadFile(composePath) //nolint:gosec // G304
+		if composeRdE == nil {
+			composeStr = string(composeData)
 		}
 	}
 
-	// 5. Project config + shims. If definitions.toml already failed to load,
-	// skip ResolveSourced/LoadFormatRules so the same syntax error is not
-	// reported and counted three times.
+	var (
+		imgStatus string // "ok", "warn", "info", ""
+		imgMsg    string
+		initWG    sync.WaitGroup
+	)
+	initWG.Add(2)
+	go func() {
+		defer initWG.Done()
+		engVer, engErr = engine.VersionContext(probeCtx)
+	}()
+	go func() {
+		defer initWG.Done()
+		composeVer, composeErr = engine.ComposeVersionContext(probeCtx)
+	}()
+	if hasCompose && composeRdE == nil {
+		initWG.Add(1)
+		go func() {
+			defer initWG.Done()
+			imgStatus, imgMsg = probeDoctorUniversalImage(probeCtx, engine, composeStr)
+		}()
+	}
+
+	// 4. Universal definitions + project config + shims (local disk I/O runs
+	// while the engine subprocesses above execute).
+	univRoutes, univErr := config.LoadUniversal()
 	var (
 		routes   []config.SourcedRoute
 		routeErr error
@@ -129,16 +146,59 @@ func cmdDoctor(args []string) error {
 	)
 	if univErr == nil {
 		routes, routeErr = config.ResolveSourced(found.Root)
-		if routeErr != nil {
-			fail("project routes: %v", routeErr)
-		}
 		fmtRules, fmtErr = config.LoadFormatRules(found.Root)
-		if fmtErr != nil {
-			fail("project formatters: %v", fmtErr)
-		}
 	} else {
 		routeErr = univErr
 		fmtErr = univErr
+	}
+
+	initWG.Wait()
+
+	engineOK := false
+	if engErr != nil {
+		fail("engine: %v", engErr)
+	} else {
+		ok("engine: %s", engVer)
+		engineOK = true
+	}
+
+	if composeErr != nil {
+		fail("compose: %v", composeErr)
+	} else {
+		ok("compose: %s", composeVer)
+	}
+
+	if univErr != nil {
+		fail("definitions.toml: %v", univErr)
+	} else {
+		ok("definitions.toml: %d universal LSP(s)", len(univRoutes))
+	}
+
+	if hasCompose {
+		if errors.Is(composeRdE, fs.ErrNotExist) {
+			warn("universal-compose.yaml missing (export a fresh copy with `ilmek setup --to <dir> core`)")
+		} else if composeRdE != nil {
+			fail("universal-compose.yaml: %v", composeRdE)
+		} else if engineOK {
+			switch imgStatus {
+			case "ok":
+				ok("%s", imgMsg)
+			case "warn":
+				warn("%s", imgMsg)
+			case "info":
+				info("%s", imgMsg)
+			}
+		}
+	}
+
+	// 5. Project config + shims.
+	if univErr == nil {
+		if routeErr != nil {
+			fail("project routes: %v", routeErr)
+		}
+		if fmtErr != nil {
+			fail("project formatters: %v", fmtErr)
+		}
 	}
 
 	if routeErr == nil {
@@ -149,7 +209,8 @@ func cmdDoctor(args []string) error {
 		checkDoctorShims(names, ok, warn)
 	}
 
-	// 6. Containers + in-container binary availability.
+	// 6. Containers + in-container binary availability (probed concurrently,
+	// printed in deterministic sorted order).
 	if engineOK && routeErr == nil {
 		univName, nameErr := naming.UniversalContainer(found.Root)
 		binsByContainer := map[string]map[string]bool{}
@@ -207,33 +268,55 @@ func cmdDoctor(args []string) error {
 		}
 		sort.Strings(containers)
 
-		for _, c := range containers {
-			pid, err := engine.PID(c)
-			if err != nil {
-				info("container %s: not running", c)
-				continue
-			}
-			ok("container %s: running (PID %d)", c, pid)
+		type containerCheck struct {
+			name    string
+			pid     int
+			pidErr  error
+			bins    []string
+			present map[string]bool
+			binErr  error
+		}
+		results := make([]containerCheck, len(containers))
+		var ctrWG sync.WaitGroup
+		for i, c := range containers {
 			bins := make([]string, 0, len(binsByContainer[c]))
 			for b := range binsByContainer[c] {
 				bins = append(bins, b)
 			}
 			sort.Strings(bins)
-			present, err := engine.HasBinaries(c, bins)
-			if err != nil {
-				warn("  could not check binaries in %s: %v", c, err)
+			results[i] = containerCheck{name: c, bins: bins}
+			ctrWG.Add(1)
+			go func(idx int) {
+				defer ctrWG.Done()
+				rc := &results[idx]
+				rc.pid, rc.pidErr = engine.PIDContext(probeCtx, rc.name)
+				if rc.pidErr == nil {
+					rc.present, rc.binErr = engine.HasBinariesContext(probeCtx, rc.name, rc.bins)
+				}
+			}(i)
+		}
+		ctrWG.Wait()
+
+		for _, rc := range results {
+			if rc.pidErr != nil {
+				info("container %s: not running", rc.name)
+				continue
+			}
+			ok("container %s: running (PID %d)", rc.name, rc.pid)
+			if rc.binErr != nil {
+				warn("  could not check binaries in %s: %v", rc.name, rc.binErr)
 				continue
 			}
 			var missing []string
-			for _, b := range bins {
-				if !present[b] {
+			for _, b := range rc.bins {
+				if !rc.present[b] {
 					missing = append(missing, b)
 				}
 			}
 			if len(missing) == 0 {
-				ok("  all %d routed binary(ies) found on PATH in %s", len(bins), c)
+				ok("  all %d routed binary(ies) found on PATH in %s", len(rc.bins), rc.name)
 			} else {
-				fail("  missing on PATH in %s: %s", c, strings.Join(missing, ", "))
+				fail("  missing on PATH in %s: %s", rc.name, strings.Join(missing, ", "))
 			}
 		}
 	}
@@ -249,28 +332,25 @@ func cmdDoctor(args []string) error {
 	return nil
 }
 
-func checkDoctorUniversalImage(engine container.Engine, composeText string, ok, warn, info func(string, ...any)) {
+func probeDoctorUniversalImage(ctx context.Context, engine container.Engine, composeText string) (level, msg string) {
 	cfPath, err := config.UniversalContainerfilePath()
 	if err != nil {
-		return
+		return "", ""
 	}
 	data, err := os.ReadFile(cfPath) //nolint:gosec // G304
 	if errors.Is(err, fs.ErrNotExist) || !composeReferencesUniversalImage(composeText) {
-		info("universal image: custom (auto-build disabled)")
-		return
+		return "info", "universal image: custom (auto-build disabled)"
 	}
 	if err != nil {
-		warn("universal/Containerfile: %v", err)
-		return
+		return "warn", fmt.Sprintf("universal/Containerfile: %v", err)
 	}
 	sum := sha256.Sum256(data)
 	want := hex.EncodeToString(sum[:])[:16]
-	have, err := engine.ImageLabel(container.DefaultUniversalImage, container.UniversalRecipeLabel)
+	have, err := engine.ImageLabelContext(ctx, container.DefaultUniversalImage, container.UniversalRecipeLabel)
 	if err != nil || have != want {
-		warn("universal image %s needs build (run `ilmek up`)", container.DefaultUniversalImage)
-		return
+		return "warn", fmt.Sprintf("universal image %s needs build (run `ilmek up`)", container.DefaultUniversalImage)
 	}
-	ok("universal image %s up to date (%s)", container.DefaultUniversalImage, want)
+	return "ok", fmt.Sprintf("universal image %s up to date (%s)", container.DefaultUniversalImage, want)
 }
 
 func checkDoctorShims(names []string, ok, warn func(string, ...any)) {
