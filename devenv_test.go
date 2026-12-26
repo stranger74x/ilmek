@@ -134,7 +134,7 @@ func TestComposeFilesMergeWithTheRealTools(t *testing.T) {
 		if err != nil {
 			t.Fatalf("docker compose config: %v\n%s", err, out)
 		}
-		for _, want := range []string{"user: 1000:1000", "volume-perms", "service_completed_successfully", "image: localhost/x-dev:local", "container_name: x-dev"} {
+		for _, want := range []string{"user: 1000:1000", "image: localhost/x-dev:local", "container_name: x-dev"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("the merged docker config lacks %q:\n%s", want, out)
 			}

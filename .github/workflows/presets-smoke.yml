@@ -4,9 +4,23 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Preset to smoke-test (all, universal, or a language name such as go, python, rust)"
+        description: "Preset to smoke-test"
+        type: choice
         required: false
         default: "all"
+        options:
+          - all
+          - universal
+          - go
+          - python
+          - rust
+          - ts
+          - cpp
+          - zig
+          - lua
+          - java
+          - ruby
+          - csharp
   schedule:
     # Weekly on Monday at 04:00 UTC to catch upstream package/URL rot in shipped presets.
     - cron: "0 4 * * 1"
@@ -18,6 +32,7 @@ jobs:
   universal:
     if: github.event_name == 'schedule' || inputs.target == 'all' || inputs.target == 'universal'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -37,11 +52,17 @@ jobs:
           /tmp/ilmek up --project /tmp/smoke-universal
           /tmp/ilmek doctor --project /tmp/smoke-universal
           univ_container="$(/tmp/ilmek status --project /tmp/smoke-universal --all --json | jq -r '.universal.container')"
-          docker exec "${univ_container}" taplo lsp --help >/dev/null
+          docker exec "${univ_container}" sh -ec '
+            taplo lsp --help >/dev/null
+            yaml-language-server --version >/dev/null
+            bash-language-server --version >/dev/null
+            shellcheck --version >/dev/null
+          '
 
   presets:
     if: github.event_name == 'schedule' || inputs.target != 'universal'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -77,9 +98,24 @@ jobs:
           set -euo pipefail
           lang="${{ matrix.lang }}"
           proj="/tmp/smoke-${lang}"
+          ctr="smoke-${lang}-dev"
           /tmp/ilmek setup --engine docker
           mkdir -p "${proj}"
+          git init -q "${proj}"
           /tmp/ilmek init --project "${proj}" "${lang}"
           trap 'make -C "${proj}" CONTAINER_ENGINE=docker dev-down || true' EXIT
           make -C "${proj}" CONTAINER_ENGINE=docker dev-up
           /tmp/ilmek doctor --project "${proj}"
+          docker exec "${ctr}" sh -ec 'test -w /cache && test -w "$HOME"'
+          case "${lang}" in
+            go)     docker exec "${ctr}" gopls version ;;
+            python) docker exec "${ctr}" sh -ec 'ruff --version && basedpyright --version' ;;
+            rust)   docker exec "${ctr}" rust-analyzer --version ;;
+            ts)     docker exec "${ctr}" typescript-language-server --version ;;
+            cpp)    docker exec "${ctr}" clangd --version ;;
+            zig)    docker exec "${ctr}" sh -ec 'zig version && zls --version' ;;
+            lua)    docker exec "${ctr}" lua-language-server --version ;;
+            java)   docker exec "${ctr}" sh -ec 'java -version && jdtls --help >/dev/null' ;;
+            ruby)   docker exec "${ctr}" sh -ec 'ruby --version && ruby-lsp --version' ;;
+            csharp) docker exec "${ctr}" sh -ec 'dotnet --version && csharp-ls --version' ;;
+          esac

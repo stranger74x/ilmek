@@ -26,7 +26,7 @@ TARGET           ?= $(DEV_CONTAINER)
 # compose reads these names from here (see COMPOSE), so each is written once.
 NAME          := $(notdir $(CURDIR))
 DEV_CONTAINER := $(NAME)-dev
-DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr A-Z a-z)-dev:local
+DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr '[:upper:]' '[:lower:]')-dev:local
 CONTAINER_DIR := /workspaces/$(NAME)
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(CONTAINER_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
                  $(COMPOSE_CMD) $(COMPOSE_FILES)
@@ -42,7 +42,7 @@ GOBUILD = $(EXEC) env CGO_ENABLED=0 go build -tags release -trimpath -buildvcs=f
 # Test output: a line per package, every failure with its messages, a race report
 # whole. --line-buffered: results appear as they come, not all at the end (there
 # is no terminal through `exec`, so grep would otherwise write in big blocks).
-FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\\)$$|\\.go:[0-9]+ \\+0x'
+FILTER := grep --line-buffered -E '^(ok|FAIL|---|panic)|\.go:[0-9]+:|^        |^WARNING: DATA RACE|^(Previous )?([Rr]ead|[Ww]rite) at |^Goroutine [0-9]+ |^  [A-Za-z].*\)$$|\.go:[0-9]+ \+0x'
 
 .DEFAULT_GOAL := help
 .PHONY: help version install clean agents build fmt lint test vuln fuzz test-live \
@@ -60,7 +60,7 @@ build: agents ## build ./ilmek, the way a release is built
 	$(GOBUILD) -o ilmek .
 
 install: build ## build, then put the binary in PREFIX
-	install -D -m 755 ilmek $(PREFIX)/ilmek
+	mkdir -p "$(PREFIX)" && install -m 755 ilmek "$(PREFIX)/ilmek"
 	@$(MAKE) --no-print-directory version
 
 fmt: require-dev-container ## format the code (lint only checks it)
@@ -108,7 +108,7 @@ test-live: agents ## tests against a real container: TARGET=<name> (default: dev
 		./live.test -test.v -test.run TestLive 2>&1 | $(FILTER)
 
 require-dev-container:
-	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
+	@[ "$$($(CONTAINER_ENGINE) inspect --type container -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "the dev container $(DEV_CONTAINER) is not running: start it first (make dev-up)."; exit 1; }
 
 ##@ The dev container (run on the host)
 
@@ -118,14 +118,16 @@ require-dev-container:
 # and the image that loses the tag is removed by id (a prune would take other
 # untagged images too).
 dev-build: ## build the dev image if dev/Containerfile changed
-	@want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
-	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "ilmek.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+	@set -eu; \
+	want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
+	[ -n "$$want" ] || { echo "failed to hash dev/Containerfile" >&2; exit 1; }; \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{if .Config}}{{with .Config.Labels}}{{index . "ilmek.recipe"}}{{end}}{{end}}' $(DEV_IMAGE) 2>/dev/null || true); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
 	echo "building $(DEV_IMAGE) ($$want): a few minutes if the tools changed"; \
-	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null || true); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! $(CONTAINER_ENGINE) build --label ilmek.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	new=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null || true); \
 	if [ -n "$$old" ] && [ "$$old" != "$$new" ]; then $(CONTAINER_ENGINE) rmi "$$old" >/dev/null 2>&1 || true; fi; \
 	echo "built $(DEV_IMAGE)"
 

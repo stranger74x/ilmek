@@ -4,21 +4,9 @@
 #
 # - docker has no keep-id, so the container runs as your own user and group id
 #   (user:). `make dev-up` passes the two numbers as DEV_UID and DEV_GID.
-# - A new named volume that does not exist in the image belongs to root, and your
-#   user could not write in it. The small "volume-perms" service runs first, hands
-#   the shared cache volume to your user, and stops; "dev" waits for it.
+# - dev/Containerfile pre-creates /cache with mode 1777, so a fresh named volume
+#   initializes writable for that non-root UID without an init container.
 
 services:
-  volume-perms:
-    image: ${DEV_IMAGE:?run it through make dev-up}
-    user: "0:0"
-    volumes:
-      - dev-cache:/cache
-    command: ["chown", "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}", "/cache"]
-    restart: "no"
-
   dev:
     user: "${DEV_UID:?run it through make dev-up}:${DEV_GID:?run it through make dev-up}"
-    depends_on:
-      volume-perms:
-        condition: service_completed_successfully

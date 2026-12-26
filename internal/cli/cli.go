@@ -855,6 +855,8 @@ func cmdStatus(args []string) error {
 				cacheMu.Lock()
 				engineMissing = true
 				cacheMu.Unlock()
+			case errors.Is(err, context.DeadlineExceeded):
+				s = containerStatus{State: "unknown", Detail: "timed out"}
 			}
 			cacheMu.Lock()
 			cache[cName] = s

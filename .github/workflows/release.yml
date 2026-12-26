@@ -7,11 +7,14 @@ on:
       - "!*-dev"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +32,9 @@ jobs:
             gzip -n -9 -c "/tmp/ilmek-agent-${arch}" > "internal/agent/embedded/ilmek-agent-linux-${arch}.gz"
             rm -f "/tmp/ilmek-agent-${arch}"
           done
+
+      - name: Test (release build)
+        run: go test -tags release -count=1 -race ./...
 
       - name: Build release binaries
         run: |
@@ -73,6 +79,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          prerelease_flag=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            prerelease_flag="--prerelease"
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             dist/ilmek-linux-amd64 \
             dist/ilmek-linux-arm64 \
@@ -82,4 +92,5 @@ jobs:
             dist/ilmek-darwin-arm64 \
             dist/checksums.txt \
             --title "${GITHUB_REF_NAME}" \
+            ${prerelease_flag} \
             --generate-notes

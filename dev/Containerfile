@@ -36,12 +36,12 @@ ARG GOVULNCHECK_VERSION=v1.9.0
 # GOPATH=/tmp/gopath keeps `go install` from writing caches into /cache as root
 # during image build; /cache is pre-created clean below for the named volume.
 RUN set -eu; \
-    export GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod; \
+    export GOTOOLCHAIN=local GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod XDG_CACHE_HOME=/tmp/goxdg XDG_CONFIG_HOME=/tmp/gocfg; \
     go install "golang.org/x/tools/gopls@${GOPLS_VERSION}"; \
     go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"; \
     go install "github.com/nametake/golangci-lint-langserver@${GOLANGCI_LINT_LANGSERVER_VERSION}"; \
     go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
-    rm -rf /tmp/gopath /tmp/gocache /tmp/gomod
+    rm -rf /tmp/gopath /tmp/gocache /tmp/gomod /tmp/goxdg /tmp/gocfg
 
 # --- golangci-lint: copied from the official multi-arch release image rather
 # than building from source. Placed after `go install` so bumping
@@ -52,9 +52,10 @@ COPY --from=golangci-lint /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 # and that id has no /etc/passwd entry here, so HOME cannot resolve by itself.
 # Without this a shell falls back to the current directory, which is the
 # project, and leaves a stray .bash_history in it.
-# Pre-create /cache world-writable (sticky bit) so a fresh named volume
-# initializes writable for non-root UIDs on both Podman (keep-id) and Docker.
-RUN mkdir -p /cache && chmod 1777 /cache
+# Pre-create /cache and /tmp/developer-home world-writable (sticky bit) so a
+# fresh named volume and ephemeral HOME initialize writable for non-root UIDs on
+# both Podman (keep-id) and Docker.
+RUN mkdir -p /cache /tmp/developer-home && chmod 1777 /cache /tmp/developer-home
 ENV HOME=/tmp/developer-home \
     XDG_CACHE_HOME=/cache/xdg \
     GOPATH=/cache/go \
