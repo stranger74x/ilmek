@@ -28,7 +28,7 @@ a git project needs no file of ours at all. Some details:
   mounted into the container. Go into a project directory, or put a
   `.ilmek.toml` in that folder yourself if you really mean it.
 
-`ilmek up`, `down`, `sync` and `status` find the project the same way,
+`ilmek up`, `down`, `sync`, `status`, and `doctor` find the project the same way,
 starting from `--project` (the current directory by default; it must be an
 existing directory, checked before anything is started, except for `down`,
 which can still stop the container of a project you have deleted). So running `up`

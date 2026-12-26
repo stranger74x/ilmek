@@ -68,10 +68,11 @@ file system.
 - `ilmek run`: Unix keeps `exec`. Windows spawns the editor with inherited
   stdio, waits and forwards the exit code (an `ilmek` process stays alive as
   its parent; documented).
-- Cache root: `os.TempDir()`, not `/tmp`.
-- Directories: Windows keeps config in `%APPDATA%\ilmek` and puts shims and the
-  cache under `%LOCALAPPDATA%\ilmek` (shims are machine-specific and must not
-  roam). macOS keeps `~/.config/ilmek`. Linux is unchanged.
+- Cache root: `os.TempDir()`, not `/tmp` (`%LOCALAPPDATA%\Temp\ilmek-cache` on
+  Windows).
+- Directories: Windows keeps config in `%APPDATA%\ilmek` and puts shims under
+  `%LOCALAPPDATA%\ilmek\shims` (shims are machine-specific and must not roam).
+  macOS keeps `~/.config/ilmek`. Linux is unchanged.
 
 ### 4. Shims on Windows are hardlinks
 
@@ -123,8 +124,8 @@ flavor (`posix` or `windows`), so the Windows logic is unit-tested on Linux.
 - `format-lsp` and CRLF buffers need a test: a formatter in a Linux container
   may return LF, which would make the line diff replace every line.
 - `SECURITY.md`: the agent now comes from the host binary's embedded copy; the
-  Windows cache relies on the per-user `%LOCALAPPDATA%` ACL instead of a mode
-  and owner check.
+  Windows cache relies on the per-user `%LOCALAPPDATA%\Temp` ACL instead of a
+  mode and owner check.
 - Editors running inside WSL are Linux hosts: use the Linux build.
 
 ## Order of work

@@ -19,7 +19,7 @@ What ilmek reads, and what it checks. Which project a file belongs to is in
       project/                # baseline project files copied by `ilmek init`
       langs/                  # language presets composed by `ilmek init <lang...>`
   shims/
-    clangd -> ../../../local/bin/ilmek   (or wherever you installed it)
+    clangd -> /home/you/.local/bin/ilmek   (or wherever you installed it)
     gopls  -> ...
     yaml-language-server -> ...
 
@@ -175,7 +175,7 @@ a server started with `--compile-commands-dir=/home/you/proj/build` sees
 
 User-facing docs are embedded inside the `ilmek` binary so they are always
 available offline and matched to your installed version (`ilmek help` lists
-all topics; `ilmek help formatting` prints this guide's formatting topic).
+all topics; `ilmek help formatting` prints the formatting guide).
 
 By default, `ilmek help <topic>` writes plain Markdown to stdout. To view
 topics in an alternate-screen pager or Markdown renderer when stdout is a TTY,

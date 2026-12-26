@@ -88,9 +88,11 @@ self-contained as well.
 `setup` writes its files for podman. For docker, run `ilmek setup --engine
 docker`: it writes `oci_engine = "docker"` and a docker flavour of
 `universal-compose.yaml` (podman has `keep-id`, docker does not, so the docker
-file runs the container as your own user and group id instead). `setup` never
-overwrites a file you have; once `config.toml` exists, plain `setup` follows the
-engine written in it.
+file runs the container as your own user and group id instead). `setup` is a
+one-time bootstrap and never overwrites existing files; once `~/.config/ilmek`
+is initialized, plain `ilmek setup` is a no-op, while `ilmek setup --diff` and
+`--to` default to the engine recorded in `config.toml` unless `--engine` is
+passed.
 
 `up` and `down` run `<engine> compose`. To use another compose tool, for example
 `podman-compose` (whose `x-podman` setting the podman flavour of the compose

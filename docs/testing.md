@@ -36,8 +36,8 @@ go test -run '^$' -fuzz '^FuzzBody$' -fuzztime=60s ./internal/rewrite
 go test -run '^$' -fuzz '^FuzzReadTarEntry$' -fuzztime=60s ./internal/matcache
 go test -run '^$' -fuzz '^FuzzParse$' -fuzztime=60s ./internal/config
 go test -run '^$' -fuzz '^FuzzParseFormatSteps$' -fuzztime=60s ./internal/config
-go test -run '^$' -fuzz '^FuzzDecodeRun$' -fuzztime=60s ./internal/agent
-go test -run '^$' -fuzz '^FuzzDecodeRunResult$' -fuzztime=60s ./internal/agent
+go test -run '^$' -fuzz '^FuzzDecodeRun$' -fuzztime=60s ./internal/agent/proto
+go test -run '^$' -fuzz '^FuzzDecodeRunResult$' -fuzztime=60s ./internal/agent/proto
 go test -run '^$' -fuzz '^FuzzReadMessage$' -fuzztime=60s ./internal/framing
 go test -run '^$' -fuzz '^FuzzDiff$' -fuzztime=60s ./internal/linediff
 ```

@@ -66,5 +66,5 @@ doesn't. An external watchdog process could close this gap entirely for
 long-running environments, but wasn't judged necessary for this
 project's scope.
 
-`run` already uses `exec()`, so it never lingers in the background
-itself.
+`run` uses `exec()` on Unix, so it never lingers in the background itself (on
+Windows it spawns the editor and waits to forward its exit code).

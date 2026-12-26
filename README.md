@@ -1,6 +1,6 @@
 # ilmek
 
-*ilmek* (Turkish for a stitch or a loop) is a single static Go binary (~5.6 MB,
+*ilmek* (Turkish for a stitch or a loop) is a single static Go binary (~6 MB,
 including the embedded Linux in-container agents for amd64 and arm64).
 Your editor stays on the host; LSP servers and formatters run in containers.
 Not devcontainers, not SSH-based remote dev — it stitches containerized
@@ -164,10 +164,11 @@ learns that from the editor itself.
 - **Editors that launch LSPs directly from `PATH`** (Helix, Emacs `eglot`,
   Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer, Zed
   with system binaries) work out of the box with `ilmek run <editor>`.
-- **Editors without a built-in generic LSP client** (such as VS Code) need a
-  minimal generic stdio LSP client pointed at the shims. Full language
-  extensions that bundle their own LSP or hardcode build/test/DAP buttons are
-  unsupported and may fail on OS/container mismatches.
+- **Editors without a built-in generic LSP client** (such as VS Code) use the
+  minimal `ilmek-vscode` companion (or another generic stdio LSP client pointed
+  at the shims). Full language extensions that bundle their own LSP or hardcode
+  build/test/DAP buttons are unsupported and may fail on OS/container
+  mismatches.
 
 See [Editor setup](docs/editors.md) (`ilmek help editors`) for reference
 configs (Helix, Zed, VS Code, Neovim, Emacs, Kate) and
@@ -190,7 +191,7 @@ All user-facing guides are also embedded inside the binary via `ilmek help <topi
 - [Paths and messages](docs/paths.md): how host and container paths are translated.
 - [The agent and the cache](docs/agent.md): fetching files from outside the project.
 - [Clean shutdown](docs/shutdown.md): what happens to processes when an editor goes away.
-- [Debugging](docs/debugging.md): `ILMEK_DEBUG`, to see the messages.
+- [Debugging](docs/debugging.md): `ilmek doctor` and `ILMEK_DEBUG`, to inspect live sessions.
 - [Developing ilmek itself](docs/development.md): the dev container, `make`, versions.
 - [Testing](docs/testing.md): unit, fuzz and live tests.
 - [Limits](docs/limits.md): what is not done, and why.

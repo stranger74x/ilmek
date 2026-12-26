@@ -42,7 +42,7 @@ in a while.
 
 `compose.yaml` is the part common to podman and docker. `make dev-up` adds the
 file of the engine, `compose.podman.yaml` (`keep-id`) or `compose.docker.yaml`
-(`user:` and the volume-permissions step), and hands compose the names it uses
+(`user:`), and hands compose the names it uses
 (`DEV_IMAGE`, `DEV_CONTAINER`, `DEV_DIR`) from the top of the Makefile, so each
 is written once. Run `compose` by hand without them and it stops with a message.
 Changing a compose file needs the container recreated (`make dev-down`, then
@@ -59,7 +59,8 @@ It only chooses the engine for the dev container: what ilmek uses for your
 projects is `oci_engine` in its own `config.toml`. `make help` shows which
 engine is set. For docker, `make dev-up` uses `compose.docker.yaml` on top of
 `compose.yaml`: docker has no `keep-id`, so that file runs the container as your
-own user id and first hands the cache volume to it. It is checked with
+own user id (`dev/Containerfile` pre-creates `/cache` with mode `1777` so the
+cache volume is writable immediately). It is checked with
 `docker compose config` but never run on a docker engine; fix what your docker
 disagrees with.
 
@@ -112,7 +113,7 @@ shaped this way, not just trying to use it:
   UID *mapping* change, it changes which identity the process itself
   runs as (overriding the image's default unless `--user` overrides it
   back). One side effect: that UID has no `/etc/passwd` entry inside
-  the container, so `HOME` can't resolve normally - pinned to `/tmp`
+  the container, so `HOME` can't resolve normally - pinned to `/tmp/developer-home`
   in the Containerfile rather than left to whatever a shell falls back to (which turned out
   to be the project bind mount itself, landing a stray `.bash_history`
   inside it).
@@ -156,7 +157,7 @@ a date and a message):
   build after it says `vX.Y.Z-dev-N-g...`: "in the middle of the work towards
   X.Y.Z". When that work is finished and trusted, it gets the plain `vX.Y.Z`.
 
-The number is 0.x while the project is unpublished: anything may change from
-one version to the next. Tags live in the repository, not in patches, so they
-are made there (`git tag -a v0.1.0 -m "..." <commit>`), and a tag is only on
-a remote after `git push --tags`.
+Version 0.x: anything may change from one version to the next. Tags live in the
+repository, not in patches, so they are made there
+(`git tag -a v0.1.0 -m "..." <commit>`), and a tag is only on a remote after
+`git push --tags`.

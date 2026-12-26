@@ -49,10 +49,11 @@ language server binary from `PATH` (with `~/.config/ilmek/shims` first via
 - **Editors that speak LSP directly over `PATH`** (Helix, Emacs `eglot`,
   Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer, Zed
   with system binaries): work out of the box with `ilmek run <editor>`.
-- **Editors without a built-in generic LSP client** (such as VS Code): use a
-  minimal generic stdio LSP client pointed at the shims. Full language
-  extensions that bundle their own LSP or hardcode build/test/DAP buttons are
-  unsupported and may fail on OS or container mismatches.
+- **Editors without a built-in generic LSP client** (such as VS Code): use the
+  minimal `ilmek-vscode` companion (or another generic stdio LSP client pointed
+  at the shims). Full language extensions that bundle their own LSP or hardcode
+  build/test/DAP buttons are unsupported and may fail on OS or container
+  mismatches.
 
 See `ilmek help editors` for reference configs (Helix, Zed, VS Code, Neovim,
 Emacs, Kate) and why ilmek favors generic LSP clients plus terminal task
@@ -104,5 +105,5 @@ Run `ilmek help <topic>` to read any guide offline (set `ILMEK_PAGER` or
 | `paths` | Bidirectional `file://` URI translation and `initialize` rewriting |
 | `agent` | The embedded in-container agent and out-of-project file cache |
 | `shutdown` | Process lifecycle, grace periods, and clean teardown |
-| `debugging` | `ILMEK_DEBUG` trace output and inspecting live sessions |
-| `limits` | Scope boundaries, size/time limits, and what ilmek intentionally does not do |
+| `debugging` | `ilmek doctor`, `ILMEK_DEBUG` trace output, and inspecting live sessions |
+| `limits` | Scope boundaries and what ilmek intentionally does not do |

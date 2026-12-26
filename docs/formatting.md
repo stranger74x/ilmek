@@ -113,7 +113,9 @@ If `languages.toml` already has a `[[language]]` entry for go, change that one
 instead of adding a second. A `formatter = ...` line for the language must go:
 Helix uses it instead of any language server. For Zed setup (via the minimal
 `ilmek-zed` extension), see
-[Formatting in Zed](editors.md#formatting-in-zed-ilmek-format-lsp).
+[Formatting in Zed](editors.md#formatting-in-zed-ilmek-format-lsp); for VS Code
+(`ilmek-vscode` attaches `ilmek format-lsp` automatically), see
+[VS Code](editors.md#vs-code).
 
 How it runs: the first format in a container puts a small helper in it (the
 same binary as [the agent](agent.md)) and starts it, not before. Later formats cost
@@ -131,5 +133,5 @@ project, or the container is not running. With `ILMEK_DEBUG=1` the Helix
 log (`:log-open`, then search for `format-lsp`) shows how long each format
 took.
 
-Limits: one project per editor session, as for shims; and one run of the
+Limits: one project per server process, as for shims; and one run of the
 formatter per request, so a very slow formatter holds up only its own file.

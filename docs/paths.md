@@ -60,7 +60,7 @@ check) - if a file inside the container changes mid-session (e.g. a
 dependency upgrade), the cached copy can go stale. Kept intentionally
 simple given the files involved are small (headers/source text) and this
 is a rare edge case within a single dev session - `ilmek clean`
-handles it manually (see below).
+handles it manually (see [Cache cleanup](agent.md#cache-cleanup)).
 
 Outgoing (editor→LSP): a path rooted at R (something the editor was
 previously handed from the cache) is stripped back to its container-native
@@ -119,6 +119,5 @@ doesn't exist in the container's PID namespace, the check always fails
 and the server silently exits within seconds, mistaking itself for
 orphaned. `null` disables that check entirely (the shim already owns the
 process's lifecycle), and only needs doing once per session - see
-`internal/rewrite`'s `StripProcessID` and the flag guarding it in `Body`
-(a plain package variable, on purpose: every session is its own OS process,
-see [Limits](limits.md), so there is no other session to share it with).
+`internal/rewrite`'s `StripProcessID` and the per-session guard in
+`Rewriter.Body`.
