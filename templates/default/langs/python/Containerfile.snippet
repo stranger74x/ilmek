@@ -4,9 +4,9 @@
 #   uv tool install pyrefly   # Meta's fast Rust type checker / LSP (binary: pyrefly)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 ENV UV_TOOL_BIN_DIR=/usr/local/bin \
-    UV_TOOL_DIR=/opt/uv/tools \
-    UV_PYTHON_PREFERENCE=only-system
+    UV_TOOL_DIR=/opt/uv/tools
 RUN set -eu; \
+    export UV_PYTHON_PREFERENCE=only-system; \
     uv tool install basedpyright; \
     uv tool install ruff; \
     uv cache clean

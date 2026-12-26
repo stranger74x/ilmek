@@ -93,6 +93,7 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 	}
 	errHead := &stderrHead{max: proto.StderrKept}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return proto.StatusErr, 0, nil, errPayload(err)
 	}
@@ -115,10 +116,11 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 
 	// Killing the group is only allowed while the command has not been
 	// reaped: after that its id could belong to anything else. All reason
-	// flags (timedOut, stopped) and reaped are guarded by mu so a late timer
-	// or cancel can never overwrite a clean exit.
+	// flags (timedOut, stopped) and exited/reaped are guarded by mu so a late
+	// timer or cancel can never overwrite a clean exit.
 	var (
 		mu       sync.Mutex
+		exited   bool
 		reaped   bool
 		timedOut bool
 		stopped  bool
@@ -136,7 +138,7 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 	}
 	timer := time.AfterFunc(spec.Timeout, func() {
 		mu.Lock()
-		if !reaped {
+		if !exited && !reaped {
 			timedOut = true
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		}
@@ -147,7 +149,7 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 		select {
 		case <-ctx.Done():
 			mu.Lock()
-			if !reaped {
+			if !exited && !reaped {
 				stopped = true
 				_ = syscall.Kill(-pgid, syscall.SIGKILL)
 			}
@@ -158,38 +160,64 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 
 	// Wait for the lead process to exit WITHOUT reaping it (WNOWAIT), so its
 	// PID/PGID remains pinned by the zombie while we check for lingering output
-	// holders and kill any surviving grandchildren in -pgid.
-	_ = waitExitedNoReap(pgid)
-	timer.Stop()
-	close(finished)
+	// holders and kill any surviving grandchildren in -pgid. If waitid(2) is
+	// disallowed by a restricted seccomp profile (ENOSYS/EPERM), fall back to
+	// cmd.Wait() directly.
+	var heldOutput bool
+	if waitErr := waitExitedNoReap(pgid); waitErr == nil {
+		mu.Lock()
+		exited = true
+		mu.Unlock()
+		timer.Stop()
+		close(finished)
 
-	heldOutput := false
-	select {
-	case <-ioDone:
-	case <-time.After(time.Second):
-		heldOutput = true
-	}
-
-	// Whatever else the command started in its group dies with it, strictly
-	// BEFORE cmd.Wait() reaps pgid.
-	mu.Lock()
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	reaped = true
-	wasTimedOut := timedOut
-	wasStopped := stopped
-	mu.Unlock()
-
-	// Ensure pipes close and copy goroutines finish before cmd.Wait() closes them.
-	if heldOutput {
 		select {
 		case <-ioDone:
 		case <-time.After(time.Second):
+			heldOutput = true
+		}
+
+		// Whatever else the command started in its group dies with it, strictly
+		// BEFORE cmd.Wait() reaps pgid.
+		mu.Lock()
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		reaped = true
+		mu.Unlock()
+
+		// Ensure pipes close and copy goroutines finish before cmd.Wait() closes them.
+		if heldOutput {
+			select {
+			case <-ioDone:
+			case <-time.After(time.Second):
+				_ = stdoutPipe.Close()
+				_ = stderrPipe.Close()
+				<-ioDone
+			}
+		}
+		err = cmd.Wait()
+	} else {
+		// Fallback when waitid(2) is unavailable: wait for pipes and reap via cmd.Wait.
+		select {
+		case <-ioDone:
+		case <-time.After(spec.Timeout + time.Second):
+			heldOutput = true
 			_ = stdoutPipe.Close()
 			_ = stderrPipe.Close()
 			<-ioDone
 		}
+		err = cmd.Wait()
+		mu.Lock()
+		exited = true
+		reaped = true
+		mu.Unlock()
+		timer.Stop()
+		close(finished)
 	}
-	err = cmd.Wait()
+
+	mu.Lock()
+	wasTimedOut := timedOut
+	wasStopped := stopped
+	mu.Unlock()
 
 	switch {
 	case wasTimedOut:
@@ -198,7 +226,7 @@ func runPlainExec(ctx context.Context, spec proto.RunSpec, captureStdout bool) (
 		return proto.StatusErr, 0, nil, []byte("cancelled")
 	case out != nil && out.overflowed():
 		return proto.StatusErr, 0, nil, []byte(fmt.Sprintf("%s printed more than %d bytes", spec.Argv[0], maxStdout))
-	case heldOutput:
+	case heldOutput || errors.Is(err, exec.ErrWaitDelay):
 		return proto.StatusErr, 0, nil, []byte(spec.Argv[0] + " left a process running that kept its output open")
 	}
 	state := cmd.ProcessState
@@ -237,13 +265,13 @@ func waitExitedNoReap(pid int) error {
 		wExited = 0x00000004
 		wNoWait = 0x01000000
 	)
-	var siginfo [128]byte
+	var siginfo [16]uint64
 	for {
 		_, _, errno := syscall.Syscall6(
 			syscall.SYS_WAITID,
 			pPID,
 			uintptr(pid),
-			uintptr(unsafe.Pointer(&siginfo[0])), //nolint:gosec // G103: Linux waitid(2) siginfo buffer
+			uintptr(unsafe.Pointer(&siginfo[0])), //nolint:gosec // G103: Linux waitid(2) 8-byte aligned siginfo_t buffer
 			wExited|wNoWait,
 			0,
 			0,

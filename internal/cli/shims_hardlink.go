@@ -98,17 +98,28 @@ func ensureHardlinkShimNoSweep(shimsDir, target, fileName string, linkFn func(ol
 	return true, true, nil
 }
 
-// sweepAllOldShims removes retired *.old / *.old.<ns> leftovers across shimsDir
-// in a single ReadDir pass (O(N) per sync instead of O(N^2)).
-func sweepAllOldShims(shimsDir string) {
+// sweepManagedOldShims removes retired <name>.exe.old / <name>.exe.old.<ns>
+// leftovers for managed shims in a single ReadDir pass (O(N) per sync), without
+// touching unrelated user files in shimsDir.
+func sweepManagedOldShims(shimsDir string, names []string) {
+	if len(names) == 0 {
+		return
+	}
 	entries, err := os.ReadDir(shimsDir)
 	if err != nil {
 		return
 	}
+	prefixes := make([]string, len(names))
+	for i, name := range names {
+		prefixes[i] = name + ".exe.old"
+	}
 	for _, e := range entries {
-		name := e.Name()
-		if strings.HasSuffix(name, ".old") || strings.Contains(name, ".old.") {
-			_ = os.Remove(filepath.Join(shimsDir, name))
+		en := e.Name()
+		for _, prefix := range prefixes {
+			if en == prefix || strings.HasPrefix(en, prefix+".") {
+				_ = os.Remove(filepath.Join(shimsDir, en))
+				break
+			}
 		}
 	}
 }

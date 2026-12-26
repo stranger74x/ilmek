@@ -6,6 +6,10 @@ import "os"
 
 func shimFileName(name string) string { return name + ".exe" }
 
+func prepareShimsSync(shimsDir string, names []string) {
+	sweepManagedOldShims(shimsDir, names)
+}
+
 // ensureShim creates or updates a hardlink shim shimsDir/<name>.exe pointing
 // to target, falling back to a copy with a warning note if hardlinking fails
 // (for example across volumes or on FAT/exFAT).

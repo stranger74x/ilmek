@@ -13,6 +13,8 @@ import (
 
 func shimFileName(name string) string { return name }
 
+func prepareShimsSync(_ string, _ []string) {}
+
 // ensureShim makes shimsDir/name a symlink to target, and reports whether
 // it had to create or fix it. Updating an existing symlink uses a temporary
 // symlink + rename so there is never a window where the shim disappears.

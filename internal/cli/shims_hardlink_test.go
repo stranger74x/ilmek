@@ -135,3 +135,33 @@ func TestEnsureHardlinkShimLeavesDirectoryAlone(t *testing.T) {
 		t.Errorf("directory at shim path was modified: %v, %v", info, err)
 	}
 }
+
+func TestSweepManagedOldShimsOnlyRemovesManagedFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{
+		"gopls.exe",
+		"gopls.exe.old",
+		"gopls.exe.old.12345",
+		"clangd.exe.old",
+		"unrelated.old",
+		"notes.exe.old",
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sweepManagedOldShims(dir, []string{"gopls"})
+
+	for _, gone := range []string{"gopls.exe.old", "gopls.exe.old.12345"} {
+		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s should have been swept, stat err = %v", gone, err)
+		}
+	}
+	for _, kept := range []string{"gopls.exe", "clangd.exe.old", "unrelated.old", "notes.exe.old"} {
+		if _, err := os.Stat(filepath.Join(dir, kept)); err != nil {
+			t.Errorf("%s should have been preserved, stat err = %v", kept, err)
+		}
+	}
+}

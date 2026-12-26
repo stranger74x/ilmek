@@ -276,6 +276,8 @@ func cmdDoctor(args []string) error {
 			present map[string]bool
 			binErr  error
 		}
+		ctrCtx, cancelCtr := context.WithTimeout(context.Background(), doctorProbeTimeout)
+		defer cancelCtr()
 		results := make([]containerCheck, len(containers))
 		var ctrWG sync.WaitGroup
 		for i, c := range containers {
@@ -289,9 +291,9 @@ func cmdDoctor(args []string) error {
 			go func(idx int) {
 				defer ctrWG.Done()
 				rc := &results[idx]
-				rc.pid, rc.pidErr = engine.PIDContext(probeCtx, rc.name)
+				rc.pid, rc.pidErr = engine.PIDContext(ctrCtx, rc.name)
 				if rc.pidErr == nil {
-					rc.present, rc.binErr = engine.HasBinariesContext(probeCtx, rc.name, rc.bins)
+					rc.present, rc.binErr = engine.HasBinariesContext(ctrCtx, rc.name, rc.bins)
 				}
 			}(i)
 		}

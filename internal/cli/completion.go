@@ -82,7 +82,7 @@ const bashCompletionScript = `# bash completion for ilmek
 # Or eval: source <(ilmek completion bash)
 
 _ilmek_completions() {
-    local cur prev cmd i tmpl has_scope_flag
+    local cur prev cmd i tmpl has_scope_flag eq_prefix=""
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     # Default bash COMP_WORDBREAKS splits "--flag=val" into "--flag", "=", "val".
@@ -91,6 +91,7 @@ _ilmek_completions() {
     elif [[ "${cur}" == "=" && ${COMP_CWORD} -ge 1 ]]; then
         prev="${COMP_WORDS[COMP_CWORD-1]}"
         cur=""
+        eq_prefix="="
     fi
 
     local cmds="setup init sync up down status doctor run clean version format-lsp completion help"
@@ -106,11 +107,11 @@ _ilmek_completions() {
         setup)
             case "${prev}" in
                 --engine)
-                    COMPREPLY=( $(compgen -W "podman docker" -- "${cur}") )
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -W "podman docker" -- "${cur}") )
                     return 0
                     ;;
                 --to)
-                    COMPREPLY=( $(compgen -d -- "${cur}") )
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -d -- "${cur}") )
                     return 0
                     ;;
                 --tool)
@@ -134,11 +135,11 @@ _ilmek_completions() {
         init)
             case "${prev}" in
                 -t|--template)
-                    COMPREPLY=( $(compgen -W "$(ilmek __complete templates 2>/dev/null)" -- "${cur}") )
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -W "$(ilmek __complete templates 2>/dev/null)" -- "${cur}") )
                     return 0
                     ;;
                 --project|--to)
-                    COMPREPLY=( $(compgen -d -- "${cur}") )
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -d -- "${cur}") )
                     return 0
                     ;;
                 --tool)
@@ -152,8 +153,10 @@ _ilmek_completions() {
             tmpl=""
             for ((i=2; i < COMP_CWORD; i++)); do
                 if [[ "${COMP_WORDS[i]}" == "-t" || "${COMP_WORDS[i]}" == "--template" ]]; then
-                    if [[ "${COMP_WORDS[i+1]}" == "=" ]] && (( i + 2 < COMP_CWORD )); then
-                        tmpl="${COMP_WORDS[i+2]}"
+                    if [[ "${COMP_WORDS[i+1]}" == "=" ]]; then
+                        if (( i + 2 < COMP_CWORD )); then
+                            tmpl="${COMP_WORDS[i+2]}"
+                        fi
                     elif (( i + 1 < COMP_CWORD )); then
                         tmpl="${COMP_WORDS[i+1]}"
                     fi
@@ -167,14 +170,14 @@ _ilmek_completions() {
             ;;
         sync|up|down|doctor)
             if [[ "${prev}" == "--project" ]]; then
-                COMPREPLY=( $(compgen -d -- "${cur}") )
+                COMPREPLY=( $(compgen -P "${eq_prefix}" -d -- "${cur}") )
             elif [[ "${cur}" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--project" -- "${cur}") )
             fi
             ;;
         status)
             if [[ "${prev}" == "--project" ]]; then
-                COMPREPLY=( $(compgen -d -- "${cur}") )
+                COMPREPLY=( $(compgen -P "${eq_prefix}" -d -- "${cur}") )
             elif [[ "${cur}" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--project -a --all --json" -- "${cur}") )
             fi

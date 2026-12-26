@@ -531,7 +531,7 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	sweepAllOldShims(shimsDir)
+	prepareShimsSync(shimsDir, names)
 	// A file of yours where a shim should go is left alone, and does not stop
 	// the others: a sync that quit at the first one would leave every later
 	// program without a shim, and say nothing about them.
