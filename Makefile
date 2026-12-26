@@ -118,7 +118,7 @@ require-dev-container:
 # and the image that loses the tag is removed by id (a prune would take other
 # untagged images too).
 dev-build: ## build the dev image if dev/Containerfile changed
-	@want=$$(sha256sum dev/Containerfile | cut -c1-16); \
+	@want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
 	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "ilmek.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date ($$want)"; exit 0; fi; \
 	echo "building $(DEV_IMAGE) ($$want): a few minutes if the tools changed"; \

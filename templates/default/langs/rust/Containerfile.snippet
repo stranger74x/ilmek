@@ -4,7 +4,7 @@ COPY --from=docker.io/library/rust:trixie /usr/local/rustup /usr/local/rustup
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH="/usr/local/cargo/bin:${PATH}"
-RUN rustup component add rust-analyzer rustfmt clippy
+RUN rustup component add rust-analyzer rustfmt clippy rust-src
 # Point runtime CARGO_HOME at the writable cache volume while keeping
 # toolchain binaries in read-only /usr/local/cargo/bin on PATH.
 ENV CARGO_HOME=/cache/cargo

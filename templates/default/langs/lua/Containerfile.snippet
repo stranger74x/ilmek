@@ -5,8 +5,15 @@ RUN set -eu; \
       aarch64) arch=arm64 ;; \
       *) echo "lua-language-server: unsupported arch $(uname -m)" >&2; exit 1 ;; \
     esac; \
-    url="$(curl -sSfL https://api.github.com/repos/LuaLS/lua-language-server/releases/latest \
-      | jq -r --arg a "linux-${arch}.tar.gz" 'first(.assets[] | select(.name | endswith($a)) | .browser_download_url)')"; \
+    release="$(curl -sSfL https://api.github.com/repos/LuaLS/lua-language-server/releases/latest)"; \
+    url="$(printf '%s' "$release" | jq -r --arg a "linux-${arch}.tar.gz" 'first(.assets[] | select(.name | endswith($a)) | .browser_download_url)')"; \
+    test -n "$url" && test "$url" != "null"; \
     mkdir -p /opt/lua-language-server; \
     curl -sSfL "$url" | tar -xz -C /opt/lua-language-server; \
-    ln -sf /opt/lua-language-server/bin/lua-language-server /usr/local/bin/lua-language-server
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'exec /opt/lua-language-server/bin/lua-language-server \' \
+      '  --logpath="${XDG_CACHE_HOME:-/tmp}/lua-language-server/log" \' \
+      '  --metapath="${XDG_CACHE_HOME:-/tmp}/lua-language-server/meta" "$@"' \
+      > /usr/local/bin/lua-language-server; \
+    chmod 0755 /usr/local/bin/lua-language-server

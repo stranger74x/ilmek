@@ -14,15 +14,16 @@
 
 FROM docker.io/library/node:lts-slim
 
-COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/shellcheck
-# npm's @taplo/cli omits the LSP feature; copy the full multi-arch binary instead.
-COPY --from=docker.io/tamasfe/taplo:full /usr/bin/taplo /usr/local/bin/taplo
-
 RUN npm install -g \
     yaml-language-server \
     bash-language-server \
     vscode-langservers-extracted \
-    && npm cache clean --force
+    && npm cache clean --force \
+    && rm -rf /root/.npm
+
+COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/shellcheck
+# npm's @taplo/cli omits the LSP feature; copy the full multi-arch binary instead.
+COPY --from=docker.io/tamasfe/taplo:full /usr/bin/taplo /usr/local/bin/taplo
 
 ENV HOME=/tmp
 CMD ["sleep", "infinity"]

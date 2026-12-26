@@ -1,2 +1,4 @@
 # --- Ruby
-RUN gem install --no-document ruby-lsp
+RUN gem install --no-document ruby-lsp && rm -rf /var/lib/gems/*/cache
+ENV BUNDLE_PATH=/cache/bundle \
+    BUNDLE_USER_CACHE=/cache/bundle-cache

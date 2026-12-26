@@ -16,7 +16,8 @@ EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
 COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$(DEV_DIR) DEV_UID=$$(id -u) DEV_GID=$$(id -g) \
                  $(COMPOSE_CMD) $(COMPOSE_FILES)
 
-.PHONY: dev-build dev-up dev-down dev-shell dev-rebuild require-dev-container
+.DEFAULT_GOAL := help
+.PHONY: help dev-build dev-up dev-down dev-shell dev-rebuild require-dev-container
 
 # rebuilds only when dev/Containerfile changed (its hash is kept as an image label),
 # shows the build output only on failure, removes the replaced image by id.
@@ -42,10 +43,15 @@ dev-down: ## stop and remove the dev container
 dev-shell: require-dev-container ## open a shell in the dev container
 	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
 
-dev-rebuild: dev-down dev-up ## recreate the container from a freshly built image
+dev-rebuild: ## recreate the container from a freshly built image
+	@$(MAKE) --no-print-directory dev-down
+	@$(MAKE) --no-print-directory dev-up
 
 require-dev-container:
 	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+
+help: ## show this list
+	@awk -F':.*## ' '/^[a-z-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # your commands run on the host and reach the container through $(EXEC):
 # build: require-dev-container ## build the project

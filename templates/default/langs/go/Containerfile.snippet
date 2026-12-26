@@ -1,6 +1,5 @@
 # --- Go
 COPY --from=docker.io/library/golang:trixie /usr/local/go /usr/local/go
-COPY --from=docker.io/golangci/golangci-lint:latest /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 ENV PATH="/usr/local/go/bin:${PATH}"
 RUN set -eu; \
     export GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod; \
@@ -8,6 +7,7 @@ RUN set -eu; \
     go install golang.org/x/tools/cmd/goimports@latest; \
     go install github.com/nametake/golangci-lint-langserver@latest; \
     rm -rf /tmp/gopath /tmp/gocache /tmp/gomod
+COPY --from=docker.io/golangci/golangci-lint:latest /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 ENV GOPATH=/cache/go \
     GOMODCACHE=/cache/go/mod \
     GOCACHE=/cache/go/build
