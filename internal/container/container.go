@@ -5,6 +5,7 @@ package container
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -56,22 +58,50 @@ func New(bin string) Engine {
 // from the host PID namespace. Used only to check whether a container is
 // running (see IsRunning) and for `ilmek status`.
 func (e Engine) PID(containerName string) (int, error) {
-	out, err := exec.Command(e.Bin, "inspect", "--format", "{{.State.Pid}}", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
+	return e.PIDContext(context.Background(), containerName)
+}
+
+// PIDContext is PID bounded by ctx.
+func (e Engine) PIDContext(ctx context.Context, containerName string) (int, error) {
+	out, err := exec.CommandContext(ctx, e.Bin, "inspect", "--format", "{{.State.Status}} {{.State.Pid}}", "--type", "container", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return 0, m
 		}
 		return 0, fmt.Errorf("%s inspect %s: %w", e.Bin, containerName, wrapStderr(err))
 	}
-	s := strings.TrimSpace(string(out))
-	var pid int
-	if _, err := fmt.Sscanf(s, "%d", &pid); err != nil {
-		return 0, fmt.Errorf("unexpected PID output %q for container %s", s, containerName)
+	return parseInspectPID(containerName, string(out))
+}
+
+func parseInspectPID(containerName, raw string) (int, error) {
+	fields := strings.Fields(raw)
+	switch len(fields) {
+	case 2:
+		status, pidStr := fields[0], fields[1]
+		pid, err := strconv.Atoi(pidStr)
+		if err != nil {
+			return 0, fmt.Errorf("unexpected PID output %q for container %s", strings.TrimSpace(raw), containerName)
+		}
+		if status != "running" {
+			return 0, fmt.Errorf("container %s is not running (status %s, PID %d)", containerName, status, pid)
+		}
+		if pid <= 0 {
+			return 0, fmt.Errorf("container %s is not running (PID %d)", containerName, pid)
+		}
+		return pid, nil
+	case 1:
+		// Legacy / simple-fake single-number output.
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return 0, fmt.Errorf("unexpected PID output %q for container %s", strings.TrimSpace(raw), containerName)
+		}
+		if pid <= 0 {
+			return 0, fmt.Errorf("container %s is not running (PID %d)", containerName, pid)
+		}
+		return pid, nil
+	default:
+		return 0, fmt.Errorf("unexpected PID output %q for container %s", strings.TrimSpace(raw), containerName)
 	}
-	if pid <= 0 {
-		return 0, fmt.Errorf("container %s is not running (PID %d)", containerName, pid)
-	}
-	return pid, nil
 }
 
 // IsRunning reports whether containerName currently exists and is running.
@@ -82,7 +112,12 @@ func (e Engine) IsRunning(containerName string) bool {
 
 // Version returns the first line of `<engine> --version`.
 func (e Engine) Version() (string, error) {
-	out, err := exec.Command(e.Bin, "--version").Output() //nolint:gosec // G204: running the user's own container engine
+	return e.VersionContext(context.Background())
+}
+
+// VersionContext is Version bounded by ctx.
+func (e Engine) VersionContext(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, e.Bin, "--version").Output() //nolint:gosec // G204: running the user's own container engine
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return "", m
@@ -100,13 +135,19 @@ func (e Engine) Version() (string, error) {
 
 // ComposeVersion returns the first line of `<compose> version`.
 func (e Engine) ComposeVersion() (string, error) {
-	argv := append(e.composeBin(), "version")
-	out, err := exec.Command(argv[0], argv[1:]...).Output() //nolint:gosec // G204: running the user's own compose tool
+	return e.ComposeVersionContext(context.Background())
+}
+
+// ComposeVersionContext is ComposeVersion bounded by ctx.
+func (e Engine) ComposeVersionContext(ctx context.Context) (string, error) {
+	base := e.composeBin()
+	argv := append(append([]string(nil), base...), "version")
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // G204: running the user's own compose tool
 	if err != nil {
 		if m := e.missingBin(argv[0], err); errors.Is(m, ErrEngineMissing) {
 			return "", m
 		}
-		return "", fmt.Errorf("%s version: %w", strings.Join(e.composeBin(), " "), wrapStderr(err))
+		return "", fmt.Errorf("%s version: %w", strings.Join(base, " "), wrapStderr(err))
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
@@ -119,8 +160,13 @@ func (e Engine) ComposeVersion() (string, error) {
 
 // ImageLabel returns the value of labelKey on local image, or "" if absent.
 func (e Engine) ImageLabel(image, labelKey string) (string, error) {
-	labelFmt := fmt.Sprintf("{{index .Config.Labels %q}}", labelKey)
-	out, err := exec.Command(e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204
+	return e.ImageLabelContext(context.Background(), image, labelKey)
+}
+
+// ImageLabelContext is ImageLabel bounded by ctx.
+func (e Engine) ImageLabelContext(ctx context.Context, image, labelKey string) (string, error) {
+	labelFmt := fmt.Sprintf("{{if .Config}}{{with .Config.Labels}}{{index . %q}}{{end}}{{end}}", labelKey)
+	out, err := exec.CommandContext(ctx, e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return "", m
@@ -137,17 +183,26 @@ func (e Engine) ImageLabel(image, labelKey string) (string, error) {
 // HasBinaries checks which of bins are executable on PATH inside a running
 // container in a single exec call.
 func (e Engine) HasBinaries(containerName string, bins []string) (map[string]bool, error) {
+	return e.HasBinariesContext(context.Background(), containerName, bins)
+}
+
+// HasBinariesContext is HasBinaries bounded by ctx.
+func (e Engine) HasBinariesContext(ctx context.Context, containerName string, bins []string) (map[string]bool, error) {
 	found := make(map[string]bool, len(bins))
 	if len(bins) == 0 {
 		return found, nil
 	}
+	// Use `if` so a missing final binary never makes the for-loop exit non-zero,
+	// pass `--` so leading dashes aren't parsed as options, and require a slash
+	// in `command -v` output so shell builtins (echo, test, kill) don't count as
+	// executables on PATH.
 	argv := []string{
 		"exec", containerName, "sh", "-c",
-		`for b in "$@"; do command -v "$b" >/dev/null 2>&1 && printf '%s\n' "$b"; done`,
+		`for b in "$@"; do if p=$(command -v -- "$b" 2>/dev/null); then case "$p" in */*) printf '%s\n' "$b" ;; esac; fi; done`,
 		"_",
 	}
 	argv = append(argv, bins...)
-	out, err := exec.Command(e.Bin, argv...).Output() //nolint:gosec // G204: bins passed as positional args, not interpolated
+	out, err := exec.CommandContext(ctx, e.Bin, argv...).Output() //nolint:gosec // G204: bins passed as positional args, not interpolated
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return nil, m
@@ -280,7 +335,9 @@ func (e Engine) compose(composeFiles []string, containerName, projectRoot string
 func wrapStderr(err error) error {
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(ee.Stderr)) // %w: callers can still ask for the exit code
+		if msg := bytes.TrimSpace(ee.Stderr); len(msg) > 0 {
+			return fmt.Errorf("%w: %s", err, msg) // %w: callers can still ask for the exit code
+		}
 	}
 	return err
 }

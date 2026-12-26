@@ -290,12 +290,12 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 		cache.AgentOnDemand()
 		defer cache.Close()
 	}
-	s := newSession(binaryName, cmd.Process, shutdownGrace)
+	s := newSession(binaryName, cmd.Process, shutdownGrace, toTool)
 	ignoreBrokenPipe()
 	pumpLSP(s, stdin, toTool, fromTool, mapper)
 	// Wait first, then finish: a pump can end while the server is still
 	// alive (the editor's pipe broke), and the countdown it armed is what
-	// bounds this Wait. finish then waits for an escalation still running.
+	// bounds this Wait. finish then marks exited and waits for any escalation.
 	waitErr := cmd.Wait()
 	s.finish()
 	return tracedExit(binaryName, engine.Bin, waitErr)
@@ -315,7 +315,7 @@ func startsLikeLSP(r *bufio.Reader) bool {
 // starts, and the server's output ends when it exits (or is killed).
 func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Reader, mapper pathmap.Mapper) {
 	go func() { // editor -> server: host paths become container paths
-		defer toTool.Close()
+		defer s.closeToolStdin()
 		defer s.arm()
 		defer trace.Logf("the editor's side ended")
 		framing.Pump(in, toTool,
@@ -332,14 +332,13 @@ func pumpLSP(s *session, in *bufio.Reader, toTool io.WriteCloser, fromTool io.Re
 	// nothing can interrupt (closing it does not free a Read on the plain
 	// pipe an editor hands a child) and which stays open as long as the
 	// editor does.
-	defer s.arm() // server gone or editor unreachable: start the countdown
+	defer s.arm()            // server gone or editor unreachable: start the countdown
+	defer s.closeToolStdin() // let a still-alive server see stdin EOF immediately instead of waiting shutdownGrace
 	defer trace.Logf("the server's output ended")
 	framing.Pump(bufio.NewReader(fromTool), os.Stdout,
 		func(body []byte) []byte { return rewrite.Body(body, mapper, rewrite.ToHost) },
 		func(err error) {
-			if !errors.Is(err, io.EOF) {
-				fmt.Fprintf(os.Stderr, "ilmek: lsp->editor: %v\n", err)
-			}
+			fmt.Fprintf(os.Stderr, "ilmek: lsp->editor: %v\n", err)
 		})
 }
 
@@ -377,20 +376,24 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 // signal also closes our stdin: it frees a Read where Go can, which is not
 // the case for the plain pipe of an editor.)
 type session struct {
-	name  string // the tool's name, for messages
-	proc  *os.Process
-	grace time.Duration
+	name   string // the tool's name, for messages
+	proc   *os.Process
+	grace  time.Duration
+	toTool io.Closer
 
-	armed   chan struct{}
-	armOnce sync.Once
-	done    chan struct{}
-	sigCh   chan os.Signal
-	wg      sync.WaitGroup // the watching goroutines
+	mu            sync.Mutex // guards exited against escalate() signaling after finish()
+	exited        bool
+	closeToolOnce sync.Once
+	armed         chan struct{}
+	armOnce       sync.Once
+	done          chan struct{}
+	sigCh         chan os.Signal
+	wg            sync.WaitGroup // the watching goroutines
 }
 
-func newSession(name string, proc *os.Process, grace time.Duration) *session {
+func newSession(name string, proc *os.Process, grace time.Duration, toTool io.Closer) *session {
 	s := &session{
-		name: name, proc: proc, grace: grace,
+		name: name, proc: proc, grace: grace, toTool: toTool,
 		armed: make(chan struct{}),
 		done:  make(chan struct{}),
 		sigCh: make(chan os.Signal, 1),
@@ -401,6 +404,7 @@ func newSession(name string, proc *os.Process, grace time.Duration) *session {
 		defer s.wg.Done()
 		select {
 		case <-s.sigCh:
+			s.closeToolStdin()
 			_ = os.Stdin.Close()
 			s.arm()
 		case <-s.done:
@@ -413,8 +417,10 @@ func newSession(name string, proc *os.Process, grace time.Duration) *session {
 		case <-s.done:
 			return
 		}
+		timer := time.NewTimer(s.grace)
+		defer timer.Stop()
 		select {
-		case <-time.After(s.grace):
+		case <-timer.C:
 		case <-s.done:
 			return
 		}
@@ -423,24 +429,46 @@ func newSession(name string, proc *os.Process, grace time.Duration) *session {
 	return s
 }
 
+func (s *session) closeToolStdin() {
+	if s.toTool != nil {
+		s.closeToolOnce.Do(func() { _ = s.toTool.Close() })
+	}
+}
+
 // arm starts the countdown to ending the process.
 func (s *session) arm() { s.armOnce.Do(func() { close(s.armed) }) }
 
 // finish says the process is done (or done for): the watching stops, and
 // finish returns once any escalation in progress has completed.
 func (s *session) finish() {
+	s.mu.Lock()
+	s.exited = true
+	s.mu.Unlock()
 	close(s.done)
 	signal.Stop(s.sigCh)
 	s.wg.Wait()
 }
 
 func (s *session) escalate() {
+	s.mu.Lock()
+	if s.exited {
+		s.mu.Unlock()
+		return
+	}
 	fmt.Fprintf(os.Stderr, "ilmek: %s did not exit within grace period, terminating\n", s.name)
 	terminateChild(s.proc)
+	s.mu.Unlock()
+
+	timer := time.NewTimer(killGrace)
+	defer timer.Stop()
 	select {
 	case <-s.done:
 		return
-	case <-time.After(killGrace):
+	case <-timer.C:
 	}
-	killChild(s.proc)
+	s.mu.Lock()
+	if !s.exited {
+		killChild(s.proc)
+	}
+	s.mu.Unlock()
 }

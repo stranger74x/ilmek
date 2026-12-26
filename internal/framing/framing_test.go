@@ -223,6 +223,17 @@ func FuzzReadMessage(f *testing.F) {
 	})
 }
 
+func TestReadHeaderLineOverLimitWithLargeBufioReader(t *testing.T) {
+	// A bufio.Reader larger than maxHeaderLine (8 KiB) must return an error,
+	// never panic in make([]byte, len, cap), when a line exceeds maxHeaderLine.
+	huge := bytes.Repeat([]byte("X"), maxHeaderLine+512)
+	huge = append(huge, '\n')
+	br := bufio.NewReaderSize(bytes.NewReader(huge), 64<<10)
+	if _, err := ReadMessage(br); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("got err = %v, want header line over limit error", err)
+	}
+}
+
 func BenchmarkReadMessage(b *testing.B) {
 	body := bytes.Repeat([]byte("a"), 64<<10)
 	var wire bytes.Buffer

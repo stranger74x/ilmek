@@ -564,3 +564,45 @@ func TestLazyFormatBeforeInitialize(t *testing.T) {
 		t.Errorf("format: %+v", f)
 	}
 }
+
+// Closing and reopening a file with the same version while a format is in
+// flight must reject the stale edits instead of corrupting the new buffer.
+func TestDidCloseAndReopenSameVersionRejectsStaleEdits(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	s := startServer(t, testOptions(&fakeRunner{fn: func(ctx context.Context, r Request) (Result, error) {
+		select {
+		case <-started:
+		default:
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return Result{}, ctx.Err()
+			}
+		}
+		return upper(ctx, r)
+	}}))
+	s.open(mainGo, "old\n")
+	id := s.startFormat(mainGo)
+	<-started
+	s.notify("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": mainGo}})
+	s.open(mainGo, "reopened\n") // same version 1!
+	// didClose immediately cancels the doomed format, so wait(id) finishes right
+	// away with codeContentChanged without waiting for release.
+	r := s.wait(id)
+	close(release)
+	if r.Error == nil || r.Error.Code != codeContentChanged {
+		t.Fatalf("answer %+v, want content-changed", r)
+	}
+}
+
+func TestLoneCRInFormatterOutputIsRejected(t *testing.T) {
+	s := startServer(t, testOptions(&fakeRunner{fn: func(context.Context, Request) (Result, error) {
+		return Result{Stdout: []byte("a\rb\n")}, nil
+	}}))
+	s.open(mainGo, "a\nb\n")
+	r := s.wait(s.startFormat(mainGo))
+	if r.Error == nil || !strings.Contains(r.Error.Message, "carriage return") {
+		t.Fatalf("answer %+v, want carriage return error", r)
+	}
+}

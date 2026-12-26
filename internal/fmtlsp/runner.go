@@ -64,10 +64,16 @@ var agentBinary func(arch string) ([]byte, error)
 // on the first command, not now; a start that fails for a container that is
 // not running says so, with what to do.
 func NewAgentRunner(engine container.Engine, name string) (AgentRunner, func()) {
-	sup := agent.NewSupervisor(func() (*agent.Client, error) {
-		c, err := agent.Launcher{Engine: engine.Bin, Container: name, Binary: agentBinary}.Start()
+	binFn := agentBinary
+	sup := agent.NewSupervisorContext(func(ctx context.Context) (*agent.Client, error) {
+		c, err := agent.Launcher{Engine: engine.Bin, Container: name, Binary: binFn}.StartContext(ctx)
 		if err != nil {
-			_, pidErr := engine.PID(name)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			pidCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, pidErr := engine.PIDContext(pidCtx, name)
+			cancel()
 			switch {
 			case errors.Is(pidErr, container.ErrEngineMissing):
 				return nil, pidErr // the engine is the problem, not the container

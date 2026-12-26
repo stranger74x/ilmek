@@ -32,6 +32,10 @@ func TestPreserveCRLFKeepsDiffMinimal(t *testing.T) {
 	if already := preserveCRLF("a\r\nb\r\n", "a\r\nB\r\n"); already != "a\r\nB\r\n" {
 		t.Errorf("already-CRLF output was modified: %q", already)
 	}
+	// Mixed CRLF/LF formatter output on a pure-CRLF original normalizes only bare \n
+	if mixedOut := preserveCRLF("a\r\nb\r\nc\r\n", "a\r\nB\nc\r\n"); mixedOut != "a\r\nB\r\nc\r\n" {
+		t.Errorf("mixed formatter output = %q, want pure CRLF", mixedOut)
+	}
 }
 
 func TestWithinAndFileURIPathWindowsFlavor(t *testing.T) {

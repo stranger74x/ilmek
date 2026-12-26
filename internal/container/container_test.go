@@ -109,3 +109,52 @@ func TestComposeBinWhitespaceAndMissingCustomBinary(t *testing.T) {
 		t.Errorf("ComposeVersion with missing custom bin: %v", err)
 	}
 }
+
+func TestPIDStatusAndStrictParsing(t *testing.T) {
+	// Paused container has a live PID but is not running.
+	e := writeFakeEngine(t, "paused 4242")
+	if _, err := e.PID("mycontainer"); err == nil {
+		t.Error("expected error for paused container")
+	}
+	e = writeFakeEngine(t, "running 4242")
+	if pid, err := e.PID("mycontainer"); err != nil || pid != 4242 {
+		t.Errorf("running 4242: pid=%d, err=%v", pid, err)
+	}
+	e = writeFakeEngine(t, "42abc")
+	if _, err := e.PID("mycontainer"); err == nil {
+		t.Error("expected error for trailing garbage PID")
+	}
+}
+
+func TestHasBinariesHandlesMissingLastBinaryAndBuiltins(t *testing.T) {
+	dir := t.TempDir()
+	// Create a controlled PATH containing only one real executable.
+	pathDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(pathDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pathDir, "present-tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake engine that runs `sh -c <script> _ <bins...>` with PATH restricted to pathDir.
+	bin := filepath.Join(dir, "podman")
+	script := "#!/bin/sh\nshift 3\nPATH=\"" + pathDir + "\" exec /bin/sh \"$@\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := New(bin)
+	// Intentionally put a missing binary LAST, plus a POSIX builtin ("eval") and a leading-dash arg.
+	got, err := e.HasBinaries("ctr", []string{"present-tool", "eval", "-v", "zz-missing-last"})
+	if err != nil {
+		t.Fatalf("HasBinaries failed when last binary missing: %v", err)
+	}
+	if !got["present-tool"] {
+		t.Errorf("present-tool should be found: %v", got)
+	}
+	if got["eval"] {
+		t.Errorf("shell builtin eval must not count as executable on PATH: %v", got)
+	}
+	if got["zz-missing-last"] {
+		t.Errorf("missing binary should not be found: %v", got)
+	}
+}

@@ -147,12 +147,21 @@ func Serve(in io.Reader, out io.Writer) error {
 				defer running.Done()
 				var status byte
 				var payload []byte
-				select {
-				case slots <- struct{}{}:
-					status, payload = runCommand(runCtx, spec)
-					<-slots // free before answering: a slow reader of answers must not stop new work
-				case <-runCtx.Done():
+				if runCtx.Err() != nil {
 					status, payload = proto.StatusErr, []byte("cancelled before it started")
+				} else {
+					select {
+					case slots <- struct{}{}:
+						if runCtx.Err() != nil {
+							<-slots
+							status, payload = proto.StatusErr, []byte("cancelled before it started")
+						} else {
+							status, payload = runCommand(runCtx, spec)
+							<-slots // free before answering: a slow reader of answers must not stop new work
+						}
+					case <-runCtx.Done():
+						status, payload = proto.StatusErr, []byte("cancelled before it started")
+					}
 				}
 				runsMu.Lock()
 				delete(runs, id)

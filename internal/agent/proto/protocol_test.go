@@ -76,3 +76,15 @@ func TestRunResultRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRunResultDoesNotAliasStderr(t *testing.T) {
+	payload := EncodeRunResult(0, []byte("out"), []byte("err"))
+	_, stdout, stderr, err := DecodeRunResult(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = append(stdout, []byte("XXX")...)
+	if string(stderr) != "err" {
+		t.Fatalf("appending to stdout corrupted stderr: got %q", stderr)
+	}
+}

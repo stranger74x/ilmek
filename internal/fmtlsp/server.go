@@ -98,10 +98,16 @@ type response struct {
 type document struct {
 	text    string
 	version int
+	gen     uint64 // server-internal monotonic generation: catches close+reopen or same-version edits
 	// partial is set when the editor sent a change that is not the whole
 	// text. The server asked for whole texts, so this is the editor not
 	// listening; the text is no longer known and nothing is formatted.
 	partial bool
+}
+
+type cancelEntry struct {
+	uri    string
+	cancel context.CancelFunc
 }
 
 type server struct {
@@ -111,17 +117,18 @@ type server struct {
 	// What to run is known at the start (Serve) or learned from the editor's
 	// initialize request (ServeLazy), when setup is not nil.
 	setup    Setup
-	mu       sync.Mutex // guards opts, ready, setupErr, docs and cancels
+	mu       sync.Mutex // guards opts, ready, setupErr, docs, nextGen and cancels
 	opts     Options
 	ready    bool
 	setupErr error
+	nextGen  uint64
 
 	ctx  context.Context // ends when the server does: stops formats in flight
 	wg   sync.WaitGroup  // the formats in flight
 	docs map[string]*document
 	// cancels holds the way to stop each format in flight, by request id,
-	// for $/cancelRequest.
-	cancels map[string]context.CancelFunc
+	// for $/cancelRequest and early invalidation on document changes.
+	cancels map[string]*cancelEntry
 }
 
 // Setup learns what to run from the params of the editor's initialize
@@ -148,7 +155,7 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 	s := &server{
 		out: out, ctx: ctx, setup: setup, opts: opts, ready: setup == nil,
 		docs:    map[string]*document{},
-		cancels: map[string]context.CancelFunc{},
+		cancels: map[string]*cancelEntry{},
 	}
 	defer func() {
 		stop() // formats in flight end, and answer, now
@@ -183,7 +190,8 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 			s.reply(json.RawMessage("null"), nil, &rpcError{codeParseError, "could not read the message: " + err.Error()})
 			continue
 		}
-		isRequest := len(m.ID) > 0
+		trimmedID := bytes.TrimSpace(m.ID)
+		isRequest := len(trimmedID) > 0 && !bytes.Equal(trimmedID, []byte("null"))
 
 		switch {
 		case m.Method == "exit":
@@ -193,14 +201,14 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 			return 1
 		case shutdown && isRequest:
 			s.reply(m.ID, nil, &rpcError{codeInvalidRequest, "the server is shutting down"})
-		case m.Method == "initialize":
+		case m.Method == "initialize" && isRequest:
 			if err := s.initialize(m.Params); err != nil {
 				fmt.Fprintf(stderr, "ilmek format-lsp: %v\n", err)
 				s.reply(m.ID, nil, fail("%v", err))
 				continue
 			}
 			s.reply(m.ID, json.RawMessage(initializeResult), nil)
-		case m.Method == "shutdown":
+		case m.Method == "shutdown" && isRequest:
 			shutdown = true
 			s.reply(m.ID, json.RawMessage("null"), nil)
 		case m.Method == "textDocument/didOpen":
@@ -245,7 +253,11 @@ func (s *server) initialize(params json.RawMessage) error {
 	}
 	s.opts, s.ready, s.setupErr = opts, true, nil
 	if stale != nil {
-		go stale()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			stale()
+		}()
 	}
 	return nil
 }
@@ -289,7 +301,13 @@ func (s *server) didOpen(params json.RawMessage) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.docs[p.TextDocument.URI] = &document{text: p.TextDocument.Text, version: p.TextDocument.Version}
+	s.nextGen++
+	s.docs[p.TextDocument.URI] = &document{
+		text:    p.TextDocument.Text,
+		version: p.TextDocument.Version,
+		gen:     s.nextGen,
+	}
+	s.cancelURI(p.TextDocument.URI)
 }
 
 func (s *server) didChange(params json.RawMessage) {
@@ -312,6 +330,8 @@ func (s *server) didChange(params json.RawMessage) {
 	if d == nil {
 		return // a change to a file we never heard of: the formatting request will say so
 	}
+	s.nextGen++
+	d.gen = s.nextGen
 	d.version = p.TextDocument.Version
 	last := p.ContentChanges[len(p.ContentChanges)-1]
 	// With whole-text sync every change is the whole text and only the last
@@ -320,6 +340,7 @@ func (s *server) didChange(params json.RawMessage) {
 	if !d.partial {
 		d.text = last.Text
 	}
+	s.cancelURI(p.TextDocument.URI)
 }
 
 func (s *server) didClose(params json.RawMessage) {
@@ -334,6 +355,28 @@ func (s *server) didClose(params json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.docs, p.TextDocument.URI)
+	s.cancelURI(p.TextDocument.URI)
+}
+
+// cancelURI cancels any in-flight formatting requests for uri because their
+// output is already stale. Caller holds s.mu.
+func (s *server) cancelURI(uri string) {
+	for _, entry := range s.cancels {
+		if entry.uri == uri {
+			entry.cancel()
+		}
+	}
+}
+
+func canonicalID(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return "s:" + s
+		}
+	}
+	return "r:" + string(trimmed)
 }
 
 func (s *server) cancel(params json.RawMessage) {
@@ -345,8 +388,8 @@ func (s *server) cancel(params json.RawMessage) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cancel := s.cancels[string(bytes.TrimSpace(p.ID))]; cancel != nil {
-		cancel()
+	if entry := s.cancels[canonicalID(p.ID)]; entry != nil {
+		entry.cancel()
 	}
 }
 
@@ -372,8 +415,9 @@ func (s *server) startFormat(id, params json.RawMessage) {
 		snap = *d
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	key := string(bytes.TrimSpace(id))
-	s.cancels[key] = cancel
+	key := canonicalID(id)
+	entry := &cancelEntry{uri: uri, cancel: cancel}
+	s.cancels[key] = entry
 	s.mu.Unlock()
 
 	s.wg.Add(1)
@@ -381,7 +425,9 @@ func (s *server) startFormat(id, params json.RawMessage) {
 		defer s.wg.Done()
 		defer func() {
 			s.mu.Lock()
-			delete(s.cancels, key)
+			if s.cancels[key] == entry {
+				delete(s.cancels, key)
+			}
 			s.mu.Unlock()
 			cancel()
 		}()
@@ -393,13 +439,13 @@ func (s *server) startFormat(id, params json.RawMessage) {
 		} else {
 			edits, rerr = s.format(ctx, uri, snap)
 		}
-		if rerr == nil {
+		if d != nil && (rerr == nil || rerr.Code == codeCancelled) {
 			// The edits are for the text the formatter saw. If the buffer
-			// has moved on, they would land in the wrong place: say so and
-			// let the editor ask again.
+			// has moved on (or was closed/reopened, including when didChange
+			// cancelled this in-flight format), say so and let the editor ask again.
 			s.mu.Lock()
 			cur := s.docs[uri]
-			moved := cur == nil || cur.version != snap.version || cur.partial != snap.partial
+			moved := cur != d || cur.gen != snap.gen || cur.version != snap.version || cur.partial != snap.partial
 			s.mu.Unlock()
 			if moved {
 				rerr = &rpcError{codeContentChanged, "the file changed while it was being formatted"}
@@ -461,8 +507,12 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 	// The commands run one after the other, each on the output of the one
 	// before. Nothing is applied unless every one of them succeeds, and the
 	// time limit is for the whole chain.
+	timeout := rule.Timeout
+	if timeout <= 0 {
+		timeout = config.DefaultFormatTimeout
+	}
 	start := time.Now()
-	deadline := start.Add(rule.Timeout)
+	deadline := start.Add(timeout)
 	var took time.Duration
 	text := []byte(doc.text)
 	for i, step := range rule.Steps {
@@ -480,17 +530,23 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 		}
 		remaining := time.Until(deadline)
 		if remaining < agent.MinRunTimeout { // less than the helper can be given
-			return nil, fail("%s was not started: the %s for the whole format was used up", name, rule.Timeout)
+			return nil, fail("%s was not started: the %s for the whole format was used up", name, timeout)
 		}
 
 		stepStart := time.Now()
-		res, err := target.Runner.Run(ctx, Request{Argv: argv, Dir: target.Mapper.C, CopyOf: copyOf, Stdin: text, Timeout: remaining})
+		stepCtx, stepCancel := context.WithDeadline(ctx, deadline)
+		res, err := target.Runner.Run(stepCtx, Request{Argv: argv, Dir: target.Mapper.C, CopyOf: copyOf, Stdin: text, Timeout: remaining})
+		stepCancel()
 		took += time.Since(stepStart)
 		switch {
 		case ctx.Err() != nil: // the editor cancelled, or is gone
 			return nil, &rpcError{codeCancelled, "cancelled"}
 		case errors.Is(err, context.DeadlineExceeded):
-			return nil, fail("%s did not finish within %s and was stopped", name, rule.Timeout)
+			msg := fmt.Sprintf("%s did not finish within %s and was stopped", name, timeout)
+			if x := excerpt(res.Stderr, target.Mapper, hostPath); x != "" {
+				msg += ": " + x
+			}
+			return nil, fail("%s", msg)
 		case err != nil:
 			return nil, fail("%s: %v", name, err)
 		case res.ExitCode != 0:
@@ -501,6 +557,8 @@ func (s *server) format(ctx context.Context, uri string, doc document) ([]textEd
 			return nil, fail("%s", msg)
 		case !utf8.Valid(res.Stdout):
 			return nil, fail("%s printed output that is not valid UTF-8; the file was left alone", name)
+		case hasLoneCR(string(res.Stdout)):
+			return nil, fail("%s printed a lone carriage return; the file was left alone", name)
 		case len(bytes.TrimSpace(res.Stdout)) == 0 && len(bytes.TrimSpace(text)) != 0:
 			return nil, fail("%s printed nothing for a file that has text; the file was left alone (does it read its standard input?)", name)
 		}

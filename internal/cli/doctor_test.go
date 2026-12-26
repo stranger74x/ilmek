@@ -36,7 +36,7 @@ case "$1" in
   compose)   echo "podman-compose version 1.0.0" ;;
   image)     echo "deadbeef" ;;
   inspect)
-    if [ "$4" = "myapp-dev" ]; then echo "4242"; else exit 1; fi ;;
+    case "$*" in *myapp-dev*) echo "running 4242" ;; *) exit 1 ;; esac ;;
   exec)
     for b in $FAKE_PRESENT; do echo "$b"; done ;;
 esac
@@ -82,5 +82,57 @@ esac
 	}
 	if !strings.Contains(out, "missing on PATH in myapp-dev: golangci-lint-langserver") {
 		t.Errorf("doctor output did not name missing binary:\n%s", out)
+	}
+}
+
+func TestDoctorCustomContainerInDefinitionsTomlAndSingleErrorCount(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+	proj := t.TempDir()
+	binDir := t.TempDir()
+	fakeBin := filepath.Join(binDir, "podman")
+	script := `#!/bin/sh
+case "$1" in
+  --version) echo "podman version 5.0.0" ;;
+  compose)   echo "podman-compose version 1.0.0" ;;
+  image)     echo "deadbeef" ;;
+  inspect)
+    case "$*" in *custom-dev*) echo "running 9999" ;; *) exit 1 ;; esac ;;
+  exec)
+    echo "my-custom-lsp" ;;
+esac
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootCfg := filepath.Join(cfg, "ilmek", "config.toml")
+	if err := os.WriteFile(rootCfg, []byte("config_version = \"1\"\noci_engine = \""+fakeBin+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defsPath := filepath.Join(cfg, "ilmek", "definitions.toml")
+	if err := os.WriteFile(defsPath, []byte("my-custom-lsp = \"custom-dev:/workspaces/custom\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "sync", "--project", proj); code != 0 {
+		t.Fatalf("sync: code %d: %s", code, errOut)
+	}
+	code, out, errOut := runCLI(t, "doctor", "--project", proj)
+	if code != 0 {
+		t.Fatalf("doctor with custom container in definitions.toml: code %d, out:\n%s\nerr: %s", code, out, errOut)
+	}
+	if !strings.Contains(out, "container custom-dev: running (PID 9999)") ||
+		!strings.Contains(out, "all 1 routed binary(ies) found on PATH in custom-dev") {
+		t.Errorf("expected doctor to check custom-dev, got:\n%s", out)
+	}
+
+	// Broken definitions.toml should only count as 1 issue, not 3.
+	if err := os.WriteFile(defsPath, []byte("not valid toml line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runCLI(t, "doctor", "--project", proj)
+	if code == 0 || !strings.Contains(errOut, "doctor: 1 issue(s) found") {
+		t.Fatalf("broken definitions.toml: code %d, errOut %q, want 1 issue(s)", code, errOut)
 	}
 }

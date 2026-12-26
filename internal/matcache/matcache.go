@@ -92,6 +92,11 @@ var engineTimeout = 30 * time.Second
 const (
 	// maxSymlinkHops bounds how many symlinks in a row a fetch will follow.
 	maxSymlinkHops = 8
+	// maxCachedFiles caps the number of materialized files per session so
+	// 0-byte files cannot bypass maxTotalBytes and exhaust /tmp inodes.
+	maxCachedFiles = 16384
+	// maxFailedEntries caps the negative-cache map before pruning expired entries.
+	maxFailedEntries = 1024
 	// defaultFailTTL is how long a failed path is remembered, so the same
 	// bad reference doesn't spawn the engine again and again.
 	defaultFailTTL = 30 * time.Second
@@ -136,9 +141,7 @@ type Cache struct {
 	seen    map[string]bool
 	failed  map[string]failure
 	written int64 // bytes written by this Cache so far, counted against maxTotalBytes
-
-	rootOnce sync.Once
-	rootErr  error
+	files   int   // files written by this Cache so far, counted against maxCachedFiles
 
 	// In-container agent (see StartAgent). agentDir is where, inside the
 	// container, the agent binary is put; agentBinary and agentArch override
@@ -213,18 +216,39 @@ func (c *Cache) EnsureLocal(containerPath string) (string, error) {
 	if c.flavor.CaseInsensitive() {
 		if err := checkCaseCollision(c.root, local); err != nil {
 			fmt.Fprintf(os.Stderr, "ilmek: %v\n", err)
-			c.failed[clean] = failure{err: err, at: time.Now()}
+			c.recordFailure(clean, err)
 			return "", err
 		}
 	}
 
 	if err := c.fetch(clean, local); err != nil {
-		c.failed[clean] = failure{err: err, at: time.Now()}
+		c.recordFailure(clean, err)
 		return "", err
 	}
 	delete(c.failed, clean)
 	c.seen[clean] = true
 	return local, nil
+}
+
+func (c *Cache) recordFailure(clean string, err error) {
+	now := time.Now()
+	if len(c.failed) >= maxFailedEntries {
+		for k, f := range c.failed {
+			if now.Sub(f.at) >= c.failTTL {
+				delete(c.failed, k)
+			}
+		}
+		// If all entries are still fresh, evict oldest entries to stay bounded.
+		if len(c.failed) >= maxFailedEntries {
+			for k := range c.failed {
+				delete(c.failed, k)
+				if len(c.failed) < maxFailedEntries/2 {
+					break
+				}
+			}
+		}
+	}
+	c.failed[clean] = failure{err: err, at: now}
 }
 
 // cleanContainerPath validates and lexically cleans a container path that
@@ -343,6 +367,7 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		return fmt.Errorf("%s cp %s:%s: no answer within %v", c.engineBin, c.container, src, engineTimeout)
 	}
 	cmd := exec.CommandContext(ctx, c.engineBin, "cp", c.container+":"+src, "-") //nolint:gosec // G204: the user's own engine, asked for one file of their own container
+	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -352,7 +377,12 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("starting %s cp: %w", c.engineBin, err)
 	}
-	stop := func() { // we have what we need (or have given up): don't wait for the rest
+	graceful := false
+	cleanup := func() {
+		if graceful {
+			_, _ = waitOrKill(cmd, exitGrace)
+			return
+		}
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}
@@ -374,7 +404,7 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		}
 		return "", fmt.Errorf("%s cp %s:%s: no archive entry: %w", c.engineBin, c.container, src, nextErr)
 	}
-	defer stop()
+	defer cleanup()
 
 	switch entry.typeflag {
 	case '0': // regular file; stdout is now positioned at its content
@@ -385,9 +415,18 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		if err != nil && ctx.Err() != nil {
 			err = timedOut()
 		}
+		if err == nil {
+			// File was read in full; only the tiny tar EOF trailer remains, so let
+			// the engine unmount/exit cleanly instead of SIGKILLing it mid-teardown.
+			_, _ = io.CopyN(io.Discard, stdout, 2048)
+			graceful = true
+		}
 		return "", err
 	case '2': // symlink
 		target := entry.linkname
+		if target == "" {
+			return "", fmt.Errorf("%s:%s: empty symlink target", c.container, src)
+		}
 		if !path.IsAbs(target) {
 			target = path.Join(path.Dir(src), target)
 		}
@@ -438,15 +477,15 @@ func writeAtomic(local string, r io.Reader, size int64) (err error) {
 	if err == nil && n != size {
 		err = io.ErrUnexpectedEOF
 	}
+	// Predictable, readable regardless of whatever mode bits the file had
+	// inside the container - we only ever need read access to it.
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return err
-	}
-	// Predictable, readable regardless of whatever mode bits the file had
-	// inside the container - we only ever need read access to it.
-	if err = os.Chmod(tmp.Name(), 0o644); err != nil { //nolint:gosec // G302: the directories are private (0700), and 644 for the files is a tested invariant
 		return err
 	}
 	return os.Rename(tmp.Name(), local)
@@ -458,6 +497,10 @@ func (c *Cache) store(local string, r io.Reader, size int64) error {
 	if err := c.ensureRoot(); err != nil {
 		return err
 	}
+	if c.files >= maxCachedFiles {
+		return fmt.Errorf("the %d-file cache limit of this session is used up; `ilmek clean` clears %s",
+			maxCachedFiles, filepath.Dir(c.root))
+	}
 	if c.written+size > maxTotalBytes {
 		return fmt.Errorf("the %d MiB cache budget of this session is used up; `ilmek clean` clears %s",
 			maxTotalBytes>>20, filepath.Dir(c.root))
@@ -466,14 +509,26 @@ func (c *Cache) store(local string, r io.Reader, size int64) error {
 		return err
 	}
 	c.written += size
+	c.files++
 	return nil
 }
 
-// ensureRoot checks, once per Cache, that the cache's top directory is
-// private to this user (see preparePrivateDir).
+// ensureRoot verifies on every store (cache miss) that the cache's top
+// directory is a real directory private to this user (see preparePrivateDir).
+// Re-checking on every miss ensures a mid-session `ilmek clean` or /tmp sweep
+// cannot leave subsequent writes going through an unchecked symlink.
 func (c *Cache) ensureRoot() error {
-	c.rootOnce.Do(func() { c.rootErr = preparePrivateDir(filepath.Dir(c.root)) })
-	return c.rootErr
+	if c.root == "" {
+		return errors.New("empty cache root")
+	}
+	top := filepath.Dir(c.root)
+	if filepath.Clean(top) == filepath.Clean(os.TempDir()) {
+		return fmt.Errorf("refusing to use temp root %s as private cache directory (invalid container name %q)", top, c.container)
+	}
+	if info, err := os.Lstat(top); err == nil && info.IsDir() && ownedByCurrentUser(info) && info.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	return preparePrivateDir(top)
 }
 
 // preparePrivateDir makes dir (the cache's top directory, a predictable

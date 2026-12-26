@@ -7,12 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/stranger74x/ilmek/internal/agent/proto"
 )
@@ -70,25 +71,49 @@ func runCommand(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // G204: running the command the host asked for is what the helper is for
 	cmd.Dir = spec.Dir
-	cmd.Stdin = bytes.NewReader(spec.Stdin)
+	if len(spec.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(spec.Stdin)
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return proto.StatusErr, errPayload(err)
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return proto.StatusErr, errPayload(err)
+	}
 	out := &stdoutBuffer{max: int(maxStdout)}
 	errHead := &stderrHead{max: proto.StderrKept}
-	cmd.Stdout, cmd.Stderr = out, errHead
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// A command that is gone but whose output a child still holds open must
-	// not hold us here.
-	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return proto.StatusErr, errPayload(err)
 	}
 
+	var ioWG sync.WaitGroup
+	ioWG.Add(2)
+	go func() {
+		defer ioWG.Done()
+		_, _ = io.Copy(out, stdoutPipe)
+	}()
+	go func() {
+		defer ioWG.Done()
+		_, _ = io.Copy(errHead, stderrPipe)
+	}()
+	ioDone := make(chan struct{})
+	go func() {
+		ioWG.Wait()
+		close(ioDone)
+	}()
+
 	// Killing the group is only allowed while the command has not been
-	// reaped: after that its id could belong to anything else.
+	// reaped: after that its id could belong to anything else. All reason
+	// flags (timedOut, stopped) and reaped are guarded by mu so a late timer
+	// or cancel can never overwrite a clean exit.
 	var (
 		mu       sync.Mutex
 		reaped   bool
-		timedOut atomic.Bool
-		stopped  atomic.Bool
+		timedOut bool
+		stopped  bool
 	)
 	pgid := cmd.Process.Pid
 	killGroup := func() {
@@ -99,34 +124,71 @@ func runPlain(ctx context.Context, spec proto.RunSpec) (byte, []byte) {
 		}
 	}
 	out.setOnOverflow(killGroup)
-	timer := time.AfterFunc(spec.Timeout, func() { timedOut.Store(true); killGroup() })
+	timer := time.AfterFunc(spec.Timeout, func() {
+		mu.Lock()
+		if !reaped {
+			timedOut = true
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+		mu.Unlock()
+	})
 	finished := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
-			stopped.Store(true)
-			killGroup()
+			mu.Lock()
+			if !reaped {
+				stopped = true
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			}
+			mu.Unlock()
 		case <-finished:
 		}
 	}()
 
-	err := cmd.Wait()
+	// Wait for the lead process to exit WITHOUT reaping it (WNOWAIT), so its
+	// PID/PGID remains pinned by the zombie while we check for lingering output
+	// holders and kill any surviving grandchildren in -pgid.
+	_ = waitExitedNoReap(pgid)
 	timer.Stop()
 	close(finished)
-	// Whatever else the command started in its group dies with it.
+
+	heldOutput := false
+	select {
+	case <-ioDone:
+	case <-time.After(time.Second):
+		heldOutput = true
+	}
+
+	// Whatever else the command started in its group dies with it, strictly
+	// BEFORE cmd.Wait() reaps pgid.
 	mu.Lock()
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	reaped = true
+	wasTimedOut := timedOut
+	wasStopped := stopped
 	mu.Unlock()
 
+	// Ensure pipes close and copy goroutines finish before cmd.Wait() closes them.
+	if heldOutput {
+		select {
+		case <-ioDone:
+		case <-time.After(time.Second):
+			_ = stdoutPipe.Close()
+			_ = stderrPipe.Close()
+			<-ioDone
+		}
+	}
+	err = cmd.Wait()
+
 	switch {
-	case timedOut.Load():
+	case wasTimedOut:
 		return proto.StatusTimeout, proto.EncodeRunResult(-1, nil, errHead.bytes())
-	case stopped.Load():
+	case wasStopped:
 		return proto.StatusErr, []byte("cancelled")
 	case out.overflowed():
 		return proto.StatusErr, []byte(fmt.Sprintf("%s printed more than %d bytes", spec.Argv[0], maxStdout))
-	case errors.Is(err, exec.ErrWaitDelay):
+	case heldOutput:
 		return proto.StatusErr, []byte(spec.Argv[0] + " left a process running that kept its output open")
 	}
 	state := cmd.ProcessState
@@ -151,6 +213,35 @@ func errPayload(err error) []byte {
 		msg = msg[:proto.MaxErrLen]
 	}
 	return []byte(msg)
+}
+
+// waitExitedNoReap waits for pid to exit without reaping it (Linux waitid with
+// WEXITED|WNOWAIT) so its PID/PGID cannot be recycled before we signal -pgid.
+func waitExitedNoReap(pid int) error {
+	const (
+		pPID    = 1
+		wExited = 0x00000004
+		wNoWait = 0x01000000
+	)
+	var siginfo [128]byte
+	for {
+		_, _, errno := syscall.Syscall6(
+			syscall.SYS_WAITID,
+			pPID,
+			uintptr(pid),
+			uintptr(unsafe.Pointer(&siginfo[0])), //nolint:gosec // G103: Linux waitid(2) siginfo buffer
+			wExited|wNoWait,
+			0,
+			0,
+		)
+		if errno == syscall.EINTR {
+			continue
+		}
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	}
 }
 
 // stdoutBuffer collects what a command prints, up to max bytes; one byte

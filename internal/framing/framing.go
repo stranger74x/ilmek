@@ -31,23 +31,20 @@ var (
 // slice directly without allocating.
 func readHeaderLine(r *bufio.Reader) ([]byte, error) {
 	chunk, err := r.ReadSlice('\n')
+	if len(chunk) > maxHeaderLine {
+		return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
+	}
 	if !errors.Is(err, bufio.ErrBufferFull) {
-		if len(chunk) > maxHeaderLine {
-			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
-		}
 		return chunk, err
 	}
 	line := make([]byte, len(chunk), min(len(chunk)*2, maxHeaderLine+1))
 	copy(line, chunk)
 	for {
-		if len(line) > maxHeaderLine {
-			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
-		}
 		chunk, err = r.ReadSlice('\n')
-		line = append(line, chunk...)
-		if len(line) > maxHeaderLine {
+		if len(line)+len(chunk) > maxHeaderLine {
 			return nil, fmt.Errorf("header line over %d bytes", maxHeaderLine)
 		}
+		line = append(line, chunk...)
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue // a longer line than the buffer: keep reading, within the limit
 		}

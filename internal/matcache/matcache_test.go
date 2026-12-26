@@ -742,3 +742,38 @@ func TestEngineThatPrintsGarbageAndStaysRunningDoesNotStallTheFetch(t *testing.T
 		t.Errorf("the fetch took %v: it waited for the engine", took)
 	}
 }
+
+func TestEnsureRootRechecksAfterCacheDirReplacedWithSymlink(t *testing.T) {
+	f := newFakeContainer(t)
+	f.write(t, "/usr/include/a.h", "int a;\n")
+	f.write(t, "/usr/include/b.h", "int b;\n")
+
+	c := New(f.bin, "ctr")
+	if _, err := c.EnsureLocal("/usr/include/a.h"); err != nil {
+		t.Fatalf("first fetch: %v", err)
+	}
+
+	// Simulate mid-session `ilmek clean` followed by a symlink planted at the cache top dir.
+	top := filepath.Dir(c.root)
+	if err := os.RemoveAll(top); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.Symlink(target, top); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(top) })
+
+	if _, err := c.EnsureLocal("/usr/include/b.h"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("second fetch through symlink: err = %v, want symlink refusal", err)
+	}
+}
+
+func TestEnsureRootRejectsEmptyContainerName(t *testing.T) {
+	f := newFakeContainer(t)
+	f.write(t, "/usr/include/a.h", "int a;\n")
+	c := New(f.bin, "")
+	if _, err := c.EnsureLocal("/usr/include/a.h"); err == nil || !strings.Contains(err.Error(), "invalid container name") {
+		t.Fatalf("empty container name: err = %v, want refusal", err)
+	}
+}

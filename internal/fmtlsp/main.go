@@ -72,16 +72,10 @@ func setup(params json.RawMessage) (Options, error) {
 // is started: a helper starts when its first command is run.
 func buildOptions(projectRoot string, rules []config.FormatRule, engine container.Engine) (Options, error) {
 	opts := Options{Project: projectRoot, Rules: rules, Targets: map[string]Target{}}
+	byResolved := map[string]Target{}
 	var closers []func()
 	for _, r := range rules {
 		mapper := pathmap.New(projectRoot, r.ResolveMount(projectRoot), "")
-		if t, ok := opts.Targets[r.Container]; ok {
-			if t.Mapper.C != mapper.C {
-				return Options{}, fmt.Errorf("container %q is mounted at two different places by its formatters (%s and %s)",
-					r.Container, t.Mapper.C, mapper.C)
-			}
-			continue
-		}
 		name := r.Container
 		if name == config.UniversalKeyword {
 			var err error
@@ -94,9 +88,19 @@ func buildOptions(projectRoot string, rules []config.FormatRule, engine containe
 				return Options{}, err
 			}
 		}
+		if t, ok := byResolved[name]; ok {
+			if t.Mapper.C != mapper.C {
+				return Options{}, fmt.Errorf("container %q is mounted at two different places by its formatters (%s and %s)",
+					name, t.Mapper.C, mapper.C)
+			}
+			opts.Targets[r.Container] = t
+			continue
+		}
 		runner, closeRunner := NewAgentRunner(engine, name)
 		closers = append(closers, closeRunner)
-		opts.Targets[r.Container] = Target{Mapper: mapper, Runner: runner}
+		t := Target{Mapper: mapper, Runner: runner}
+		byResolved[name] = t
+		opts.Targets[r.Container] = t
 		trace.Logf("formatters of %s run in container %s (%s), project mounted at %s", r.Section, name, engine.Bin, mapper.C)
 	}
 	opts.Close = func() {

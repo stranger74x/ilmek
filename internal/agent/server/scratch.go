@@ -196,20 +196,40 @@ func sweepScratch() {
 	}
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil || !e.IsDir() || pid == os.Getpid() || processAlive(pid) {
+		if err != nil || pid <= 0 || !e.IsDir() || pid == os.Getpid() || processAlive(pid) {
 			continue
 		}
 		dir := filepath.Join(scratchRoot, e.Name())
 		markers, _ := os.ReadDir(dir)
 		for _, m := range markers {
 			mp := filepath.Join(dir, m.Name())
-			if data, err := os.ReadFile(mp); err == nil { //nolint:gosec // G304: a note in this helper's own list directory
-				removeIfScratch(string(data))
+			if data, err := readMarkerFile(mp); err == nil {
+				removeIfScratch(data)
 			}
 			_ = os.Remove(mp)
 		}
 		_ = os.Remove(dir)
 	}
+}
+
+// readMarkerFile reads a marker note without following symlinks or blocking on
+// FIFOs, bounded to MaxPathLen so an untrusted process in /tmp cannot hang or
+// OOM the agent at startup.
+func readMarkerFile(path string) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: bounded marker note in scratchRoot
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > proto.MaxPathLen {
+		return "", errors.New("not a valid marker file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, proto.MaxPathLen+1))
+	if err != nil || len(data) > proto.MaxPathLen {
+		return "", errors.New("marker file over limit")
+	}
+	return string(data), nil
 }
 
 // removeIfScratch removes path if it is one of ours: absolute, named with the
@@ -220,8 +240,8 @@ func removeIfScratch(path string) {
 	}
 	// path comes from a note in /tmp, which the container can write: so only a
 	// plain file with our prefix in its name, checked above and here, is removed.
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() { //nolint:gosec // G703: see above
-		_ = os.Remove(path) //nolint:gosec // G703: see above
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		_ = os.Remove(path)
 	}
 }
 

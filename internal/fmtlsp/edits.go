@@ -34,10 +34,13 @@ func textEditsFromLines(lines []string, edits []linediff.Edit) []textEdit {
 		}
 		// The end of the text. After a final line ending that is the start
 		// of one more, empty, line; without one it is the end of the last.
-		if len(lines) == 0 || lines[len(lines)-1][len(lines[len(lines)-1])-1] == '\n' {
-			return position{Line: len(lines)}
+		if len(lines) == 0 {
+			return position{Line: 0}
 		}
 		last := lines[len(lines)-1]
+		if last[len(last)-1] == '\n' {
+			return position{Line: len(lines)}
+		}
 		return position{Line: len(lines) - 1, Character: utf16Len(last)}
 	}
 	out := make([]textEdit, 0, len(edits))
@@ -51,13 +54,33 @@ func textEditsFromLines(lines []string, edits []linediff.Edit) []textEdit {
 
 // preserveCRLF restores CRLF line endings on formatted when original used CRLF
 // consistently (at least one \r\n and no bare \n) and the Linux formatter
-// normalized output to LF. That keeps line diffs minimal and prevents Windows
-// buffers from silently flipping to LF on format.
+// emitted bare \n (either all-LF or mixed CRLF/LF). That keeps line diffs
+// minimal and prevents Windows buffers from silently flipping to LF on format.
 func preserveCRLF(original, formatted string) string {
-	if !isPureCRLF(original) || strings.Contains(formatted, "\r\n") || !strings.Contains(formatted, "\n") {
+	if !isPureCRLF(original) {
 		return formatted
 	}
-	return strings.ReplaceAll(formatted, "\n", "\r\n")
+	bareLF := 0
+	for i := 0; i < len(formatted); i++ {
+		if formatted[i] == '\n' && (i == 0 || formatted[i-1] != '\r') {
+			bareLF++
+		}
+	}
+	if bareLF == 0 {
+		return formatted
+	}
+	var b strings.Builder
+	b.Grow(len(formatted) + bareLF)
+	start := 0
+	for i := 0; i < len(formatted); i++ {
+		if formatted[i] == '\n' && (i == 0 || formatted[i-1] != '\r') {
+			b.WriteString(formatted[start:i])
+			b.WriteString("\r\n")
+			start = i + 1
+		}
+	}
+	b.WriteString(formatted[start:])
+	return b.String()
 }
 
 func isPureCRLF(s string) bool {

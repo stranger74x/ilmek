@@ -58,6 +58,7 @@ type call struct {
 	kind  byte
 	limit int64 // the most payload bytes accepted with statusOK
 	timer *time.Timer
+	slot  chan struct{}   // optional runSlot released when this call finishes
 	done  chan callResult // gets exactly one result; buffered, so the reader never waits
 }
 
@@ -85,6 +86,7 @@ type Client struct {
 	// then kill a stuck agent) while requests are waiting.
 	dead atomic.Bool
 
+	readDone  chan struct{}
 	closeOnce sync.Once
 
 	// runSlots limits the runs in flight to what the agent runs at once, so
@@ -146,6 +148,17 @@ func (p cmdProc) Wait() error { return p.cmd.Wait() }
 // the rest is discarded. On any failure the process is stopped and reaped
 // before returning.
 func Start(cmd *exec.Cmd) (*Client, error) {
+	return StartContext(context.Background(), cmd)
+}
+
+// StartContext is Start bounded by ctx as well as StartTimeout.
+func StartContext(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = time.Second
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -159,15 +172,66 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Client{proc: cmdProc{cmd}, in: stdin, out: bufio.NewReader(stdout), pending: map[uint32]*call{}, runSlots: make(chan struct{}, maxInFlightRuns)}
+	c := &Client{
+		proc:     cmdProc{cmd},
+		in:       stdin,
+		out:      bufio.NewReader(stdout),
+		pending:  map[uint32]*call{},
+		readDone: make(chan struct{}),
+		runSlots: make(chan struct{}, maxInFlightRuns),
+	}
 
-	timer := time.AfterFunc(StartTimeout, func() { _ = c.proc.Kill() })
-	defer timer.Stop()
+	var (
+		startMu   sync.Mutex
+		ready     bool
+		cancelled bool
+		cancelErr error
+	)
+	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		timer := time.NewTimer(StartTimeout)
+		defer timer.Stop()
+		select {
+		case <-stopWatch:
+		case <-timer.C:
+			startMu.Lock()
+			if !ready {
+				cancelled = true
+				cancelErr = fmt.Errorf("timed out after %v", StartTimeout)
+				_ = c.proc.Kill()
+			}
+			startMu.Unlock()
+		case <-ctx.Done():
+			startMu.Lock()
+			if !ready {
+				cancelled = true
+				cancelErr = ctx.Err()
+				_ = c.proc.Kill()
+			}
+			startMu.Unlock()
+		}
+	}()
+
 	hello := make([]byte, len(Hello))
-	if _, err := io.ReadFull(c.out, hello); err != nil || string(hello) != Hello {
+	_, err = io.ReadFull(c.out, hello)
+	startMu.Lock()
+	ready = true
+	wasCancelled, cErr := cancelled, cancelErr
+	startMu.Unlock()
+	close(stopWatch)
+	<-watchDone
+
+	if wasCancelled || err != nil || string(hello) != Hello {
 		_ = c.proc.Kill()
 		_ = c.proc.Wait()
-		if err == nil {
+		if wasCancelled && cErr != nil {
+			if errors.Is(cErr, context.Canceled) || errors.Is(cErr, context.DeadlineExceeded) {
+				return nil, cErr
+			}
+			err = cErr
+		} else if err == nil {
 			err = fmt.Errorf("unexpected greeting %q", hello)
 		}
 		if msg := stderr.String(); msg != "" {
@@ -184,28 +248,36 @@ func Start(cmd *exec.Cmd) (*Client, error) {
 func (c *Client) Dead() bool { return c.dead.Load() }
 
 // markDead records why the client is dead (the first reason stands) and
-// answers every waiting request with it.
-func (c *Client) markDead(cause error) {
+// answers every waiting request with it. Returns true only for the caller
+// that transitioned the client to dead.
+func (c *Client) markDead(cause error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.dead.Swap(true) {
-		return
+		return false
 	}
 	c.cause = cause
 	for id, cl := range c.pending {
 		if cl.timer != nil {
 			cl.timer.Stop()
 		}
+		if cl.slot != nil {
+			<-cl.slot
+			cl.slot = nil
+		}
 		cl.done <- callResult{err: &deadError{cause}}
 		delete(c.pending, id)
 	}
+	return true
 }
 
 // fail is markDead and the end of the agent process: the agent is broken, or
-// lying, or stuck, and nothing it says is believed any more.
+// lying, or stuck, and nothing it says is believed any more. Only the first
+// failure kills the process, so a graceful Close() is never raced with SIGKILL.
 func (c *Client) fail(cause error) {
-	c.markDead(cause)
-	_ = c.proc.Kill()
+	if c.markDead(cause) {
+		_ = c.proc.Kill()
+	}
 }
 
 // deadErr is the error for a request made after the client died.
@@ -221,6 +293,7 @@ func (c *Client) deadErr() error {
 // readLoop reads the agent's responses and hands each to the request it
 // answers. Anything out of order or out of bounds kills the agent.
 func (c *Client) readLoop() {
+	defer close(c.readDone)
 	for {
 		var hdr [13]byte
 		if _, err := io.ReadFull(c.out, hdr[:]); err != nil {
@@ -249,7 +322,7 @@ func (c *Client) readLoop() {
 			c.fail(fmt.Errorf("agent: unknown status %d", status))
 			return
 		}
-		if n > uint64(limit) {
+		if limit < 0 || n > uint64(limit) {
 			c.fail(fmt.Errorf("agent: response of %d bytes, over the %d byte limit", n, limit))
 			return
 		}
@@ -271,6 +344,10 @@ func (c *Client) readLoop() {
 			delete(c.pending, id)
 			if cl.timer != nil {
 				cl.timer.Stop()
+			}
+			if cl.slot != nil {
+				<-cl.slot
+				cl.slot = nil
 			}
 			cl.done <- callResult{status: status, payload: payload}
 		}
@@ -302,15 +379,18 @@ func readPayload(r io.Reader, n uint64) ([]byte, error) {
 // send writes a request and registers it. wait is how long the agent may
 // take to answer; past it the agent is stopped (the write is covered too: a
 // full pipe to an agent that reads nothing must not block us for ever).
-func (c *Client) send(kind byte, body []byte, limit int64, wait time.Duration) (uint32, *call, error) {
+func (c *Client) send(kind byte, body []byte, limit int64, wait time.Duration, slot chan struct{}) (uint32, *call, error) {
 	c.mu.Lock()
 	if c.dead.Load() {
 		c.mu.Unlock()
+		if slot != nil {
+			<-slot
+		}
 		return 0, nil, c.deadErr()
 	}
 	id := c.nextID
 	c.nextID++
-	cl := &call{kind: kind, limit: limit, done: make(chan callResult, 1)}
+	cl := &call{kind: kind, limit: limit, slot: slot, done: make(chan callResult, 1)}
 	cl.timer = time.AfterFunc(wait, func() { c.fail(fmt.Errorf("agent: no answer to request %d within %v", id, wait)) })
 	c.pending[id] = cl
 	c.mu.Unlock()
@@ -343,7 +423,10 @@ func (c *Client) Fetch(path string, maxBytes int64) ([]byte, error) {
 	if len(path) == 0 || len(path) > proto.MaxPathLen {
 		return nil, &FileError{Msg: fmt.Sprintf("bad path length %d", len(path))}
 	}
-	_, cl, err := c.send(proto.KindFetch, []byte(path), maxBytes, FetchTimeout)
+	if maxBytes < 0 || maxBytes > MaxFileBytes {
+		return nil, &FileError{Msg: fmt.Sprintf("bad maxBytes %d", maxBytes)}
+	}
+	_, cl, err := c.send(proto.KindFetch, []byte(path), maxBytes, FetchTimeout, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -399,15 +482,16 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 		// The agent would drop the connection over this; refuse it here.
 		return RunResult{}, &CommandError{Msg: fmt.Sprintf("a request of %d bytes, over the %d byte limit", len(body), proto.MaxBody)}
 	}
+	var slot chan struct{}
 	if c.runSlots != nil {
 		select {
 		case c.runSlots <- struct{}{}:
-			defer func() { <-c.runSlots }()
+			slot = c.runSlots
 		case <-ctx.Done():
 			return RunResult{}, ctx.Err()
 		}
 	}
-	id, cl, err := c.send(proto.KindRun, body, proto.MaxRunResult, r.Timeout+RunGrace)
+	id, cl, err := c.send(proto.KindRun, body, proto.MaxRunResult, r.Timeout+RunGrace, slot)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -415,14 +499,18 @@ func (c *Client) Run(ctx context.Context, r RunRequest) (RunResult, error) {
 	case res := <-cl.done:
 		return c.runResult(res)
 	case <-ctx.Done():
-		// Stop the command. Its answer still comes, and is dropped by the
-		// reader; the timer set in send keeps watching the agent meanwhile.
+		// Stop the command asynchronously so Run returns at once even if the
+		// pipe is full; shorten the watchdog timer to RunGrace, and keep the
+		// runSlot held until the agent actually answers (or dies).
 		cancelBody := binary.BigEndian.AppendUint32(nil, id)
 		c.mu.Lock()
 		cancelID := c.nextID
 		c.nextID++
+		if c.pending[id] == cl && cl.timer != nil {
+			cl.timer.Reset(RunGrace)
+		}
 		c.mu.Unlock()
-		_ = c.write(cancelID, proto.KindCancel, cancelBody)
+		go func() { _ = c.write(cancelID, proto.KindCancel, cancelBody) }()
 		return RunResult{}, ctx.Err()
 	}
 }
@@ -451,16 +539,17 @@ func (c *Client) Close() {
 		c.markDead(errors.New("closed"))
 
 		_ = c.in.Close()
-		done := make(chan struct{})
-		go func() {
-			_ = c.proc.Wait()
-			close(done)
-		}()
+		// Wait for readLoop to finish reading stdout before calling proc.Wait()
+		// (os/exec requires all StdoutPipe reads to complete before Wait).
 		select {
-		case <-done:
+		case <-c.readDone:
 		case <-time.After(CloseGrace):
 			_ = c.proc.Kill()
-			<-done
+			select {
+			case <-c.readDone:
+			case <-time.After(CloseGrace):
+			}
 		}
+		_ = c.proc.Wait()
 	})
 }

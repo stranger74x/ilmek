@@ -44,6 +44,14 @@ type Launcher struct {
 // container architecture, copy refused (a read-only container), timeout, or
 // the copied binary would not run (a noexec directory).
 func (l Launcher) Start() (*Client, error) {
+	return l.StartContext(context.Background())
+}
+
+// StartContext is Start bounded by ctx.
+func (l Launcher) StartContext(ctx context.Context) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	binFn := l.Binary
 	if binFn == nil {
 		if !HasEmbedded() {
@@ -51,12 +59,17 @@ func (l Launcher) Start() (*Client, error) {
 		}
 		binFn = EmbeddedBinary
 	}
-	archFn := l.Arch
-	if archFn == nil {
-		archFn = l.detectArch
+	var arch string
+	var err error
+	if l.Arch != nil {
+		arch, err = l.Arch()
+	} else {
+		arch, err = l.detectArchContext(ctx)
 	}
-	arch, err := archFn()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("detecting container architecture: %w", err)
 	}
 	bin, err := binFn(arch)
@@ -71,30 +84,50 @@ func (l Launcher) Start() (*Client, error) {
 	name := NamePrefix + bytesHash(bin)
 	remote := path.Join(dir, name)
 
-	cl, err := l.launch(remote)
+	cl, err := l.launchContext(ctx, remote)
 	if err == nil {
 		return cl, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if isTextFileBusy(err) {
 		// Another session may be extracting the exact same file right now;
 		// retry once before attempting a concurrent copyIn.
-		time.Sleep(50 * time.Millisecond)
-		if cl, err = l.launch(remote); err == nil {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if cl, err = l.launchContext(ctx, remote); err == nil {
 			return cl, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 	}
 	// Not there yet (the first time in this container) - stream it in.
-	if err := l.copyIn(bin, dir, name); err != nil {
+	if err := l.copyInContext(ctx, bin, dir, name); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, err
 	}
-	cl, err = l.launch(remote)
-	if err != nil && isTextFileBusy(err) {
+	cl, err = l.launchContext(ctx, remote)
+	if err != nil && ctx.Err() == nil && isTextFileBusy(err) {
 		// Another session may have been extracting the exact same file at the
 		// same moment; one brief retry avoids a transient ETXTBSY.
-		time.Sleep(50 * time.Millisecond)
-		cl, err = l.launch(remote)
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		cl, err = l.launchContext(ctx, remote)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		// e.g. a noexec directory
 		return nil, fmt.Errorf("running the copied agent: %w", err)
 	}
@@ -112,15 +145,15 @@ func (l Launcher) timeout() time.Duration {
 	return DefaultCopyTimeout
 }
 
-func (l Launcher) detectArch() (string, error) {
-	imgID, err := l.inspect("inspect", "--format", "{{.Image}}", l.Container)
+func (l Launcher) detectArchContext(parent context.Context) (string, error) {
+	imgID, err := l.inspectContext(parent, "inspect", "--format", "{{.Image}}", l.Container)
 	if err != nil {
 		return "", err
 	}
 	if imgID == "" {
 		return "", fmt.Errorf("empty image id for container %s", l.Container)
 	}
-	arch, err := l.inspect("image", "inspect", "--format", "{{.Architecture}}", imgID)
+	arch, err := l.inspectContext(parent, "image", "inspect", "--format", "{{.Architecture}}", imgID)
 	if err != nil {
 		return "", err
 	}
@@ -131,15 +164,18 @@ func (l Launcher) detectArch() (string, error) {
 	return arch, nil
 }
 
-func (l Launcher) inspect(args ...string) (string, error) {
+func (l Launcher) inspectContext(parent context.Context, args ...string) (string, error) {
 	timeout := l.timeout()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, l.Engine, args...) //nolint:gosec // G204: querying the user's own engine about their own container
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if parent.Err() != nil {
+		return "", parent.Err()
+	}
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("%s %s: no answer within %v", l.Engine, strings.Join(args, " "), timeout)
 	}
@@ -152,23 +188,26 @@ func (l Launcher) inspect(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (l Launcher) launch(remote string) (*Client, error) {
-	return Start(exec.Command(l.Engine, "exec", "-i", l.Container, remote)) //nolint:gosec // G204: the engine and container are the user's own config, remote is our own file name
+func (l Launcher) launchContext(ctx context.Context, remote string) (*Client, error) {
+	return StartContext(ctx, exec.Command(l.Engine, "exec", "-i", l.Container, remote)) //nolint:gosec // G204: the engine and container are the user's own config, remote is our own file name
 }
 
-func (l Launcher) copyIn(bin []byte, dir, name string) error {
+func (l Launcher) copyInContext(parent context.Context, bin []byte, dir, name string) error {
 	archive, err := makeAgentTar(name, bin)
 	if err != nil {
 		return fmt.Errorf("packing the agent archive: %w", err)
 	}
 	remote := path.Join(dir, name)
 	timeout := l.timeout()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, l.Engine, "cp", "-", l.Container+":"+dir) //nolint:gosec // G204: the user's own engine, streaming the embedded agent into their own container
 	cmd.Stdin = bytes.NewReader(archive)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
+	if parent.Err() != nil {
+		return parent.Err()
+	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("copying the agent into %s:%s: no answer within %v", l.Container, remote, timeout)
 	}

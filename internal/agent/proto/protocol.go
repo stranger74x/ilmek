@@ -185,6 +185,8 @@ func DecodeRun(body []byte) (RunSpec, error) {
 		return RunSpec{}, fmt.Errorf("%w: the file %q is not an absolute path", errMalformed, copyOf)
 	case copyOf != "" && !AnyArgHasFile(argv[1:]):
 		return RunSpec{}, fmt.Errorf("%w: a run on a copy of a file needs {file} in an argument", errMalformed)
+	case int64(len(c.b)) > MaxFileBytes:
+		return RunSpec{}, fmt.Errorf("%w: %d bytes of input, over the %d byte limit", errMalformed, len(c.b), MaxFileBytes)
 	}
 	return RunSpec{Timeout: timeout, Dir: dir, CopyOf: copyOf, Argv: argv, Stdin: c.b}, nil
 }
@@ -210,7 +212,7 @@ func DecodeRunResult(payload []byte) (exit int, stdout, stderr []byte, err error
 	if uint64(n) > uint64(len(rest)) {
 		return 0, nil, nil, fmt.Errorf("a run result with %d bytes of output in %d", n, len(rest))
 	}
-	return exit, rest[:n], rest[n:], nil
+	return exit, rest[:n:n], rest[n:], nil
 }
 
 // AnyArgHasFile reports whether any argument contains FilePlaceholder.

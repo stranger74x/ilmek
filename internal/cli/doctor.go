@@ -55,8 +55,13 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(cfgDir); errors.Is(err, fs.ErrNotExist) {
-		fail("%s does not exist: run `ilmek setup` first", cfgDir)
+	initialized, err := isConfigDirInitialized(cfgDir)
+	if err != nil {
+		fail("%s: %v", cfgDir, err)
+		return fmt.Errorf("doctor: %d issue(s) found", failures)
+	}
+	if !initialized {
+		fail("%s is not set up: run `ilmek setup` first", cfgDir)
 		return fmt.Errorf("doctor: %d issue(s) found", failures)
 	}
 	ok("config dir: %s", cfgDir)
@@ -95,9 +100,9 @@ func cmdDoctor(args []string) error {
 	}
 
 	// 4. Universal definitions + compose + image freshness.
-	univRoutes, err := config.LoadUniversal()
-	if err != nil {
-		fail("definitions.toml: %v", err)
+	univRoutes, univErr := config.LoadUniversal()
+	if univErr != nil {
+		fail("definitions.toml: %v", univErr)
 	} else {
 		ok("definitions.toml: %d universal LSP(s)", len(univRoutes))
 	}
@@ -113,14 +118,27 @@ func cmdDoctor(args []string) error {
 		}
 	}
 
-	// 5. Project config + shims.
-	routes, routeErr := config.ResolveSourced(found.Root)
-	if routeErr != nil {
-		fail("project routes: %v", routeErr)
-	}
-	fmtRules, fmtErr := config.LoadFormatRules(found.Root)
-	if fmtErr != nil {
-		fail("project formatters: %v", fmtErr)
+	// 5. Project config + shims. If definitions.toml already failed to load,
+	// skip ResolveSourced/LoadFormatRules so the same syntax error is not
+	// reported and counted three times.
+	var (
+		routes   []config.SourcedRoute
+		routeErr error
+		fmtRules []config.FormatRule
+		fmtErr   error
+	)
+	if univErr == nil {
+		routes, routeErr = config.ResolveSourced(found.Root)
+		if routeErr != nil {
+			fail("project routes: %v", routeErr)
+		}
+		fmtRules, fmtErr = config.LoadFormatRules(found.Root)
+		if fmtErr != nil {
+			fail("project formatters: %v", fmtErr)
+		}
+	} else {
+		routeErr = univErr
+		fmtErr = univErr
 	}
 
 	if routeErr == nil {
@@ -143,10 +161,12 @@ func cmdDoctor(args []string) error {
 		}
 
 		for _, r := range routes {
-			if r.Source == config.SourceUniversal {
-				if nameErr == nil {
-					addBin(univName, r.Name)
+			if r.Container == config.UniversalKeyword {
+				if nameErr != nil {
+					fail("route %s: %v", r.Name, nameErr)
+					continue
 				}
+				addBin(univName, r.Name)
 				continue
 			}
 			cName, err := r.ResolveContainer(found.Root)
@@ -154,25 +174,24 @@ func cmdDoctor(args []string) error {
 				fail("route %s: %v", r.Name, err)
 				continue
 			}
-			if cName == config.UniversalKeyword {
-				if nameErr == nil {
-					addBin(univName, r.Name)
-				}
-			} else {
-				addBin(cName, r.Name)
-			}
+			addBin(cName, r.Name)
 		}
 		if fmtErr == nil {
 			for _, rule := range fmtRules {
-				cName, err := rule.ResolveContainer(found.Root)
-				if err != nil {
-					continue
-				}
-				if cName == config.UniversalKeyword {
+				var cName string
+				if rule.Container == config.UniversalKeyword {
 					if nameErr != nil {
+						fail("formatter %s: %v", rule.Section, nameErr)
 						continue
 					}
 					cName = univName
+				} else {
+					var err error
+					cName, err = rule.ResolveContainer(found.Root)
+					if err != nil {
+						fail("formatter %s: %v", rule.Section, err)
+						continue
+					}
 				}
 				for _, step := range rule.Steps {
 					if len(step) > 0 && step[0] != "" {
