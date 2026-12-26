@@ -141,7 +141,10 @@ func cmdHelp(args []string) error {
 }
 
 func displayHelpInPager(pager, topicName, content string) error {
-	parts := strings.Fields(pager)
+	parts, err := splitCommand(pager)
+	if err != nil {
+		return fmt.Errorf("help: pager %q: %w", pager, err)
+	}
 	if len(parts) == 0 {
 		return errors.New("help: pager command is empty")
 	}

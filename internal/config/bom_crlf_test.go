@@ -11,10 +11,11 @@ func TestParseAcceptsUTF8BOMAndCRLF(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse BOM+CRLF: %v", err)
 	}
-	if doc["universal"]["mount"] != "/workspaces/{name}" {
-		t.Errorf("mount = %q", doc["universal"]["mount"])
+	if mount, _ := doc.Get("universal", "mount"); mount != "/workspaces/{name}" {
+		t.Errorf("mount = %q", mount)
 	}
-	lsps, err := ParseArray(doc["universal"]["lsps"])
+	lspsRaw, _ := doc.Get("universal", "lsps")
+	lsps, err := ParseArray(lspsRaw)
 	if err != nil || len(lsps) != 2 || lsps[0] != "gopls" || lsps[1] != "taplo" {
 		t.Errorf("lsps = %v, %v", lsps, err)
 	}

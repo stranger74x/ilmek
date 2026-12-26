@@ -48,6 +48,11 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 	for _, rel := range rels {
 		refContent := refFiles[rel]
 		destPath := filepath.Join(destDir, filepath.FromSlash(rel))
+		if fi, statErr := os.Stat(destPath); statErr == nil && fi.IsDir() {
+			fmt.Printf("differs: %s (local path is a directory, reference is a file)\n", rel)
+			diffCount++
+			continue
+		}
 		destBytes, err := os.ReadFile(destPath) //nolint:gosec // G304: reading user's own config/project file to diff against reference
 		if errors.Is(err, fs.ErrNotExist) {
 			missing = append(missing, rel)
@@ -119,7 +124,10 @@ func diffReferenceFiles(destDir string, refFiles map[string]string, tool, missin
 }
 
 func runDiffTool(tool, destPath, refPath string) error {
-	parts := strings.Fields(tool)
+	parts, err := splitCommand(tool)
+	if err != nil {
+		return fmt.Errorf("diff tool %q: %w", tool, err)
+	}
 	if len(parts) == 0 {
 		return errors.New("diff tool command is empty")
 	}
@@ -138,6 +146,52 @@ func runDiffTool(tool, destPath, refPath string) error {
 		return fmt.Errorf("diff tool %q failed: %w", tool, err)
 	}
 	return nil
+}
+
+// splitCommand splits a shell-style command string (like `--tool` or
+// `help_pager`) into argv tokens, honoring single and double quotes so paths
+// with spaces (e.g. `"C:\Program Files\...\code.exe" --diff`) and quoted flags
+// (e.g. `nvim -c 'set diffopt+=vertical' -d`) work cleanly.
+func splitCommand(s string) ([]string, error) {
+	var (
+		args    []string
+		cur     strings.Builder
+		inToken bool
+		quote   byte
+	)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else if quote == '"' && c == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\\') {
+				i++
+				cur.WriteByte(s[i])
+			} else {
+				cur.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			inToken = true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if inToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		default:
+			cur.WriteByte(c)
+			inToken = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unterminated %c quote", quote)
+	}
+	if inToken {
+		args = append(args, cur.String())
+	}
+	return args, nil
 }
 
 func printUnifiedDiff(diffBin, gitBin, destPath, refPath, rel string) error {

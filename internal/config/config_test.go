@@ -248,9 +248,9 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		for _, keys := range doc {
-			for _, raw := range keys {
-				_, _ = ParseArray(raw)
+		for _, keys := range doc.sections {
+			for _, v := range keys {
+				_, _ = ParseArray(v.Raw)
 			}
 		}
 		_, _ = routesFromDoc(doc)
@@ -522,4 +522,60 @@ func TestEditDistance(t *testing.T) {
 			t.Errorf("editDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
 	}
+}
+
+func TestParserHardeningAndTypeSeparation(t *testing.T) {
+	// Quoted key containing '=' parses cleanly.
+	doc, err := Parse(strings.NewReader("[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"a=b.txt\" = [\"fmt\"]\n"))
+	if err != nil {
+		t.Fatalf("quoted key with '=': %v", err)
+	}
+	rules, err := formatRulesFromDoc(doc, SourceProject)
+	if err != nil || len(rules) != 1 || rules[0].Pattern != "a=b.txt" {
+		t.Fatalf("formatRulesFromDoc = %+v, %v", rules, err)
+	}
+
+	// Interior brackets in section headers and empty keys are rejected.
+	for _, bad := range []string{
+		"[a] [b]\nmount = \"/ws\"\n",
+		" = \"universal:/ws\"\n",
+		"[box]\nlsps = [\"a\", \"b\n",
+		"[box]\nlsps = [\n\"a\rb\"\n]\n",
+	} {
+		if _, err := Parse(strings.NewReader(bad)); err == nil {
+			t.Errorf("Parse accepted invalid input %q", bad)
+		}
+	}
+
+	// String vs array confusion is caught in both directions.
+	if _, err := routesFromDoc(mustParseDoc(t, "[box]\nmount = \"/ws\"\nlsps = \"[\\\"gopls\\\"]\"\n")); err == nil {
+		t.Error("routesFromDoc accepted quoted string as lsps array")
+	}
+	if _, err := formatRulesFromDoc(mustParseDoc(t, "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = \"[\\\"gofmt\\\"]\"\n"), SourceProject); err == nil {
+		t.Error("formatRulesFromDoc accepted quoted string as formatter command array")
+	}
+	if _, err := formatRulesFromDoc(mustParseDoc(t, "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n'*.go' = [\"gofmt\"]\n"), SourceProject); err == nil {
+		t.Error("formatRulesFromDoc accepted single-quoted pattern key")
+	}
+	if _, err := formatRulesFromDoc(mustParseDoc(t, "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"{path}\"]\n"), SourceProject); err == nil {
+		t.Error("formatRulesFromDoc accepted {path} as argv[0]")
+	}
+	if _, err := ParseArray(`[,,,]`); err == nil {
+		t.Error("ParseArray accepted empty interior commas")
+	}
+	if _, err := ParseArray(`["a", , "b"]`); err == nil {
+		t.Error("ParseArray accepted double comma")
+	}
+	if err := checkMount("/.."); err == nil {
+		t.Error("checkMount accepted /..")
+	}
+}
+
+func mustParseDoc(t *testing.T, src string) Doc {
+	t.Helper()
+	d, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", src, err)
+	}
+	return d
 }

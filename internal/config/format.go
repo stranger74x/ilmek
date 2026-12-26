@@ -65,13 +65,19 @@ func formatRulesFromDoc(doc Doc, source string) ([]FormatRule, error) {
 			continue
 		}
 		table := "[" + name + "]"
+		if container == "" {
+			return nil, fmt.Errorf("%s: missing container name before %q", table, formatSuffix)
+		}
 		tables[container] = true
 
-		if _, ok := doc.Get(container, "lsps"); !ok {
+		if _, ok := doc.GetValue(container, "lsps"); !ok {
 			return nil, fmt.Errorf("%s: needs a section [%s] with 'mount' and 'lsps' for the container it "+
 				"runs in (write lsps = [] if the container has no language servers)", table, container)
 		}
-		mount, ok := doc.Get(container, "mount")
+		mount, ok, err := doc.GetString(container, "mount")
+		if err != nil {
+			return nil, fmt.Errorf("[%s]: %w", container, err)
+		}
 		if !ok {
 			return nil, fmt.Errorf("[%s]: block form (has 'lsps') requires 'mount'", container)
 		}
@@ -83,25 +89,28 @@ func formatRulesFromDoc(doc Doc, source string) ([]FormatRule, error) {
 			return nil, err
 		}
 
-		keys := make([]string, 0, len(doc[name]))
-		for k := range doc[name] {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys) // so an error always names the same entry first
+		keys := doc.Keys(name)
 		if len(keys) == 0 {
 			return nil, fmt.Errorf("%s: has no formatters", table)
 		}
 		for _, rawKey := range keys {
 			pattern := rawKey
-			if strings.HasPrefix(rawKey, `"`) {
+			switch {
+			case strings.HasPrefix(rawKey, `"`):
 				if pattern, err = unquoteString(rawKey); err != nil {
 					return nil, fmt.Errorf("%s: pattern %s: %w", table, rawKey, err)
 				}
+			case strings.HasPrefix(rawKey, `'`):
+				return nil, fmt.Errorf("%s: pattern %s: single-quoted keys are not supported (use double quotes)", table, rawKey)
 			}
 			if err := checkPattern(pattern); err != nil {
 				return nil, fmt.Errorf("%s: pattern %q: %w", table, pattern, err)
 			}
-			steps, err := parseFormatSteps(doc[name][rawKey])
+			rawSteps, _, err := doc.GetArrayRaw(name, rawKey)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %q: the command must be an array like [\"goimports\"] (or a list of them, for a chain): %w", table, pattern, err)
+			}
+			steps, err := parseFormatSteps(rawSteps)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %q: %w", table, pattern, err)
 			}
@@ -130,7 +139,10 @@ func formatRulesFromDoc(doc Doc, source string) ([]FormatRule, error) {
 
 // formatTimeout reads the optional format-timeout of a container's section.
 func formatTimeout(doc Doc, container string) (time.Duration, error) {
-	raw, ok := doc.Get(container, "format-timeout")
+	raw, ok, err := doc.GetString(container, "format-timeout")
+	if err != nil {
+		return 0, fmt.Errorf("[%s]: %w", container, err)
+	}
 	if !ok {
 		return DefaultFormatTimeout, nil
 	}
@@ -194,8 +206,8 @@ func parseFormatSteps(raw string) ([][]string, error) {
 		if len(argv) == 0 || argv[0] == "" {
 			return nil, fmt.Errorf("%sthe command is empty", where)
 		}
-		if strings.Contains(argv[0], "{file}") {
-			return nil, fmt.Errorf("%sthe command itself cannot be {file}: it is the place of the file in an argument", where)
+		if strings.Contains(argv[0], "{file}") || strings.Contains(argv[0], "{path}") {
+			return nil, fmt.Errorf("%sthe command itself cannot be {file} or {path}: placeholders belong in arguments", where)
 		}
 	}
 	return steps, nil

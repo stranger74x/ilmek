@@ -117,10 +117,10 @@ Usage:
                                       (run after editing definitions.toml or .ilmek.toml)
   ilmek up      [--project DIR]       start the universal container for a project
   ilmek down    [--project DIR]       stop the universal container for a project
-  ilmek status  [--project DIR] [--all] [--json]
+  ilmek status  [--project DIR] [-a|--all] [--json]
                                       show the universal container, the project's own
                                       routes and formatters (or why they cannot be read);
-                                      --all adds the universal ones, --json prints JSON
+                                      -a/--all adds the universal ones, --json prints JSON
   ilmek doctor  [--project DIR]       check engine, compose, config, shims, universal image,
                                       and whether routed binaries exist in running containers
   ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
@@ -562,8 +562,12 @@ func syncShims(names []string) (shimsDir string, added int, err error) {
 // writeIfMissing creates path with content unless it already exists (an
 // existing file is yours, and is never touched).
 func writeIfMissing(path, content string) error {
-	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+	_, err := os.Stat(path)
+	if err == nil {
 		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { //nolint:gosec // G306: config files with routes and compose settings, nothing secret
 		return err
@@ -572,12 +576,6 @@ func writeIfMissing(path, content string) error {
 	return nil
 }
 
-// cmdSync fills in any shim missing for what this project's config
-// actually declares - the universal table plus (if present) the current
-// project's own .ilmek.toml. Run it after writing a new route, before
-// starting the editor. Existing shims that already point at this binary
-// are left untouched and not reported; only what actually changed is
-// printed.
 // requireSetup says what to do when ilmek has not been set up on this machine
 // yet. Without it `sync` reports "up to date, 0 programs" and `up` hands the
 // compose tool a file that is not there.
@@ -1146,7 +1144,11 @@ func printStatus(w io.Writer, in statusInput) error {
 
 	fmt.Fprintln(w)
 	if len(shown) == 0 {
-		fmt.Fprintln(w, "no project-specific routes")
+		if in.All {
+			fmt.Fprintln(w, "no routes")
+		} else {
+			fmt.Fprintln(w, "no project-specific routes")
+		}
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		if in.All {
@@ -1207,7 +1209,11 @@ func printFormatters(w io.Writer, in statusInput) error {
 		}
 	}
 	if len(shown) == 0 {
-		fmt.Fprintln(w, "no project-specific formatters")
+		if in.All {
+			fmt.Fprintln(w, "no formatters")
+		} else {
+			fmt.Fprintln(w, "no project-specific formatters")
+		}
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		if in.All {
@@ -1333,6 +1339,8 @@ func editorEnv(env []string, shimsDir string) []string {
 				pathSet = true
 				if hasPathPrefix(rest, shimsDir, front) {
 					out = append(out, kv) // already there
+				} else if rest == "" {
+					out = append(out, k+"="+shimsDir)
 				} else {
 					out = append(out, k+"="+front+rest)
 				}

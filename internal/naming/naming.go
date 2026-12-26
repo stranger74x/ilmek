@@ -10,6 +10,8 @@ package naming
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
@@ -72,17 +74,13 @@ func UniversalContainerWithFlavor(projectRoot string, f hostpath.Flavor) (string
 			}
 			// Resolve symlinks only when running natively on Windows.
 			if hostpath.Native().IsWindows() {
-				if resolved, err := filepath.EvalSymlinks(f.ToNative(slash)); err == nil {
+				if resolved, err := evalSymlinksOrAncestor(f.ToNative(slash)); err == nil {
 					if s, err := f.FromNative(resolved); err == nil {
 						slash = s
 					}
 				}
 			}
-			hashInput = strings.ToLower(slash)
-			base = path.Base(slash)
-			sum := sha256.Sum256([]byte(hashInput))
-			short := hex.EncodeToString(sum[:])[:8]
-			return prefix + slugify(base) + "-" + short, nil
+			return formatUniversalName(path.Base(slash), strings.ToLower(slash)), nil
 		}
 	}
 	abs, err := filepath.Abs(projectRoot)
@@ -91,7 +89,7 @@ func UniversalContainerWithFlavor(projectRoot string, f hostpath.Flavor) (string
 	}
 	abs = filepath.Clean(abs)
 	if f.CaseInsensitive() {
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		if resolved, err := evalSymlinksOrAncestor(abs); err == nil {
 			abs = filepath.Clean(resolved)
 		}
 		hashInput = strings.ToLower(abs)
@@ -100,12 +98,40 @@ func UniversalContainerWithFlavor(projectRoot string, f hostpath.Flavor) (string
 	}
 	base = filepath.Base(abs)
 
+	return formatUniversalName(base, hashInput), nil
+}
+
+func formatUniversalName(base, hashInput string) string {
 	sum := sha256.Sum256([]byte(hashInput))
 	short := hex.EncodeToString(sum[:])[:8]
+	return prefix + slugify(base) + "-" + short
+}
 
-	slug := slugify(base)
-
-	return prefix + slug + "-" + short, nil
+// evalSymlinksOrAncestor resolves symlinks on p, and if p itself was deleted
+// (e.g. `ilmek down --project /deleted/dir` under macOS /var -> /private/var),
+// resolves symlinks on the nearest existing ancestor and re-appends the tail so
+// the derived container name still matches what `ilmek up` created.
+func evalSymlinksOrAncestor(p string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(p)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	var tail []string
+	cur := filepath.Clean(p)
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if r, rerr := filepath.EvalSymlinks(cur); rerr == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r, nil
+		}
+	}
 }
 
 // slugify lowercases s and keeps only its ASCII letters and digits,

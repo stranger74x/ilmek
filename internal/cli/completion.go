@@ -82,9 +82,16 @@ const bashCompletionScript = `# bash completion for ilmek
 # Or eval: source <(ilmek completion bash)
 
 _ilmek_completions() {
-    local cur prev cmd i tmpl
+    local cur prev cmd i tmpl has_scope_flag
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
+    # Default bash COMP_WORDBREAKS splits "--flag=val" into "--flag", "=", "val".
+    if [[ "${prev}" == "=" && ${COMP_CWORD} -ge 2 ]]; then
+        prev="${COMP_WORDS[COMP_CWORD-2]}"
+    elif [[ "${cur}" == "=" && ${COMP_CWORD} -ge 1 ]]; then
+        prev="${COMP_WORDS[COMP_CWORD-1]}"
+        cur=""
+    fi
 
     local cmds="setup init sync up down status doctor run clean version format-lsp completion help"
 
@@ -112,7 +119,15 @@ _ilmek_completions() {
             esac
             if [[ "${cur}" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--engine --diff --tool --to" -- "${cur}") )
-            else
+                return 0
+            fi
+            has_scope_flag=0
+            for ((i=2; i < COMP_CWORD; i++)); do
+                case "${COMP_WORDS[i]}" in
+                    --diff|--tool|--tool=*|--to|--to=*) has_scope_flag=1 ;;
+                esac
+            done
+            if [[ ${has_scope_flag} -eq 1 ]]; then
                 COMPREPLY=( $(compgen -W "core templates" -- "${cur}") )
             fi
             ;;
@@ -136,8 +151,12 @@ _ilmek_completions() {
             fi
             tmpl=""
             for ((i=2; i < COMP_CWORD; i++)); do
-                if [[ "${COMP_WORDS[i]}" == "-t" || "${COMP_WORDS[i]}" == "--template" ]] && (( i + 1 < COMP_CWORD )); then
-                    tmpl="${COMP_WORDS[i+1]}"
+                if [[ "${COMP_WORDS[i]}" == "-t" || "${COMP_WORDS[i]}" == "--template" ]]; then
+                    if [[ "${COMP_WORDS[i+1]}" == "=" ]] && (( i + 2 < COMP_CWORD )); then
+                        tmpl="${COMP_WORDS[i+2]}"
+                    elif (( i + 1 < COMP_CWORD )); then
+                        tmpl="${COMP_WORDS[i+1]}"
+                    fi
                 elif [[ "${COMP_WORDS[i]}" == --template=* ]]; then
                     tmpl="${COMP_WORDS[i]#--template=}"
                 elif [[ "${COMP_WORDS[i]}" == -t=* ]]; then
@@ -157,7 +176,7 @@ _ilmek_completions() {
             if [[ "${prev}" == "--project" ]]; then
                 COMPREPLY=( $(compgen -d -- "${cur}") )
             elif [[ "${cur}" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--project --all --json" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "--project -a --all --json" -- "${cur}") )
             fi
             ;;
         help)
@@ -258,7 +277,7 @@ _ilmek() {
         status)
             _arguments \
                 '--project[project directory]:directory:_directories' \
-                '--all[include universal routes]' \
+                '(-a --all)'{-a,--all}'[include universal routes]' \
                 '--json[output status as JSON]'
             ;;
         help)
@@ -330,7 +349,7 @@ complete -c ilmek -n "__fish_seen_subcommand_from setup" -l engine -xa "podman d
 complete -c ilmek -n "__fish_seen_subcommand_from setup" -l diff -d "Diff against binary defaults"
 complete -c ilmek -n "__fish_seen_subcommand_from setup" -l tool -r -d "Interactive diff tool"
 complete -c ilmek -n "__fish_seen_subcommand_from setup" -l to -xa "(__fish_complete_directories)" -d "Export fresh defaults to directory"
-complete -c ilmek -n "__fish_seen_subcommand_from setup" -a "core templates"
+complete -c ilmek -n "__fish_seen_subcommand_from setup; and __fish_contains_opt diff tool to" -a "core templates"
 
 # init
 complete -c ilmek -n "__fish_seen_subcommand_from init" -l project -xa "(__fish_complete_directories)" -d "Target project directory"
@@ -343,7 +362,7 @@ complete -c ilmek -n "__fish_seen_subcommand_from init; and not __fish_contains_
 
 # sync, up, down, doctor, status
 complete -c ilmek -n "__fish_seen_subcommand_from sync up down doctor status" -l project -xa "(__fish_complete_directories)" -d "Project directory"
-complete -c ilmek -n "__fish_seen_subcommand_from status" -l all -d "Include universal routes"
+complete -c ilmek -n "__fish_seen_subcommand_from status" -s a -l all -d "Include universal routes"
 complete -c ilmek -n "__fish_seen_subcommand_from status" -l json -d "Output status as JSON"
 
 # help
@@ -365,7 +384,9 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
 
     $tokens = @()
     foreach ($el in $commandAst.CommandElements) {
-        $tokens += $el.Extent.Text
+        if ($el.Extent.StartOffset -lt $cursorPosition) {
+            $tokens += $el.Extent.Text
+        }
     }
     $completeEmpty = ($wordToComplete -eq '')
     $argCount = $tokens.Count
@@ -422,7 +443,7 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
             }
             if ($wordToComplete -like '-*') {
                 @('--engine', '--diff', '--tool', '--to') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
-            } else {
+            } elseif ($tokens -contains '--diff' -or $tokens -contains '--tool' -or $tokens -contains '--to' -or ($tokens | Where-Object { $_ -like '--tool=*' -or $_ -like '--to=*' })) {
                 @('core', 'templates') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Setup scope' }
             }
         }
@@ -457,7 +478,12 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
         }
         'status' {
             if ($prev -ne '--project' -and $wordToComplete -like '-*') {
-                @('--project', '--all', '--json') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+                @('--project', '-a', '--all', '--json') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
+            }
+        }
+        'run' {
+            if ($argCount -eq 2) {
+                Get-Command -Name "$wordToComplete*" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name -Unique | ForEach-Object { & $makeResult $_ 'Command' }
             }
         }
         'help' {

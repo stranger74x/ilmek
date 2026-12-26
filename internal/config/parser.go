@@ -34,17 +34,26 @@ import (
 	"strings"
 )
 
-// Doc is a parsed config file: section name -> key -> raw value.
+// Value is one parsed entry in a Doc, preserving whether it was written as a
+// double-quoted string or as a bracketed array literal ([...]).
+type Value struct {
+	Raw     string
+	IsArray bool
+}
+
+// Doc is a parsed config file: section name -> key -> Value.
 // The top-level (pre-section) keys live under the "" section. Array
 // values (see ParseArray) are stored as their raw, unparsed "[...]" text -
 // callers that expect an array call ParseArray on the value themselves.
-type Doc map[string]map[string]string
+type Doc struct {
+	sections map[string]map[string]Value
+}
 
 // ParseFile reads and parses path into a Doc.
 func ParseFile(path string) (Doc, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: reading the config file the caller named is what this does
 	if err != nil {
-		return nil, err
+		return Doc{}, err
 	}
 	defer f.Close()
 	return Parse(f)
@@ -52,7 +61,7 @@ func ParseFile(path string) (Doc, error) {
 
 // Parse reads a Doc from r.
 func Parse(r io.Reader) (Doc, error) {
-	doc := Doc{"": {}}
+	doc := Doc{sections: map[string]map[string]Value{"": {}}}
 	section := ""
 	scanner := bufio.NewScanner(r)
 	lineNo := 0
@@ -63,7 +72,7 @@ func Parse(r io.Reader) (Doc, error) {
 			raw = strings.TrimPrefix(raw, "\xef\xbb\xbf") // UTF-8 BOM (e.g. Notepad)
 		}
 		if strings.ContainsRune(raw, '\r') {
-			return nil, fmt.Errorf("line %d: unexpected carriage return", lineNo)
+			return Doc{}, fmt.Errorf("line %d: unexpected carriage return", lineNo)
 		}
 		line := stripComment(strings.TrimSpace(raw))
 		if line == "" {
@@ -71,52 +80,107 @@ func Parse(r io.Reader) (Doc, error) {
 		}
 		if strings.HasPrefix(line, "[") {
 			if !strings.HasSuffix(line, "]") {
-				return nil, fmt.Errorf("line %d: malformed section header %q", lineNo, line)
+				return Doc{}, fmt.Errorf("line %d: malformed section header %q", lineNo, line)
 			}
 			section = strings.TrimSpace(line[1 : len(line)-1])
-			if section == "" || strings.HasPrefix(section, "[") {
-				return nil, fmt.Errorf("line %d: unsupported section header %q", lineNo, line)
+			if section == "" || strings.ContainsAny(section, "[]") {
+				return Doc{}, fmt.Errorf("line %d: unsupported section header %q", lineNo, line)
 			}
-			if _, ok := doc[section]; ok {
-				return nil, fmt.Errorf("line %d: section [%s] appears twice", lineNo, section)
+			if _, ok := doc.sections[section]; ok {
+				return Doc{}, fmt.Errorf("line %d: section [%s] appears twice", lineNo, section)
 			}
-			doc[section] = map[string]string{}
+			doc.sections[section] = map[string]Value{}
 			continue
 		}
-		eq := strings.Index(line, "=")
+		eq := indexOutsideStrings(line, '=')
 		if eq < 0 {
-			return nil, fmt.Errorf("line %d: expected key = value, got %q", lineNo, line)
+			return Doc{}, fmt.Errorf("line %d: expected key = value, got %q", lineNo, line)
 		}
 		key := strings.TrimSpace(line[:eq])
 		val := strings.TrimSpace(line[eq+1:])
+		if key == "" {
+			return Doc{}, fmt.Errorf("line %d: empty key before '='", lineNo)
+		}
 
-		if _, dup := doc[section][key]; dup {
-			return nil, fmt.Errorf("line %d: key %q is set twice", lineNo, key)
+		if _, dup := doc.sections[section][key]; dup {
+			return Doc{}, fmt.Errorf("line %d: key %q is set twice", lineNo, key)
 		}
 
 		if strings.HasPrefix(val, "[") {
 			// An array may continue on the following lines until its
 			// closing bracket - the only continuation the parser supports;
 			// everything else is strictly one key = value per line.
-			for !arrayClosed(val) {
+			openLine := lineNo
+			var b strings.Builder
+			b.WriteString(val)
+			depth, inString, closed := scanArraySegment(0, val)
+			if inString {
+				return Doc{}, fmt.Errorf("line %d: unterminated string in array for key %q", lineNo, key)
+			}
+			for !closed {
 				if !scanner.Scan() {
-					return nil, fmt.Errorf("line %d: unterminated array for key %q", lineNo, key)
+					if err := scanner.Err(); err != nil {
+						return Doc{}, err
+					}
+					return Doc{}, fmt.Errorf("line %d: unterminated array for key %q", openLine, key)
 				}
 				lineNo++
-				val += " " + stripComment(strings.TrimSpace(scanner.Text()))
+				contRaw := scanner.Text()
+				if strings.ContainsRune(contRaw, '\r') {
+					return Doc{}, fmt.Errorf("line %d: unexpected carriage return", lineNo)
+				}
+				seg := stripComment(strings.TrimSpace(contRaw))
+				if seg == "" {
+					continue
+				}
+				b.WriteByte(' ')
+				b.WriteString(seg)
+				depth, inString, closed = scanArraySegment(depth, seg)
+				if inString {
+					return Doc{}, fmt.Errorf("line %d: unterminated string in array for key %q", lineNo, key)
+				}
 			}
+			doc.sections[section][key] = Value{Raw: b.String(), IsArray: true}
 		} else {
 			var err error
 			if val, err = unquoteString(val); err != nil {
-				return nil, fmt.Errorf("line %d: key %q: %w", lineNo, key, err)
+				return Doc{}, fmt.Errorf("line %d: key %q: %w", lineNo, key, err)
 			}
+			doc.sections[section][key] = Value{Raw: val, IsArray: false}
 		}
-		doc[section][key] = val
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return Doc{}, err
 	}
 	return doc, nil
+}
+
+// scanArraySegment advances bracket depth across one single-line segment of a
+// bracketed array literal (outside double-quoted strings). It reports the
+// updated depth, whether a quote was left open at end of line, and whether the
+// outermost array closed.
+func scanArraySegment(depth int, s string) (nextDepth int, inString, closed bool) {
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[':
+			depth++
+		case c == ']':
+			depth--
+			if depth <= 0 {
+				return depth, false, true
+			}
+		}
+	}
+	return depth, inString, false
 }
 
 // indexOutsideStrings returns the index of the first target byte in s that
@@ -148,42 +212,13 @@ func stripComment(line string) string {
 	return line
 }
 
-// arrayClosed reports whether the array that started in s has been closed:
-// its brackets, counted outside strings, are balanced (a '[' or ']' inside a
-// string does not count). A list of arrays closes at the last bracket, not the
-// first.
-func arrayClosed(s string) bool {
-	depth := 0
-	inString, escaped := false, false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case escaped:
-			escaped = false
-		case inString && c == '\\':
-			escaped = true
-		case c == '"':
-			inString = !inString
-		case inString:
-		case c == '[':
-			depth++
-		case c == ']':
-			depth--
-			if depth <= 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // unquoteString reads s as exactly one double-quoted string. Anything else
 // is an error: an unterminated quote, text after the closing quote, a
 // single-quoted or bare value. Taking those "as they are" would hand a
 // quote character or a stray word on as part of the value.
 func unquoteString(s string) (string, error) {
 	if !strings.HasPrefix(s, `"`) {
-		return "", fmt.Errorf("expected a double-quoted string, got %s", s)
+		return "", fmt.Errorf("expected a double-quoted string, got %q", s)
 	}
 	v, err := strconv.Unquote(s)
 	if err != nil {
@@ -193,8 +228,9 @@ func unquoteString(s string) (string, error) {
 }
 
 // ParseArray parses a raw "[\"a\", \"b\"]"-shaped value (as stored verbatim
-// in a Doc by Parse) into its string elements. Trailing commas and blank
-// entries are ignored, matching common hand-edited TOML-array habits.
+// in a Doc by Parse) into its string elements. A single trailing comma is
+// allowed, matching common hand-edited TOML-array habits; empty interior
+// entries (e.g. ["a", , "b"] or [,]) are rejected.
 //
 // Each element must be a well-formed quoted string on its own: a missing
 // comma between two entries would otherwise merge them into one garbage
@@ -210,10 +246,13 @@ func ParseArray(raw string) ([]string, error) {
 	}
 	parts := splitOutsideStrings(inner, ',')
 	out := make([]string, 0, len(parts))
-	for _, p := range parts {
+	for i, p := range parts {
 		p = strings.TrimSpace(p)
 		if p == "" {
-			continue // trailing comma
+			if i == len(parts)-1 && len(out) > 0 {
+				continue // trailing comma after at least one element
+			}
+			return nil, fmt.Errorf("empty array element in %q", raw)
 		}
 		s, err := unquoteString(p)
 		if err != nil {
@@ -236,8 +275,9 @@ func IsArrayOfArrays(raw string) bool {
 }
 
 // ParseArrays parses a raw list of arrays, [["a", "b"], ["c"]], into its
-// arrays. As in ParseArray, a trailing comma is fine and a missing comma is an
-// error. Nothing but arrays may be in it, and they may hold only strings.
+// arrays. As in ParseArray, a single trailing comma is fine and empty interior
+// entries or missing commas are errors. Nothing but arrays may be in it, and
+// they may hold only strings.
 func ParseArrays(raw string) ([][]string, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
@@ -247,11 +287,15 @@ func ParseArrays(raw string) ([][]string, error) {
 	if inner == "" {
 		return nil, nil
 	}
+	parts := splitOutsideStrings(inner, ',')
 	var out [][]string
-	for _, p := range splitOutsideStrings(inner, ',') {
+	for i, p := range parts {
 		p = strings.TrimSpace(p)
 		if p == "" {
-			continue // trailing comma
+			if i == len(parts)-1 && len(out) > 0 {
+				continue // trailing comma
+			}
+			return nil, fmt.Errorf("empty list element in %q", raw)
 		}
 		if !strings.HasPrefix(p, "[") {
 			return nil, fmt.Errorf("expected an array like [\"a\", \"b\"] inside the list, got %s "+
@@ -294,15 +338,47 @@ func splitOutsideStrings(s string, sep byte) []string {
 	return append(parts, s[start:])
 }
 
-// Get returns the value of key in section (or "" for top-level), and
-// whether it was present.
-func (d Doc) Get(section, key string) (string, bool) {
-	m, ok := d[section]
+// GetValue returns the typed Value for key in section (or "" for top-level).
+func (d Doc) GetValue(section, key string) (Value, bool) {
+	m, ok := d.sections[section]
 	if !ok {
-		return "", false
+		return Value{}, false
 	}
 	v, ok := m[key]
 	return v, ok
+}
+
+// Get returns the raw value of key in section (or "" for top-level), and
+// whether it was present.
+func (d Doc) Get(section, key string) (string, bool) {
+	v, ok := d.GetValue(section, key)
+	return v.Raw, ok
+}
+
+// GetString returns key's value when it was written as a double-quoted string,
+// rejecting array literals.
+func (d Doc) GetString(section, key string) (string, bool, error) {
+	v, ok := d.GetValue(section, key)
+	if !ok {
+		return "", false, nil
+	}
+	if v.IsArray {
+		return "", true, fmt.Errorf("key %q must be a double-quoted string, not an array", key)
+	}
+	return v.Raw, true, nil
+}
+
+// GetArrayRaw returns key's raw "[...]" text when it was written as an array
+// literal, rejecting scalar strings.
+func (d Doc) GetArrayRaw(section, key string) (string, bool, error) {
+	v, ok := d.GetValue(section, key)
+	if !ok {
+		return "", false, nil
+	}
+	if !v.IsArray {
+		return "", true, fmt.Errorf("key %q must be an array, not a string", key)
+	}
+	return v.Raw, true, nil
 }
 
 // GetDefault returns the value or def if absent.
@@ -313,11 +389,25 @@ func (d Doc) GetDefault(section, key, def string) string {
 	return def
 }
 
+// Keys returns the sorted key names present in section.
+func (d Doc) Keys(section string) []string {
+	m := d.sections[section]
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Sections returns all section names except "", sorted (map order is
 // random, and results must not depend on it).
 func (d Doc) Sections() []string {
-	out := make([]string, 0, len(d))
-	for k := range d {
+	out := make([]string, 0, len(d.sections))
+	for k := range d.sections {
 		if k != "" {
 			out = append(out, k)
 		}

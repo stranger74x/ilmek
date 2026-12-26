@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stranger74x/ilmek/internal/agent"
 )
@@ -34,30 +36,34 @@ func checkKeys(doc Doc, section string, allowed ...string) error {
 }
 
 func checkKeysHint(doc Doc, section string, allowed, otherForm []string) error {
-	keys := make([]string, 0, len(doc[section]))
-	for k := range doc[section] {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	// Zero-alloc happy path: track only the lexicographically smallest unknown key.
+	bad := ""
+	hasBad := false
+	for k := range doc.sections[section] {
 		known := false
 		for _, a := range allowed {
-			known = known || k == a
+			if k == a {
+				known = true
+				break
+			}
 		}
-		if known {
-			continue
+		if !known && (!hasBad || k < bad) {
+			bad = k
+			hasBad = true
 		}
-		msg := fmt.Sprintf("unknown key %q (expected %s", k, strings.Join(allowed, ", "))
-		if len(otherForm) > 0 {
-			msg += "; or, for a block of servers, " + strings.Join(otherForm, ", ")
-		}
-		msg += ")"
-		if guess := closestKey(k, append(append([]string{}, allowed...), otherForm...)); guess != "" {
-			msg += fmt.Sprintf(" - did you mean %q?", guess)
-		}
-		return errors.New(msg)
 	}
-	return nil
+	if !hasBad {
+		return nil
+	}
+	msg := fmt.Sprintf("unknown key %q (expected %s", bad, strings.Join(allowed, ", "))
+	if len(otherForm) > 0 {
+		msg += "; or, for a block of servers, " + strings.Join(otherForm, ", ")
+	}
+	msg += ")"
+	if guess := closestKey(bad, append(append([]string{}, allowed...), otherForm...)); guess != "" {
+		msg += fmt.Sprintf(" - did you mean %q?", guess)
+	}
+	return errors.New(msg)
 }
 
 // closestKey is the candidate that key is most likely a misspelling of, or ""
@@ -66,7 +72,7 @@ func closestKey(key string, candidates []string) string {
 	best, bestDist := "", 3
 	for _, c := range candidates {
 		d := editDistance(key, c)
-		if d < bestDist && d*2 < len(c) {
+		if d < bestDist && d*2 < utf8.RuneCountInString(c) {
 			best, bestDist = c, d
 		}
 	}
@@ -105,12 +111,39 @@ func checkBinaryName(name string) error {
 	lower := strings.ToLower(name)
 	stem := strings.TrimSuffix(lower, ".exe")
 	switch {
-	case name == "" || name == "." || name == "..", strings.ContainsAny(name, "/\\:\x00"):
-		return fmt.Errorf("%q is not a usable program name (no empty names, no path separators or \":\")", name)
+	case name == "" || name == "." || name == "..",
+		strings.ContainsAny(name, `/\:"<>|?*`+"\x00"),
+		strings.HasPrefix(name, "-"),
+		hasSpaceOrControl(name):
+		return fmt.Errorf("%q is not a usable program name (no empty names, whitespace, leading '-', or path/filename-reserved characters)", name)
 	case stem == SelfName, strings.HasPrefix(lower, agent.NamePrefix):
 		return fmt.Errorf("%q is reserved for ilmek itself", name)
+	case isWindowsDeviceName(stem):
+		return fmt.Errorf("%q is a reserved Windows device name", name)
 	}
 	return nil
+}
+
+func hasSpaceOrControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isWindowsDeviceName(stem string) bool {
+	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
+		stem = stem[:dot]
+	}
+	switch stem {
+	case "con", "prn", "aux", "nul",
+		"com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+		"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9":
+		return true
+	}
+	return false
 }
 
 // checkContainer accepts UniversalKeyword or an OCI container name
@@ -145,7 +178,7 @@ func checkResolvedContainer(name string) error {
 // relative one never matches the absolute paths a server sends, and "/"
 // has no project directory to map.
 func checkMount(mount string) error {
-	if !strings.HasPrefix(mount, "/") || strings.Trim(mount, "/") == "" {
+	if !strings.HasPrefix(mount, "/") || path.Clean(mount) == "/" {
 		return fmt.Errorf("mount %q must be an absolute path inside the container (and not just \"/\")", mount)
 	}
 	return nil
@@ -255,7 +288,7 @@ func TemplatesDir() (string, error) { return inDir("templates") }
 
 // TemplateDir returns ~/.config/ilmek/templates/<name>.
 func TemplateDir(name string) (string, error) {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:`+"\x00") {
 		return "", fmt.Errorf("invalid template name %q", name)
 	}
 	return inDir(filepath.Join("templates", name))
@@ -263,35 +296,50 @@ func TemplateDir(name string) (string, error) {
 
 // LoadRoot loads the top-level engine settings.
 func LoadRoot() (Root, error) {
-	path, err := RootConfigPath()
+	cfgPath, err := RootConfigPath()
 	if err != nil {
 		return Root{}, err
 	}
-	doc, err := ParseFile(path)
+	doc, err := ParseFile(cfgPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Root{OCIEngine: "podman"}, nil
 	}
 	if err != nil {
-		return Root{}, fmt.Errorf("%s: %w", path, err)
+		return Root{}, fmt.Errorf("%s: %w", cfgPath, err)
 	}
 	if err := checkKeys(doc, "", "oci_engine", "config_version", "help_pager"); err != nil {
-		return Root{}, fmt.Errorf("%s: %w", path, err)
+		return Root{}, fmt.Errorf("%s: %w", cfgPath, err)
 	}
 	if sections := doc.Sections(); len(sections) > 0 {
-		return Root{}, fmt.Errorf("%s: unexpected section [%s]", path, sections[0])
+		return Root{}, fmt.Errorf("%s: unexpected section [%s]", cfgPath, sections[0])
 	}
 	var cfgVer int
-	if raw, ok := doc.Get("", "config_version"); ok {
+	if raw, ok, err := doc.GetString("", "config_version"); err != nil {
+		return Root{}, fmt.Errorf("%s: %w", cfgPath, err)
+	} else if ok {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 1 {
-			return Root{}, fmt.Errorf("%s: config_version must be a positive integer string, got %q", path, raw)
+			return Root{}, fmt.Errorf("%s: config_version must be a positive integer string, got %q", cfgPath, raw)
 		}
 		cfgVer = v
 	}
+	engine := "podman"
+	if raw, ok, err := doc.GetString("", "oci_engine"); err != nil {
+		return Root{}, fmt.Errorf("%s: %w", cfgPath, err)
+	} else if ok {
+		engine = strings.TrimSpace(raw)
+		if engine == "" {
+			return Root{}, fmt.Errorf("%s: oci_engine must not be empty", cfgPath)
+		}
+	}
+	pager, _, err := doc.GetString("", "help_pager")
+	if err != nil {
+		return Root{}, fmt.Errorf("%s: %w", cfgPath, err)
+	}
 	return Root{
-		OCIEngine:     doc.GetDefault("", "oci_engine", "podman"),
+		OCIEngine:     engine,
 		ConfigVersion: cfgVer,
-		HelpPager:     strings.TrimSpace(doc.GetDefault("", "help_pager", "")),
+		HelpPager:     strings.TrimSpace(pager),
 	}, nil
 }
 
@@ -337,18 +385,30 @@ func LoadRoot() (Root, error) {
 func routesFromDoc(doc Doc) (map[string]Route, error) {
 	out := map[string]Route{}
 
-	shorthand := make([]string, 0, len(doc[""]))
-	for name := range doc[""] {
-		shorthand = append(shorthand, name)
-	}
-	sort.Strings(shorthand) // so an error always names the same entry first
-	for _, name := range shorthand {
-		route, err := parseShorthand(doc[""][name])
+	for _, rawName := range doc.Keys("") {
+		name := rawName
+		switch {
+		case strings.HasPrefix(rawName, `"`):
+			var err error
+			if name, err = unquoteString(rawName); err != nil {
+				return nil, fmt.Errorf("%s: %w", rawName, err)
+			}
+		case strings.HasPrefix(rawName, `'`):
+			return nil, fmt.Errorf("%s: single-quoted keys are not supported (use double quotes or a bare name)", rawName)
+		}
+		val, _, err := doc.GetString("", rawName)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		route, err := parseShorthand(val)
 		if err == nil {
 			err = checkBinaryName(name)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("key %q is set twice", name)
 		}
 		out[name] = route
 	}
@@ -374,11 +434,18 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 		if strings.HasSuffix(name, formatSuffix) {
 			continue // a container's formatters: see formatRulesFromDoc
 		}
-		if lspsRaw, ok := doc.Get(name, "lsps"); ok {
+		if _, hasLsps := doc.GetValue(name, "lsps"); hasLsps {
 			if err := checkKeys(doc, name, "mount", "lsps", "format-timeout"); err != nil {
 				return nil, fmt.Errorf("[%s]: %w", name, err)
 			}
-			mount, ok := doc.Get(name, "mount")
+			lspsRaw, _, err := doc.GetArrayRaw(name, "lsps")
+			if err != nil {
+				return nil, fmt.Errorf("[%s].lsps: %w", name, err)
+			}
+			mount, ok, err := doc.GetString(name, "mount")
+			if err != nil {
+				return nil, fmt.Errorf("[%s]: %w", name, err)
+			}
 			if !ok {
 				return nil, fmt.Errorf("[%s]: block form (has 'lsps') requires 'mount'", name)
 			}
@@ -399,12 +466,18 @@ func routesFromDoc(doc Doc) (map[string]Route, error) {
 		if err := checkKeysHint(doc, name, []string{"container", "mount"}, []string{"mount", "lsps", "format-timeout"}); err != nil {
 			return nil, fmt.Errorf("[%s]: %w", name, err)
 		}
-		container, ok := doc.Get(name, "container")
+		container, ok, err := doc.GetString(name, "container")
+		if err != nil {
+			return nil, fmt.Errorf("[%s]: %w", name, err)
+		}
 		if !ok {
 			return nil, fmt.Errorf(
 				"[%s]: missing 'container' (for a single-binary entry) or 'lsps' (for a block of them)", name)
 		}
-		mount, ok := doc.Get(name, "mount")
+		mount, ok, err := doc.GetString(name, "mount")
+		if err != nil {
+			return nil, fmt.Errorf("[%s]: %w", name, err)
+		}
 		if !ok {
 			return nil, fmt.Errorf("[%s]: missing required key 'mount'", name)
 		}
@@ -510,17 +583,24 @@ func ResolveSourced(projectRoot string) ([]SourcedRoute, error) {
 	return out, nil
 }
 
-// Resolve is ResolveSourced flattened into a lookup map by binary name.
+// Resolve is ResolveSourced flattened into a lookup map by binary name,
+// skipping intermediate slice/sort work on the LSP shim startup path.
 func Resolve(projectRoot string) (map[string]Route, error) {
-	sourced, err := ResolveSourced(projectRoot)
+	universal, err := LoadUniversal()
 	if err != nil {
 		return nil, err
 	}
-	merged := make(map[string]Route, len(sourced))
-	for _, r := range sourced {
-		merged[r.Name] = r.Route
+	if projectRoot == "" {
+		return universal, nil
 	}
-	return merged, nil
+	project, err := LoadProject(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	for name, route := range project {
+		universal[name] = route
+	}
+	return universal, nil
 }
 
 // AllKnownBinaryNames returns, sorted, every LSP binary name mentioned in

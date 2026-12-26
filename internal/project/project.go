@@ -77,13 +77,18 @@ func FromInitializeParams(params []byte) ([]string, error) {
 	}
 	var roots []string
 	seen := map[string]bool{}
+	ci := hostpath.Native().CaseInsensitive()
 	for _, u := range uris {
 		dir, err := folderPath(u)
 		if err != nil {
 			return nil, err
 		}
-		if !seen[dir] {
-			seen[dir] = true
+		key := dir
+		if ci {
+			key = strings.ToLower(dir)
+		}
+		if !seen[key] {
+			seen[key] = true
 			roots = append(roots, dir)
 		}
 	}
@@ -120,14 +125,26 @@ func Find(folders []string) (Result, error) {
 	var found Result
 	for i, f := range folders {
 		r := lookup(f)
-		if i > 0 && !samePath(r.Root, found.Root) {
+		if i == 0 {
+			found = r
+			continue
+		}
+		if !sameDir(r.Root, found.Root) {
 			return Result{}, fmt.Errorf("the editor opened folders of different projects (%s and %s): "+
 				"one language server runs in one container, so open them in separate editor sessions",
 				found.Root, r.Root)
 		}
-		found = r
 	}
 	return found, nil
+}
+
+func sameDir(a, b string) bool {
+	if samePath(a, b) {
+		return true
+	}
+	fiA, errA := os.Stat(a)
+	fiB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fiA, fiB)
 }
 
 // lookup searches dir and the directories above it for the nearest project
@@ -141,6 +158,10 @@ func Find(folders []string) (Result, error) {
 // root, and `ilmek up` would mount it into a container. A
 // .ilmek.toml is always one, since someone wrote it on purpose.
 func lookup(dir string) Result {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	dir = filepath.Clean(dir)
 	home := homeDir()
 	for d := dir; ; {
 		if info, err := os.Stat(filepath.Join(d, config.ProjectConfigFile)); err == nil && info.Mode().IsRegular() {
@@ -175,6 +196,7 @@ func homeDir() string {
 // isHomeOrRoot reports whether d is the home directory or the filesystem root.
 // It compares the directories themselves, so a symlinked home is recognized.
 func isHomeOrRoot(d, home string) bool {
+	d = filepath.Clean(d)
 	if filepath.Dir(d) == d {
 		return true
 	}

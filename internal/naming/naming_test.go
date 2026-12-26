@@ -1,8 +1,12 @@
 package naming
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 func TestDeterministic(t *testing.T) {
@@ -53,5 +57,34 @@ func TestTrailingSlashIrrelevant(t *testing.T) {
 	b, _ := UniversalContainer("/home/user/proj/")
 	if a != b {
 		t.Errorf("trailing slash changed the name: %s vs %s", a, b)
+	}
+}
+
+func TestDeletedProjectUnderSymlinkedParentMatchesDarwin(t *testing.T) {
+	tmp := t.TempDir()
+	realParent := filepath.Join(tmp, "private", "var")
+	proj := filepath.Join(realParent, "myproj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkParent := filepath.Join(tmp, "var")
+	if err := os.Symlink(realParent, linkParent); err != nil {
+		t.Fatal(err)
+	}
+	viaLink := filepath.Join(linkParent, "myproj")
+
+	beforeDelete, err := UniversalContainerWithFlavor(viaLink, hostpath.Darwin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(proj); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := UniversalContainerWithFlavor(viaLink, hostpath.Darwin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beforeDelete != afterDelete {
+		t.Errorf("deleted project name shifted: before=%s after=%s", beforeDelete, afterDelete)
 	}
 }

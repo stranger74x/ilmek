@@ -91,14 +91,22 @@ func loadTemplateMeta(tmplDir string) (templateMeta, error) {
 	if sections := doc.Sections(); len(sections) > 0 {
 		return templateMeta{}, fmt.Errorf("init: %s: unexpected section [%s]", path, sections[0])
 	}
-	for k := range doc[""] {
+	for _, k := range doc.Keys("") {
 		if k != "description" && k != "next" {
 			return templateMeta{}, fmt.Errorf("init: %s: unknown key %q (expected description, next)", path, k)
 		}
 	}
+	desc, _, err := doc.GetString("", "description")
+	if err != nil {
+		return templateMeta{}, fmt.Errorf("init: %s: %w", path, err)
+	}
+	next, _, err := doc.GetString("", "next")
+	if err != nil {
+		return templateMeta{}, fmt.Errorf("init: %s: %w", path, err)
+	}
 	return templateMeta{
-		description: doc.GetDefault("", "description", ""),
-		next:        doc.GetDefault("", "next", ""),
+		description: desc,
+		next:        next,
 	}, nil
 }
 
@@ -141,13 +149,12 @@ func loadLangPreset(langsDir, name string) (langPreset, error) {
 		if sections := doc.Sections(); len(sections) > 0 {
 			return langPreset{}, fmt.Errorf("init: %s: unexpected section [%s]", tomlPath, sections[0])
 		}
-		keys := make([]string, 0, len(doc[""]))
-		for k := range doc[""] {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			vals, err := config.ParseArray(doc[""][k])
+		for _, k := range doc.Keys("") {
+			rawArr, _, err := doc.GetArrayRaw("", k)
+			if err != nil {
+				return langPreset{}, fmt.Errorf("init: %s: %s: %w", tomlPath, k, err)
+			}
+			vals, err := config.ParseArray(rawArr)
 			if err != nil {
 				return langPreset{}, fmt.Errorf("init: %s: %s: %w", tomlPath, k, err)
 			}
@@ -520,9 +527,12 @@ func renderProjectTemplates(projTmplDir, langsDir string, langs []string) (map[s
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		info, err := os.Stat(path)
 		if err != nil {
 			return err
+		}
+		if info.IsDir() {
+			return nil
 		}
 		mode := info.Mode().Perm()
 		if mode == 0 {
@@ -583,7 +593,10 @@ func renderTemplateContent(
 
 	// 2. Expand {{SNIPPET:<name>}} line-by-line so standalone placeholder lines
 	// preserve their leading indentation across multiline snippets and disappear
-	// cleanly when no selected language provides that snippet.
+	// cleanly when no selected language provides that snippet. Normalize CRLF to
+	// LF so CRLF-edited templates never produce mixed line endings with LF
+	// snippets (and generated scripts/Containerfiles stay Linux-safe).
+	res = strings.ReplaceAll(res, "\r\n", "\n")
 	hasTrailingNewline := strings.HasSuffix(res, "\n")
 	rawLines := strings.Split(strings.TrimSuffix(res, "\n"), "\n")
 	outLines := make([]string, 0, len(rawLines))
@@ -608,6 +621,9 @@ func renderTemplateContent(
 			line = expandInlineSnippets(line, snippetsBySlot, usedSnippets)
 		}
 		outLines = append(outLines, line)
+	}
+	if len(outLines) == 0 {
+		return ""
 	}
 	res = strings.Join(outLines, "\n")
 	if hasTrailingNewline {

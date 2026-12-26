@@ -20,7 +20,7 @@ func Dir() (string, error) {
 // shims do not roam with %APPDATA%. Falls back to Dir()\shims if LOCALAPPDATA
 // is unset.
 func ShimsDir() (string, error) {
-	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+	if local := os.Getenv("LOCALAPPDATA"); local != "" && filepath.IsAbs(local) {
 		return filepath.Join(local, "ilmek", "shims"), nil
 	}
 	return inDir("shims")
