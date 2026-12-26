@@ -9,7 +9,7 @@ COMPOSE_OVERRIDE ?= compose.$(if $(findstring podman,$(notdir $(CONTAINER_ENGINE
 COMPOSE_FILES     = -f compose.yaml $(if $(COMPOSE_OVERRIDE),-f $(COMPOSE_OVERRIDE))
 
 DEV_CONTAINER := $(NAME)-dev
-DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr A-Z a-z)-dev:local
+DEV_IMAGE     := localhost/$(shell echo '$(NAME)' | tr '[:upper:]' '[:lower:]')-dev:local
 DEV_DIR       := /workspaces/$(NAME)
 EXEC          := $(CONTAINER_ENGINE) exec -w $(DEV_DIR) $(DEV_CONTAINER)
 # compose reads its names from here: compose.yaml + optional engine override
@@ -23,10 +23,12 @@ COMPOSE        = DEV_IMAGE=$(DEV_IMAGE) DEV_CONTAINER=$(DEV_CONTAINER) DEV_DIR=$
 # shows the build output only on failure, removes the replaced image by id.
 # If the Containerfile COPYs files: hash them too (find dev -type f | sort | xargs sha256sum | sha256sum).
 dev-build: ## build the dev image if dev/Containerfile changed
-	@want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
-	have=$$($(CONTAINER_ENGINE) image inspect -f '{{index .Config.Labels "dev.recipe"}}' $(DEV_IMAGE) 2>/dev/null); \
+	@set -eu; \
+	want=$$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16); \
+	[ -n "$$want" ] || { echo "failed to hash dev/Containerfile" >&2; exit 1; }; \
+	have=$$($(CONTAINER_ENGINE) image inspect -f '{{if .Config}}{{with .Config.Labels}}{{index . "dev.recipe"}}{{end}}{{end}}' $(DEV_IMAGE) 2>/dev/null || true); \
 	if [ "$$want" = "$$have" ]; then echo "$(DEV_IMAGE) is up to date"; exit 0; fi; \
-	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null); \
+	old=$$($(CONTAINER_ENGINE) image inspect -f '{{.Id}}' $(DEV_IMAGE) 2>/dev/null || true); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	echo "building $(DEV_IMAGE)"; \
 	if ! $(CONTAINER_ENGINE) build --label dev.recipe=$$want -t $(DEV_IMAGE) -f dev/Containerfile dev >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -43,15 +45,15 @@ dev-down: ## stop and remove the dev container
 dev-shell: require-dev-container ## open a shell in the dev container
 	$(CONTAINER_ENGINE) exec -it -w $(DEV_DIR) $(DEV_CONTAINER) bash
 
-dev-rebuild: ## recreate the container from a freshly built image
+dev-rebuild: ## recreate the container (rebuilds image if dev/Containerfile changed)
 	@$(MAKE) --no-print-directory dev-down
 	@$(MAKE) --no-print-directory dev-up
 
 require-dev-container:
-	@[ "$$($(CONTAINER_ENGINE) inspect -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
+	@[ "$$($(CONTAINER_ENGINE) inspect --type container -f '{{.State.Running}}' $(DEV_CONTAINER) 2>/dev/null)" = true ] || { echo "$(DEV_CONTAINER) is not running: make dev-up"; exit 1; }
 
 help: ## show this list
-	@awk -F':.*## ' '/^[a-z-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F':.*## ' '/^[a-zA-Z0-9_.-]+:.*## /{printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # your commands run on the host and reach the container through $(EXEC):
 # build: require-dev-container ## build the project

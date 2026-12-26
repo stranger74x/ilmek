@@ -4,15 +4,19 @@
 
 FROM docker.io/library/debian:trixie-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git{{PACKAGES}} \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl git{{PACKAGES}}; \
+    rm -rf /var/lib/apt/lists/*
 
 # Toolchain and language servers (populated from langs/ by `ilmek init`).
 {{SNIPPET:containerfile}}
-# Pre-create /cache world-writable (sticky bit) so a fresh named volume
-# initializes writable for non-root UIDs on both Podman (keep-id) and Docker.
-RUN mkdir -p /cache && chmod 1777 /cache
+# Pre-create /cache and /tmp/dev-home world-writable (sticky bit) so a fresh
+# named volume and ephemeral HOME initialize writable for non-root UIDs on both
+# Podman (keep-id) and Docker.
+RUN mkdir -p /cache /tmp/dev-home && chmod 1777 /cache /tmp/dev-home
 ENV HOME=/tmp/dev-home \
     XDG_CACHE_HOME=/cache/xdg
 CMD ["sleep", "infinity"]

@@ -161,7 +161,7 @@ func TestInitWithoutLanguagesCreatesSkeletonAndRefusesConflictsAllOrNothing(t *t
 		t.Fatal(err)
 	}
 	cf := string(cfBytes)
-	if !strings.Contains(cf, "ca-certificates curl git \\") {
+	if !strings.Contains(cf, "ca-certificates curl git; \\") {
 		t.Errorf("expected clean base apt line with no extra packages:\n%s", cf)
 	}
 	if !strings.Contains(cf, "# Toolchain and language servers") {
@@ -811,7 +811,7 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 	}
 	cf := string(cfBytes)
 	for _, want := range []string{
-		"RUN mkdir -p /cache && chmod 1777 /cache",
+		"RUN mkdir -p /cache /tmp/dev-home && chmod 1777 /cache /tmp/dev-home",
 		"XDG_CACHE_HOME=/cache/xdg",
 		"GOMODCACHE=/cache/go/mod",
 		"GOCACHE=/cache/go/build",
@@ -831,9 +831,9 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 
 	// Rust runtime CARGO_HOME must come AFTER `rustup component add` so build-time
 	// installs stay in /usr/local/cargo and /cache remains clean for volume copy-up.
-	iRustup := strings.Index(cf, "RUN rustup component add")
-	iCargoCache := strings.Index(cf, "ENV CARGO_HOME=/cache/cargo")
+	iRustup := strings.Index(cf, "rustup component add")
+	iCargoCache := strings.Index(cf, "CARGO_HOME=/cache/cargo")
 	if iRustup < 0 || iCargoCache <= iRustup {
-		t.Errorf("expected ENV CARGO_HOME=/cache/cargo after rustup component add (indices %d, %d)", iRustup, iCargoCache)
+		t.Errorf("expected CARGO_HOME=/cache/cargo after rustup component add (indices %d, %d)", iRustup, iCargoCache)
 	}
 }

@@ -1,2 +1,2 @@
-packages = ["lua5.4", "jq"]
+packages = ["lua5.4"]
 lsps = ["lua-language-server"]

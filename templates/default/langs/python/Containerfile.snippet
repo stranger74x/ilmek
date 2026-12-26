@@ -3,13 +3,11 @@
 #   uv tool install ty        # Astral's fast Rust type checker / LSP (binary: ty)
 #   uv tool install pyrefly   # Meta's fast Rust type checker / LSP (binary: pyrefly)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
-ENV UV_TOOL_BIN_DIR=/usr/local/bin \
-    UV_TOOL_DIR=/opt/uv/tools
 RUN set -eu; \
-    export UV_PYTHON_PREFERENCE=only-system; \
+    export UV_PYTHON_PREFERENCE=only-system UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv/tools UV_CACHE_DIR=/tmp/uv-cache; \
     uv tool install basedpyright; \
     uv tool install ruff; \
-    uv cache clean
+    rm -rf /tmp/uv-cache
 # Copy wheels from /cache/uv into project .venv (cross-mount hardlinks are not
 # possible; skips downloads and wheel builds cleanly without warnings).
 ENV UV_CACHE_DIR=/cache/uv \

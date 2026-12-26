@@ -16,7 +16,8 @@ services:
       # compose fail or create an empty directory.
       # Uses `:z` (shared SELinux label) rather than `:Z` (private) so this
       # container can share the repo with `universal` or other dev containers on
-      # SELinux hosts. Remove `:z` if your host does not use SELinux.
+      # SELinux hosts (ignored on non-SELinux Linux hosts; remove `:z` on macOS/
+      # Windows VM engines if unsupported).
       - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,z
       - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,z
       - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,z

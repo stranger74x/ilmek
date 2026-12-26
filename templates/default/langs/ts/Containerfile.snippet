@@ -3,6 +3,7 @@
 #   @vtsls/language-server   # VS Code's TS engine wrapper (binary: vtsls)
 #   @biomejs/biome           # fast linter/formatter LSP (binary: biome)
 COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
-RUN npm install -g typescript typescript-language-server \
-    && npm cache clean --force
+RUN npm install -g --no-audit --no-fund typescript typescript-language-server \
+    && npm cache clean --force \
+    && rm -rf /root/.npm /tmp/npm-* /usr/local/bin/docker-entrypoint.sh
 ENV npm_config_cache=/cache/npm

@@ -58,7 +58,9 @@ keeping `ilmek init --diff` order-independent):
 - **`{{LSPS}}`** — filled from `lsps = [...]` in each selected `lang.toml`
   (formatted as TOML array entries for `.ilmek.toml`).
 - **`{{<KEY>}}`** (uppercase, e.g. `{{PACKAGES}}`) — filled from any other
-  string-array key in `lang.toml` (deduplicated, sorted, space-joined).
+  string-array key in `lang.toml` (deduplicated, sorted, space-joined, with a
+  leading space prepended when non-empty so `git{{PACKAGES}}` needs no trailing
+  space when empty).
 - **`{{SNIPPET:<name>}}`** (case-insensitive, e.g. `{{SNIPPET:containerfile}}`)
   — filled from `<name>.snippet` files in the selected `langs/<lang>/` folders,
   joined with a blank line. When placed on its own line, leading indentation is
