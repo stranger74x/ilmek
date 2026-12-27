@@ -1,12 +1,15 @@
 package container
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeFakeEngine writes a minimal fake podman/docker CLI that responds to
@@ -156,5 +159,22 @@ func TestHasBinariesHandlesMissingLastBinaryAndBuiltins(t *testing.T) {
 	}
 	if got["zz-missing-last"] {
 		t.Errorf("missing binary should not be found: %v", got)
+	}
+}
+
+func TestPIDContextWrapsDeadlineExceeded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fake engine")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "podman")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 10\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := (Engine{Bin: bin}).PIDContext(ctx, "slow-ctr")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PIDContext timeout err = %v, want errors.Is(context.DeadlineExceeded)", err)
 	}
 }

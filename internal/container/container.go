@@ -68,6 +68,9 @@ func (e Engine) PIDContext(ctx context.Context, containerName string) (int, erro
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return 0, m
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, fmt.Errorf("%s inspect %s: %w", e.Bin, containerName, ctxErr)
+		}
 		return 0, fmt.Errorf("%s inspect %s: %w", e.Bin, containerName, wrapStderr(err))
 	}
 	return parseInspectPID(containerName, string(out))
