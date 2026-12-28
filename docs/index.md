@@ -2,8 +2,9 @@
 
 *ilmek* is a single static Go binary that bridges language servers and formatters
 running inside Linux containers to your host editor over stdio (`podman exec` /
-`docker exec`). Your editor, git, SSH keys, and shell stay on the host; zero
-editor plugins are required.
+`docker exec`). Your editor, git, SSH keys, and shell stay on the host; no
+plugin is required for editors with a built-in generic LSP client (thin optional
+companions cover VS Code and Zed `format-lsp`).
 
 ## Mental model
 
@@ -42,9 +43,10 @@ ilmek run helix .
 
 ## Editor integration
 
-ilmek does not ship editor plugins; it relies on your editor launching the
-language server binary from `PATH` (with `~/.config/ilmek/shims` first via
-`ilmek run <editor>`, or by pointing the editor at the shim directly):
+ilmek core has no editor plugins or in-container extension host; it relies on
+your editor launching the language server binary from `PATH` (with
+`~/.config/ilmek/shims` first via `ilmek run <editor>`, or by pointing the
+editor at the shim directly):
 
 - **Editors that speak LSP directly over `PATH`** (Helix, Emacs `eglot`,
   Neovim `vim.lsp.config` / `nvim-lspconfig` without an auto-installer, Zed

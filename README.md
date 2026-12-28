@@ -5,10 +5,11 @@ including the embedded Linux in-container agents for amd64 and arm64).
 Your editor stays on the host; LSP servers and formatters run in containers.
 Not devcontainers, not SSH-based remote dev — it stitches containerized
 language servers to your host editor transparently via `podman exec` (or
-`docker exec`), without ever leaving the host and without requiring any
-editor-specific plugin. Works with any LSP-capable editor (Helix, Neovim,
-Emacs, Zed, VS Code, etc.) on Linux, with experimental Windows and macOS host
-support (containers are always Linux, `amd64` or `arm64`).
+`docker exec`), without ever leaving the host and with no plugin required for
+editors with a built-in generic LSP client (minimal optional host companions
+cover VS Code and Zed `format-lsp`). Works with any LSP-capable editor (Helix,
+Neovim, Emacs, Zed, VS Code, Kate, etc.) on Linux, with experimental Windows
+and macOS host support (containers are always Linux, `amd64` or `arm64`).
 
 ## Philosophy (and when not to use ilmek)
 
@@ -22,16 +23,16 @@ ilmek is built for a **lean host editor + CLI workflow**:
   container, and sub-second startup.
 - **Not the right tool if:** you rely on editor-specific GUI extensions running
   inside the container (VS Code sidebar panels, GUI test explorers, integrated
-  debug UIs, or remote extension hosts). Because ilmek uses zero editor plugins
-  and speaks only standard LSP, it deliberately does not provide those features;
-  Dev Containers / VS Code Remote is the better fit for that workflow.
+  debug UIs, or remote extension hosts). Because ilmek speaks only standard LSP
+  with no in-container extension host, it deliberately does not provide those
+  features; Dev Containers / VS Code Remote is the better fit for that workflow.
 
 ### Where ilmek sits (simplest to heaviest)
 
 | Approach | Editor support | Multi-container LSPs | General LSPs (YAML, TOML, Bash) | Host isolation & startup |
 |---|---|---|---|---|
 | **Editor inside container** (bind-mounted TUI) | Static TUI only (ABI/plugin/terminfo friction; no GUI) | One container per editor instance | Must install into each project image | Mounts editor config/sockets; fast |
-| **ilmek** (host editor + LSP shims) | Any LSP editor, zero plugins | Yes — route each LSP to its own container in one window | Baked once in `universal` container; never pollutes project images | Host editor, git, SSH, clipboard stay on host; sub-second |
+| **ilmek** (host editor + LSP shims) | Any LSP editor (zero plugins for generic LSP clients; thin companions for VS Code & Zed `format-lsp`) | Yes — route each LSP to its own container in one window | Baked once in `universal` container; never pollutes project images | Host editor, git, SSH, clipboard stay on host; sub-second |
 | **Dev Containers** (remote IDE server) | Narrow; outside VS Code implementations vary and have quirks | Compose can start multiple services, but attaches to one `service` per window | Extensions often re-download tools into the writable layer on rebuild | Headless IDE server in container; heavier, slower startup |
 
 Even if you don't want to hand-craft container setups, `ilmek setup` and

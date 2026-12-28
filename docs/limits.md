@@ -1,9 +1,13 @@
 # Not done / deliberately left out
 
-- **No editor plugins or GUI extension host — by design.** ilmek speaks only
-  plain LSP (and optional `format-lsp`) so any editor works without plugins or
-  sidebar clutter. If you want VS Code-style in-container extensions (GUI test
-  runners, panel widgets, remote extension hosts), use Dev Containers instead.
+- **No in-container extension host or full language plugins — by design.**
+  ilmek speaks only plain LSP (and optional `format-lsp`) so editors with a
+  built-in generic LSP client (Helix, Neovim, Emacs, Kate, and Zed for regular
+  LSPs) work with zero plugins; where an editor lacks a generic stdio LSP client
+  or custom LSP registration, minimal host-side companions (`ilmek-vscode`,
+  `ilmek-zed`) fill only that gap. If you want VS Code-style in-container
+  extensions (GUI test runners, panel widgets, remote extension hosts), use Dev
+  Containers instead.
 - **Windows and macOS hosts are experimental** (containers are always Linux,
   `amd64` or `arm64`; Windows containers are out of scope). Both host targets
   cross-compile and pass unit/flavor tests, but real-container behavior on
@@ -18,8 +22,12 @@
   on a host-only project without containers, open your editor without
   `ilmek run`, use per-project editor settings (such as `.zed/settings.json`),
   or use `ilmek-vscode` (which only starts routed servers).
-- **No diagnostics or linters** (`format-lsp` only formats), and no
-  incremental sync or range formatting: a buffer is sent whole.
+- **No diagnostics or linters (`[X.lint]` is out of scope)** — `format-lsp`
+  only formats, and does not do incremental sync or range formatting (a buffer
+  is sent whole). Unlike formatting, CLI linters have no uniform stdout
+  contract; for linting, route a native linter LSP (such as
+  `golangci-lint-langserver` or `ruff`) or `efm-langserver` inside your
+  container via a normal ilmek shim.
 - **No daemon, no long-lived broker - decided, not postponed.** Every
   session (every shim, every agent) is its own OS process that starts and
   ends with the editor's request. A daemon would be a real source of power
