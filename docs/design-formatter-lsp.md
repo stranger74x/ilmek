@@ -1,5 +1,8 @@
 # Design note: formatters as a language server, project root from `initialize`
 
+> **Historical design record (implemented).** For current user documentation,
+> see [Formatting](formatting.md) and [Projects](projects.md).
+
 Status: implemented. Every step of the order of work in section 6 exists: the
 formatter LSP (`ilmek format-lsp`, with `internal/fmtlsp` and
 `internal/linediff`), the project root from `initialize` (`internal/project`),

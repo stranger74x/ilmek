@@ -6,6 +6,21 @@ host, plus an optional formatting server (`ilmek format-lsp`). Any editor that
 can launch a language server from `PATH` or an explicit binary path works with
 ilmek.
 
+## At a glance
+
+| Editor | Regular LSPs | `ilmek format-lsp` | Companion needed? |
+|---|---|---|---|
+| **Helix** | `ilmek run hx .` (zero config) | Built-in (`languages.toml`) | None |
+| **Neovim** | `ilmek run nvim .` (`vim.lsp.config`) | Native LSP config | None |
+| **Emacs** | `ilmek run emacs .` (`eglot` / `lsp-mode`) | Native LSP config | None |
+| **Kate** | `ilmek run kate .` or User Server Settings JSON | User Server Settings JSON | None |
+| **Zed** | `ilmek run zed .` or explicit `binary.path` in `settings.json` | Via `ilmek-zed` companion | Only for `format-lsp` |
+| **VS Code** | Via `ilmek-vscode` companion | Automatic via `ilmek-vscode` | Yes (`ilmek-vscode`) |
+
+*(Both optional companions — `ilmek-vscode` and `ilmek-zed` — are installed
+directly from their GitHub repositories; they are not currently published on
+extension marketplaces.)*
+
 ## Generic LSP + terminal (and why not full language extensions)
 
 ilmek is built around a clean split:

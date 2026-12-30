@@ -1,6 +1,9 @@
 # Install
 
-The short version is in the [README](../README.md). This page has the rest.
+For a fast end-to-end walkthrough after installing, see
+[Quick Start](quickstart.md). This page covers prebuilt binaries, platform
+notes, building from source, Docker/Compose configuration, and shell
+completions.
 
 ## Prebuilt binary
 
@@ -94,15 +97,20 @@ is initialized, plain `ilmek setup` is a no-op, while `ilmek setup --diff` and
 `--to` default to the engine recorded in `config.toml` unless `--engine` is
 passed.
 
-`up` and `down` run `<engine> compose`. To use another compose tool, for example
-`podman-compose` (whose `x-podman` setting the podman flavour of the compose
-file uses), set `ILMEK_COMPOSE_BIN=podman-compose`; a command with
-arguments is split at spaces. They give the compose file these variables to use:
-`ILMEK_CONTAINER_NAME` (the container's name for this project),
-`ILMEK_PROJECT_ROOT` (the project's directory on the host),
-`ILMEK_PROJECT_NAME` (its last part), `ILMEK_UNIVERSAL_IMAGE` (the locally built
-universal image), and `ILMEK_UID` and
-`ILMEK_GID` (your user and group id, for engines without `keep-id`).
+`up` and `down` run `<engine> compose`. To use another compose tool — for
+example `podman-compose` (whose `x-podman` setting the Podman flavour of the
+compose file uses) — set `ILMEK_COMPOSE_BIN=podman-compose` (a command with
+arguments is split at spaces).
+
+`up` and `down` pass these environment variables to the compose file:
+
+| Variable | Value |
+|---|---|
+| `ILMEK_CONTAINER_NAME` | Deterministic container name for this project |
+| `ILMEK_PROJECT_ROOT` | Project directory on the host |
+| `ILMEK_PROJECT_NAME` | Basename of the project directory |
+| `ILMEK_UNIVERSAL_IMAGE` | Locally built universal image tag |
+| `ILMEK_UID`, `ILMEK_GID` | Host user and group ID (for engines without `keep-id`) |
 
 ## Shell completions
 

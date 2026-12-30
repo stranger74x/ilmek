@@ -1,5 +1,10 @@
 # Design note: Windows and macOS hosts
 
+> **Historical design record (implemented).** This note was written before
+> implementation (some sections use present tense for the pre-change Linux-only
+> design). For current platform status and install instructions, see
+> [Install](install.md) and [Limits](limits.md).
+
 Status: implemented (Linux supported/tested; Windows and macOS experimental
 pending real-machine smoke tests). This records what was settled and why.
 

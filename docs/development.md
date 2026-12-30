@@ -1,29 +1,26 @@
 # Developing ilmek itself
 
-`make help` lists the shortcuts. `make` always runs on the host. Go lives
-only in the dev container, because the Go on a host can be another version, so
-the Go commands (`make build`, `make test` before a commit, `make fmt` which
-fixes what `make lint` reports as not formatted, `make lint`, `make vuln`,
-`make fuzz`) run there for you through the container engine:
-you never type `podman exec`, and what they write (the binary, formatted code)
-lands in your checkout through the bind mount. The container must be running
-(`make dev-up`); `make` says so when it is not. `make install` builds the
-binary that way and copies it to `~/.local/bin`, all in one command, and
-`make test-live` runs on the host against the container. Nothing is typed
-inside the container; `make dev-shell` opens a shell there if you want to look
-around.
+`make help` lists all shortcuts. `make` always runs on the host while Go lives
+inside this repository's own dev container, so every Go command (`make build`,
+`make test`, `make fmt`, `make lint`, `make vuln`, `make fuzz`) runs in the
+container automatically and writes results back through the bind mount.
 
-This repo's own dev environment lives here too: `dev/Containerfile` (the image,
-and the pin of every tool in it), `compose.yaml` with the file of your engine
-(how it runs) and `.ilmek.toml` (which tools the editor reaches in it) - the
-equivalent of a `.devcontainer/` for this specific repo, not a
-general-purpose template (ilmek itself does not depend on any of it).
+## Quick commands
 
 ```sh
-make dev-up        # build the image (cached), start the container
-ilmek run editor
-make dev-rebuild   # after a pin changed (yours, or a git pull / git am): new image, new container
+make dev-up        # build the dev image if needed, start the container
+make test          # lint + go test -race (run before committing)
+make install       # build embedded agents + ilmek, install to ~/.local/bin/ilmek
+make test-live     # run host-side live tests against the running dev container
+make dev-rebuild   # recreate image + container after changing a pin in dev/Containerfile
+make dev-shell     # open a shell inside the dev container
 ```
+
+`ilmek run <editor>` works against this repo using its own `.ilmek.toml`.
+(This repo's `dev/Containerfile`, `compose*.yaml`, and `.ilmek.toml` are for
+developing ilmek itself, not a general-purpose user template.)
+
+## Dev container architecture
 
 The image is built by `make dev-build` (which `dev-up` runs first), not by
 compose: one build command for podman and docker, and compose providers differ
@@ -49,8 +46,9 @@ Changing a compose file needs the container recreated (`make dev-down`, then
 `make dev-up`); `podman restart` does not apply it. `make dev-shell` opens a
 shell in the container.
 
-**Which engine.** The Makefile uses podman unless you say otherwise. To use
-docker, set `CONTAINER_ENGINE` in your environment, the way you set any other
+## Choosing Podman vs. Docker
+
+The Makefile uses Podman by default. To use Docker, set `CONTAINER_ENGINE` in your environment, the way you set any other
 variable (`export CONTAINER_ENGINE=docker`, or `set -Ux CONTAINER_ENGINE docker`
 in fish), or give it to one command (`make test CONTAINER_ENGINE=docker`). It is
 a variable of your shell and not a file of the project, so there is nothing to
@@ -64,8 +62,9 @@ cache volume is writable immediately). It is checked with
 `docker compose config` but never run on a docker engine; fix what your docker
 disagrees with.
 
-A few things worth knowing if you're trying to understand *why* it's
-shaped this way, not just trying to use it:
+## Why it is shaped this way
+
+A few design details worth knowing if you maintain or modify the dev container:
 
 - **Every tool is pinned in `dev/Containerfile`, by version.** The Go tools
   are installed with `go install <tool>@<version>`. That builds each one from
@@ -135,14 +134,14 @@ shaped this way, not just trying to use it:
 the checkout you are in, and `make install` ends with the same two lines, so a
 forgotten install shows at once:
 
-```
-this checkout:  v0.2.0-dev-37-g1a2b3c4
-installed:      v0.1.0  (/home/you/.local/bin/ilmek)
+```text
+this checkout:  v0.7.7-dev-12-g1a2b3c4
+installed:      v0.7.6  (/home/you/.local/bin/ilmek)
                 ^ not the version of this checkout
 ```
 
-The version comes from git tags. `v0.2.0` means exactly the commit that carries
-that tag. `v0.2.0-dev-37-g1a2b3c4` means 37 commits after the tag `v0.2.0-dev`,
+The version comes from git tags. `v0.7.7` means exactly the commit that carries
+that tag. `v0.7.7-dev-12-g1a2b3c4` means 12 commits after the tag `v0.7.7-dev`,
 at commit `1a2b3c4`; a `-dirty` at the end means files changed and not
 committed yet. (The host works the version out and hands it to the dev
 container, so a build is stamped right even if git inside the container
@@ -159,5 +158,5 @@ a date and a message):
 
 Version 0.x: anything may change from one version to the next. Tags live in the
 repository, not in patches, so they are made there
-(`git tag -a v0.1.0 -m "..." <commit>`), and a tag is only on a remote after
+(`git tag -a v0.7.7 -m "..." <commit>`), and a tag is only on a remote after
 `git push --tags`.

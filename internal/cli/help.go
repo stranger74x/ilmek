@@ -31,7 +31,8 @@ func docFileLoader(filename string) func() (string, error) {
 }
 
 var helpTopics = []helpTopic{
-	{name: "index", summary: "quick start, mental model, and documentation map", load: docFileLoader("index.md")},
+	{name: "index", summary: "mental model and offline documentation map", load: docFileLoader("index.md")},
+	{name: "quickstart", summary: "step-by-step guide from install to working LSP", load: docFileLoader("quickstart.md")},
 	{name: "install", summary: "binaries, platforms, Docker/compose, shell completions, building", load: docFileLoader("install.md")},
 	{name: "editors", summary: "generic LSP model, Helix, Zed, VS Code, Neovim, Emacs, and Kate", load: docFileLoader("editors.md")},
 	{name: "multi-container", summary: "routing multiple containers, Compose profiles, and subprojects", load: docFileLoader("multi-container.md")},
@@ -42,7 +43,7 @@ var helpTopics = []helpTopic{
 	{name: "paths", summary: "bidirectional URI translation and initialize rewriting", load: docFileLoader("paths.md")},
 	{name: "agent", summary: "embedded in-container agent and file cache", load: docFileLoader("agent.md")},
 	{name: "shutdown", summary: "process lifecycle and clean teardown", load: docFileLoader("shutdown.md")},
-	{name: "debugging", summary: "ILMEK_DEBUG trace output", load: docFileLoader("debugging.md")},
+	{name: "debugging", summary: "troubleshooting, ilmek doctor, and ILMEK_DEBUG traces", load: docFileLoader("debugging.md")},
 	{name: "limits", summary: "scope boundaries and what ilmek does not do", load: docFileLoader("limits.md")},
 }
 
