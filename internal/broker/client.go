@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -65,6 +66,21 @@ func responseErr(resp Response) error {
 	return errors.New("broker returned an error without a message")
 }
 
+// wrapRPCError preserves context cancellation/deadline sentinels when a socket
+// deadline or AfterFunc cancels an in-flight RPC (Go's net.Conn deadline
+// surfaces os.ErrDeadlineExceeded rather than context.DeadlineExceeded).
+func wrapRPCError(ctx context.Context, op string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("broker %s: %w: %w", op, ctxErr, err)
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if _, hasDeadline := ctx.Deadline(); hasDeadline {
+			return fmt.Errorf("broker %s: %w: %w", op, context.DeadlineExceeded, err)
+		}
+	}
+	return fmt.Errorf("broker %s: %w", op, err)
+}
+
 // Inspect checks whether container is running and optionally retrieves its
 // image architecture.
 func (c Client) Inspect(ctx context.Context, container string, needArch bool) (InspectResult, error) {
@@ -86,11 +102,11 @@ func (c Client) Inspect(ctx context.Context, container string, needArch bool) (I
 		NeedArch:  needArch,
 	}
 	if err := writeJSON(conn, req); err != nil {
-		return InspectResult{}, fmt.Errorf("broker inspect: %w", err)
+		return InspectResult{}, wrapRPCError(ctx, "inspect", err)
 	}
 	var resp Response
 	if err := readJSON(conn, &resp); err != nil {
-		return InspectResult{}, fmt.Errorf("broker inspect: %w", err)
+		return InspectResult{}, wrapRPCError(ctx, "inspect", err)
 	}
 	if !resp.OK {
 		return InspectResult{}, responseErr(resp)
@@ -123,11 +139,11 @@ func (c Client) InjectAgent(ctx context.Context, container string) (InjectResult
 		Container: container,
 	}
 	if err := writeJSON(conn, req); err != nil {
-		return InjectResult{}, fmt.Errorf("broker inject_agent: %w", err)
+		return InjectResult{}, wrapRPCError(ctx, "inject_agent", err)
 	}
 	var resp Response
 	if err := readJSON(conn, &resp); err != nil {
-		return InjectResult{}, fmt.Errorf("broker inject_agent: %w", err)
+		return InjectResult{}, wrapRPCError(ctx, "inject_agent", err)
 	}
 	if !resp.OK {
 		return InjectResult{}, responseErr(resp)
@@ -158,13 +174,13 @@ func (c Client) FetchFile(ctx context.Context, container, containerPath string, 
 	if err := writeJSON(conn, req); err != nil {
 		stop()
 		_ = conn.Close()
-		return FetchResult{}, nil, fmt.Errorf("broker fetch_file: %w", err)
+		return FetchResult{}, nil, wrapRPCError(ctx, "fetch_file", err)
 	}
 	var resp Response
 	if err := readJSON(conn, &resp); err != nil {
 		stop()
 		_ = conn.Close()
-		return FetchResult{}, nil, fmt.Errorf("broker fetch_file: %w", err)
+		return FetchResult{}, nil, wrapRPCError(ctx, "fetch_file", err)
 	}
 	if !resp.OK {
 		stop()
@@ -243,13 +259,13 @@ func (c Client) StartExec(ctx context.Context, container, workdir string, argv [
 	if err := writeJSON(conn, req); err != nil {
 		stop()
 		_ = conn.Close()
-		return nil, fmt.Errorf("broker exec: %w", err)
+		return nil, wrapRPCError(ctx, "exec", err)
 	}
 	var resp Response
 	if err := readJSON(conn, &resp); err != nil {
 		stop()
 		_ = conn.Close()
-		return nil, fmt.Errorf("broker exec: %w", err)
+		return nil, wrapRPCError(ctx, "exec", err)
 	}
 	stopped := stop()
 	if !stopped || ctx.Err() != nil {

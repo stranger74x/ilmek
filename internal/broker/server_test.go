@@ -497,6 +497,18 @@ func TestBrokerUnavailableError(t *testing.T) {
 	}
 }
 
+func TestBrokerInspectTimeoutReturnsDeadlineExceeded(t *testing.T) {
+	bin := writeFakeEngine(t, `sleep 5`)
+	cl, _ := startTestServer(t, &Server{EngineBin: bin})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err := cl.Inspect(ctx, "my-ctr", false)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Inspect timeout = %v, want errors.Is(_, context.DeadlineExceeded)", err)
+	}
+}
+
 func TestBrokerExecSignalWorksAfterChildClosesStdin(t *testing.T) {
 	bin := writeFakeEngine(t, `
 while [ "$#" -gt 0 ]; do
