@@ -28,26 +28,26 @@
   contract; for linting, route a native linter LSP (such as
   `golangci-lint-langserver` or `ruff`) or `efm-langserver` inside your
   container via a normal ilmek shim.
-- **No daemon, no long-lived broker - decided, not postponed.** Every
-  session (every shim, every agent) is its own OS process that starts and
-  ends with the editor's request. A daemon would be a real source of power
-  (things shared between sessions), but it would also make us responsible
-  for much that the operating system now does for free: cleaning up when a
-  session ends or crashes, keeping sessions apart, having no state that can
-  go stale, and keeping a running daemon and freshly built shims in step.
-  The simple model is the choice, so new features are built inside it.
+- **Daemonless by default (opt-in stateless broker only for sandboxed editors).**
+  In normal host usage, every session (every shim, every agent) is its own OS
+  process that starts and ends with the editor's request — no shared LSP state,
+  nothing to go stale, and the OS cleans up on exit or crash. For editors that
+  themselves run inside a sandbox (such as a hardened Flatpak) without
+  `podman`/`docker` on `PATH`, an optional host-side `ilmek broker` provides a
+  narrow, stateless 4-RPC Unix socket transport (see [Host broker](broker.md)).
+  New features are still built inside the process-per-session model.
 - No env-var expansion in `definitions.toml`/`.ilmek.toml` beyond
   what is documented in [Configuration](configuration.md).
-- Docker support exists in the code path (`oci_engine = "docker"`) and
-  has a template (`setup --engine docker`), but has only actually been tested
-  with podman.
+- Docker support (`oci_engine = "docker"`, `setup --engine docker`) is
+  exercised in CI preset smoke tests, while rootless Podman on Linux remains
+  the primary daily-driver target.
 - The `Content-Type` header is dropped when a message is re-framed (only
   `Content-Length` is written); in practice no implementation sends
   anything but UTF-8.
 - The agent is only used for LSP sessions on a Linux container with an
   executable `/tmp`; anywhere else the (slower) `podman cp` path is the
-  whole story. It has only been exercised against a fake engine and real
-  pipes, not against every container runtime.
+  whole story. It is exercised against real containers in `make test-live` as
+  well as fake engines, though not against every OCI runtime.
 - A foreign (outside-project) reference to a *directory* is refused (only
   regular files are materialized), so an editor asked to open one just
   gets the cache path back with no file behind it.

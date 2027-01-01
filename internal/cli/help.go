@@ -32,6 +32,7 @@ func docFileLoader(filename string) func() (string, error) {
 
 var helpTopics = []helpTopic{
 	{name: "index", summary: "mental model and offline documentation map", load: docFileLoader("index.md")},
+	{name: "philosophy", summary: "why ilmek keeps the human on the host and containers lean", load: docFileLoader("philosophy.md")},
 	{name: "quickstart", summary: "step-by-step guide from install to working LSP", load: docFileLoader("quickstart.md")},
 	{name: "install", summary: "binaries, platforms, Docker/compose, shell completions, building", load: docFileLoader("install.md")},
 	{name: "editors", summary: "generic LSP model, Helix, Zed, VS Code, Neovim, Emacs, and Kate", load: docFileLoader("editors.md")},
@@ -42,6 +43,7 @@ var helpTopics = []helpTopic{
 	{name: "formatting", summary: "containerized formatters via ilmek format-lsp", load: docFileLoader("formatting.md")},
 	{name: "paths", summary: "bidirectional URI translation and initialize rewriting", load: docFileLoader("paths.md")},
 	{name: "agent", summary: "embedded in-container agent and file cache", load: docFileLoader("agent.md")},
+	{name: "broker", summary: "opt-in host-side Unix socket broker for sandboxed editors", load: docFileLoader("broker.md")},
 	{name: "shutdown", summary: "process lifecycle and clean teardown", load: docFileLoader("shutdown.md")},
 	{name: "debugging", summary: "troubleshooting, ilmek doctor, and ILMEK_DEBUG traces", load: docFileLoader("debugging.md")},
 	{name: "limits", summary: "scope boundaries and what ilmek does not do", load: docFileLoader("limits.md")},
@@ -60,7 +62,6 @@ var commandHelpHints = map[string]string{
 	"doctor":     "debugging",
 	"run":        "editors",
 	"clean":      "agent",
-	"broker":     "editors",
 	"version":    "install",
 	"format-lsp": "formatting",
 	"completion": "install",

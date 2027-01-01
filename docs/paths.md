@@ -8,7 +8,9 @@ How a host path becomes a container path and back, and how the messages carry it
 - **C** = where the project root is bound to inside the container (the
   `mount` field)
 - **R** = a **predictable host cache directory** for anything outside the
-  project: `/tmp/ilmek-cache/<container-name>/<in-container-path>`
+  project: `<tempdir>/ilmek-cache/<container-name>/<in-container-path>` (where
+  `<tempdir>` is `os.TempDir()` — `/tmp` on Linux, `$TMPDIR` on macOS,
+  `%LOCALAPPDATA%\Temp` on Windows)
 
 When a definition points outside the project (a stdlib header, a
 dependency's source), rather than exposing the container's *entire*
@@ -41,11 +43,12 @@ one must not be able to use the cache to touch the host:
 - Nothing is created under the cache root until there is data to put in it,
   so a bad reference leaves no empty directories behind, and a failed path
   is remembered for 30 seconds instead of spawning the engine again.
-- `/tmp` is often RAM-backed, so the cache is bounded: 64 MiB per file and
-  256 MiB written per session (a server can point at as many files as it
-  likes). The cache directory is created private (`0700`), and ilmek
-  refuses to use one that is a symlink or belongs to another user - the
-  name is predictable and `/tmp` is shared. `ilmek clean` clears it.
+- `/tmp` is often RAM-backed, so the cache is bounded: 64 MiB per file,
+  256 MiB written per session, and at most 16,384 cached files per session (a
+  server can point at as many files as it likes). The cache directory is created
+  private (`0700` on Unix; per-user temp dir on Windows), and ilmek refuses to
+  use one that is a symlink or belongs to another user - the name is predictable
+  and `/tmp` is shared. `ilmek clean` clears it.
 - The wait is bounded too: a `podman cp` that has not delivered the file
   within 30 seconds is stopped, because the language server's output waits
   for the fetch and a stuck engine must not stall it for good.

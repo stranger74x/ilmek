@@ -20,10 +20,14 @@ add your own templates.
     - `next`: post-init hint printed after `ilmek init`
   - **`project/`** — files copied into your project directory by `ilmek init`.
     In `default/project/`:
-    - `compose.yaml`, `compose.podman.yaml`, `compose.docker.yaml`
+    - `compose.yaml`, `compose.podman.yaml`, `compose.docker.yaml` (mounts a
+      shared `ilmek-dev-cache` volume at `/cache` for faster rebuilds; remove
+      `name: ilmek-dev-cache` in `compose.yaml` to isolate caches for untrusted
+      repositories)
     - `Makefile` and `justfile` (both mounted read-only in `compose.yaml`; if
       you remove one from your project or template, remove its mount line in
-      `compose.yaml` too)
+      `compose.yaml` too; `ilmek setup --engine docker` sets their default
+      `CONTAINER_ENGINE` to `docker`)
     - `.ilmek.toml` (using `{name}` for container and mount)
     - `dev/Containerfile` (Debian base with `{{PACKAGES}}` and
       `{{SNIPPET:containerfile}}` placeholders)
@@ -39,7 +43,7 @@ add your own templates.
 
 ```sh
 ilmek setup                       # one-time: extract config, templates, and shims
-ilmek init --list                 # show available templates and languages
+ilmek init --list                 # show available templates and languages (pass -t <name> for one template)
 cd ~/projects/myapp
 ilmek init go python              # scaffold from templates/default/ + sync shims
 ilmek init -t work go             # scaffold from templates/work/ (--template)

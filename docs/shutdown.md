@@ -12,14 +12,24 @@ ilmek uses a staged escalation sequence instead.
    - If the server exits first, the shim exits immediately with the server's
      exit code without waiting for the editor — so the editor learns the server
      died instead of hanging on an open pipe.
-2. **SIGTERM (2 s):** if the local `podman exec` / `docker exec` child has not
-   exited after the grace period, the shim sends `SIGTERM` to its local process
-   group and waits 2 more seconds.
+2. **SIGTERM (2 s, Unix only):** if the local `podman exec` / `docker exec`
+   child has not exited after the grace period, the shim sends `SIGTERM` to its
+   local process group and waits 2 more seconds.
 3. **SIGKILL:** if it still has not exited, the shim sends `SIGKILL` to the
    local process group (uncatchable).
 
 *(On Windows, where process groups do not exist, the engine child runs in a Job
-object with kill-on-close.)*
+object with kill-on-close, and the 5 s grace period escalates directly to a hard
+kill without a separate 2 s `SIGTERM` wait.)*
+
+## Broker-mode teardown
+
+When running through [Host broker](broker.md), the shim forwards `SIGTERM` and
+`SIGKILL` control frames over the Unix socket instead of signalling a local
+child directly. On an unexpected client disconnect (or when `ilmek broker`
+itself shuts down), the broker closes the engine child's stdin, sends `SIGTERM`
+(or terminates the Windows Job object tree), and escalates to `SIGKILL` after
+2 s.
 
 `internal/shim/shim_test.go` simulates a wedged process that ignores both stdin
 EOF and `SIGTERM` to verify that teardown completes without deadlocking.

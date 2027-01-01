@@ -9,15 +9,18 @@ make lint       # only lint: go vet, gofmt, golangci-lint's linters
 (All of them run in the dev container, see [Developing ilmek itself](development.md).
 With a Go of your own, `go test ./...` runs the same tests.)
 
-Unit tests cover `internal/pathmap`, `internal/rewrite`, `internal/framing`,
-`internal/naming`, `internal/project` (finding the project from the editor's
-root), `internal/fmtlsp` and `internal/linediff` (the formatter server and the
-edits it sends, including a full round trip over real pipes),
-`internal/matcache` (including the agent being injected and used, falling back
-and shutting down, against a fake engine), `internal/agent` (the protocol, and
-a client facing silent, lying and oversized agents), `internal/container`,
-`internal/config`, `internal/cli` (argument parsing, `status` layout), and
-`internal/shim` - the riskiest parts (path translation, message reframing,
+Unit tests cover `internal/pathmap`, `internal/hostpath`, `internal/rewrite`,
+`internal/framing`, `internal/naming`, `internal/project` (finding the project
+from the editor's root), `internal/fmtlsp` and `internal/linediff` (the
+formatter server and the edits it sends, including a full round trip over real
+pipes), `internal/matcache` (including the agent being injected and used,
+falling back and shutting down, against a fake engine), `internal/agent` (the
+protocol, and a client facing silent, lying and oversized agents),
+`internal/broker` (wire protocol, socket permissions, all 4 RPCs, concurrency
+limits, and disconnect escalation), `internal/container`, `internal/config`,
+`internal/trace`, `internal/cli` (argument parsing, `status` layout),
+`internal/shim`, and root repo checks (`devenv_test.go`, `docs_test.go`,
+`makelint_test.go`) - the riskiest parts (path translation, message reframing,
 refusing what is not an LSP session, argument rewriting, deadlock/escalation
 handling) are what's covered most thoroughly.
 
@@ -42,7 +45,8 @@ go test -run '^$' -fuzz '^FuzzReadMessage$' -fuzztime=60s ./internal/framing
 go test -run '^$' -fuzz '^FuzzDiff$' -fuzztime=60s ./internal/linediff
 ```
 
-(`make fuzz` finds and runs every fuzz test, so a new one is never forgotten.
+(`make fuzz` finds and runs every fuzz test with `FUZZTIME` — default `30s` —
+so a new one is never forgotten.
 The name is anchored with `^` and `$` because `-fuzz` takes a pattern, and one
 that matches two tests, as `FuzzParse` also matches `FuzzParseFormatSteps`,
 makes `go test` refuse to run. `FuzzDecodeRunResult` matters most: it reads what
@@ -88,5 +92,21 @@ way no server or agent may be left in the container. The server runs in a
 directory of its own, made for the test and removed afterwards, which is how
 the test finds its own process and never touches anything else.
 
-Set `ILMEK_LIVE_DIR` to fetch another directory of the container, and
-`ILMEK_LIVE_ENGINE` to use another engine.
+Additional live tests exercise `ilmek format-lsp` against a real container
+(`TestLiveFormat` and `TestLiveFormatMissingContainer` in `live_format_test.go`:
+agent injection, formatting speed, killing hung formatters, agent-loss recovery,
+and cleanup) and `ilmek broker` end-to-end (`TestLiveBroker` in `live_test.go`:
+`Inspect`, `StartExec`, `FetchFile`, `InjectAgent`, and `matcache` over the
+Unix socket).
+
+Set `ILMEK_LIVE_DIR` to fetch another directory of the container. To use
+another engine, pass `CONTAINER_ENGINE=<engine>` to `make test-live`
+(`ILMEK_LIVE_ENGINE` only applies when invoking `./live.test` or `go test`
+directly, since `make test-live` sets `ILMEK_LIVE_ENGINE=$(CONTAINER_ENGINE)`).
+
+## CI
+
+GitHub Actions runs both non-release and `-tags release` lint/test suites plus
+6-platform cross-compilation checks (`.github/workflows/ci.yml`), and a
+weekly/manual Docker smoke workflow for the universal image, all 10 language
+presets, and multi-language composition (`.github/workflows/presets-smoke.yml`).

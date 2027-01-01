@@ -8,15 +8,19 @@ editors, and reports resolved routing.
 A shim **never uses the working directory** to guess the project (an editor's
 cwd can drift after startup). Instead, it reads the editor's very first LSP
 message (`initialize`), extracts the workspace root, resolves the project,
-starts the server in the matching container, and forwards `initialize` unchanged.
+starts the server in the matching container, and forwards `initialize` through
+the path rewriter (translating `file://` URIs and `rootPath`, and nulling
+`processId`; see [Paths and messages](paths.md)).
 
 Starting from the editor's workspace folder, ilmek walks upward to the **nearest
 directory containing `.ilmek.toml` or `.git`** (a `.git` file for worktrees and
 submodules counts too):
 
 - **Nearest marker wins (no merging):** a monorepo uses one `.ilmek.toml` at its
-  root; a git submodule is treated as its own project unless you give it its own
-  `.ilmek.toml`.
+  root; a git submodule is always treated as its own project (its `.git` file
+  stops the upward walk, so it does not inherit the parent repository's
+  `.ilmek.toml` — add a `.ilmek.toml` inside the submodule if it needs
+  project-specific routes).
 - **Home and `/` safety:** a `.git` in `$HOME` or `/` is **ignored** (so a
   dotfiles repo or stray `git init` never turns your entire home directory into
   a mounted project). An explicit `.ilmek.toml` in `$HOME` is still respected.

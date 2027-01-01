@@ -17,7 +17,7 @@ container):
 [my-project-dev]
 mount = "/workspaces/my-project"
 lsps = ["gopls"]
-format-timeout = "10s"            # optional; default is 5s
+format-timeout = "10s"            # optional; default is 5s (valid: 1ms–10m)
 
 [my-project-dev.format]
 "*.go" = ["goimports"]
@@ -119,10 +119,15 @@ Details:
 - **Lazy in-container agent:** the first format in a container injects and
   starts [the agent](agent.md). Subsequent formats cost a single pipe round trip
   instead of spawning `podman exec` each time. If the agent cannot start (e.g.
-  read-only or `noexec` `/tmp`), `format-lsp` fails loudly with the reason.
+  read-only or `noexec` `/tmp`), `format-lsp` fails loudly with the reason. In
+  broker mode ([Host broker](broker.md)), the broker supplies its own embedded
+  agent so `format-lsp` works even if the sandboxed client binary was built
+  without embedded agents.
+- **Line endings:** pure CRLF buffers are preserved when a Linux formatter emits
+  LF (lone `\r` is rejected).
 - **Timeouts & cancellation:** a formatter that exceeds `format-timeout` — or is
-  still running when the editor disconnects — is killed together with its
-  process group.
+  still running when the buffer changes, closes, or the editor disconnects — is
+  killed together with its process group.
 - **Errors leave your buffer untouched:** failures return an error message to
   the editor (stderr snippet, timeout, pattern mismatch, outside-project file,
   or stopped container).

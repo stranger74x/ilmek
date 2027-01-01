@@ -38,7 +38,8 @@ copies), then run `ilmek setup`:
 **macOS (`ilmek-darwin-arm64`, `ilmek-darwin-amd64`) — experimental**
 
 Place the binary on your `PATH` as `ilmek`, make it executable, and run
-`ilmek setup`. Config and shims live in `~/.config/ilmek` (same as Linux).
+`ilmek setup`. Config and shims live in `~/.config/ilmek` (or
+`$XDG_CONFIG_HOME/ilmek` if `XDG_CONFIG_HOME` is set; same as Linux).
 Because release binaries are not Apple-notarized, macOS Gatekeeper may
 quarantine a browser download; clear it with
 `xattr -d com.apple.quarantine /path/to/ilmek`.
@@ -89,13 +90,15 @@ self-contained as well.
 ## The engine, and the compose tool
 
 `setup` writes its files for podman. For docker, run `ilmek setup --engine
-docker`: it writes `oci_engine = "docker"` and a docker flavour of
-`universal-compose.yaml` (podman has `keep-id`, docker does not, so the docker
-file runs the container as your own user and group id instead). `setup` is a
-one-time bootstrap and never overwrites existing files; once `~/.config/ilmek`
-is initialized, plain `ilmek setup` is a no-op, while `ilmek setup --diff` and
-`--to` default to the engine recorded in `config.toml` unless `--engine` is
-passed.
+docker`: it writes `oci_engine = "docker"`, updates the default
+`CONTAINER_ENGINE` in the project template's `Makefile` and `justfile` to
+`docker`, and on Linux writes a docker flavour of `universal-compose.yaml`
+(podman has `keep-id`, docker does not, so the Linux docker file runs the
+container as your own user and group id instead; macOS and Windows always use a
+VM-friendly compose flavour). `setup` is a one-time bootstrap and never
+overwrites existing files; once `~/.config/ilmek` is initialized, plain
+`ilmek setup` is a no-op, while `ilmek setup --diff` and `--to` default to the
+engine recorded in `config.toml` unless `--engine` is passed.
 
 `up` and `down` run `<engine> compose`. To use another compose tool — for
 example `podman-compose` (whose `x-podman` setting the Podman flavour of the
@@ -110,7 +113,7 @@ arguments is split at spaces).
 | `ILMEK_PROJECT_ROOT` | Project directory on the host |
 | `ILMEK_PROJECT_NAME` | Basename of the project directory |
 | `ILMEK_UNIVERSAL_IMAGE` | Locally built universal image tag |
-| `ILMEK_UID`, `ILMEK_GID` | Host user and group ID (for engines without `keep-id`) |
+| `ILMEK_UID`, `ILMEK_GID` | Host user and group ID (Unix only; for engines without `keep-id`) |
 
 ## Shell completions
 

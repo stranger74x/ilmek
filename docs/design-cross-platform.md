@@ -34,7 +34,7 @@ file system.
 
 - The agent becomes its own program, `cmd/ilmek-agent`, Linux only, built for
   `linux/amd64` and `linux/arm64`. It imports only the standard library and the
-  wire protocol, so it is much smaller than ilmek (about 1 MB; to be measured).
+  wire protocol, so it is much smaller than ilmek (~2.2 MB uncompressed, ~900 KiB gzipped).
 - Both builds are embedded, gzip-compressed, into every ilmek build, **on Linux
   hosts too**. One code path everywhere; the injected file is the same on every
   host; the agent always matches the ilmek that carries it.
@@ -61,7 +61,8 @@ file system.
   `-tags release`. No built artifact is committed.
 - `go install` and plain `go build` still compile, and produce a binary that is
   loudly marked unsupported: `ilmek version` says so, commands warn on stderr,
-  `format-lsp` refuses to run, and LSP shims fall back to `engine cp` as today.
+  `format-lsp` refuses to run (except in [broker](broker.md) mode, where the
+  broker supplies its embedded agent), and LSP shims fall back to `engine cp`.
   The README says to use a release or `make build`.
 - Tests that need the real agent skip without the tag; CI runs both ways.
 
@@ -87,7 +88,8 @@ Unix and macOS keep symlinks. On Windows `sync` hardlinks `ilmek.exe` as
 - If linking fails (another volume, a file system without hardlinks) it copies
   and says so. Same volume and NTFS/ReFS are recommended.
 - A stale shim is a complete older ilmek with its own agent, not a broken one.
-  `status` detects it with `os.SameFile` and warns; `sync` relinks. A running
+  `status` detects it with `os.SameFile` (falling back to SHA-256 content
+  comparison for copy-fallback shims) and warns; `sync` relinks. A running
   executable cannot be deleted, only renamed, so `sync` renames the old shim to
   `<name>.exe.old`, links the new one, and removes old leftovers next time.
 
@@ -96,10 +98,9 @@ Unix and macOS keep symlinks. On Windows `sync` hardlinks `ilmek.exe` as
 A new package `internal/hostpath` holds pure functions parameterized by a
 flavor (`posix` or `windows`), so the Windows logic is unit-tested on Linux.
 
-- Host paths are kept in the editor's URI spelling internally
-  (`/C:/Users/x/proj`); native form is used only at the file system edge. The
-  host root H is taken verbatim from `rootUri`, so the editor always gets back
-  its own spelling (`c%3A` versus `C:`).
+- Host paths are kept in normalized URI-path form internally
+  (`/C:/Users/x/proj`, decoded from `rootUri` via `url.Parse` + `filepath.Abs`,
+  with `:` kept unescaped); native form is used only at the file system edge.
 - Prefix matching folds case on Windows and macOS; it stays segment-aware.
 - `rootPath` and command-line arguments accept `C:\...` forms. Unsupported
   with a clear error: UNC, `\\?\`, `\\wsl$`, drive-relative paths. 8.3 short

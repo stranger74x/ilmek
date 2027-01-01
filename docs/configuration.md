@@ -27,8 +27,10 @@ belongs to, see [Projects](projects.md).
 <project-root>/.ilmek.toml    # optional project-specific routing override
 ```
 
-*(On Windows, config lives in `%APPDATA%\ilmek` and shims live in
-`%LOCALAPPDATA%\ilmek\shims`; see [Install](install.md).)*
+*(On Linux and macOS, `$XDG_CONFIG_HOME/ilmek` overrides `~/.config/ilmek` when
+`XDG_CONFIG_HOME` is set to an absolute path. On Windows, config lives in
+`%APPDATA%\ilmek` and shims live in `%LOCALAPPDATA%\ilmek\shims`; see
+[Install](install.md).)*
 
 ## Routing syntax (three forms)
 
@@ -53,6 +55,10 @@ clangd = "my-project-dev:/src"
 container = "universal"
 mount = "/workspaces/{name}"
 ```
+
+Block-form sections also accept an optional `format-timeout` (default `"5s"`)
+and a companion `[<container>.format]` table for containerized formatters — see
+[Formatting](formatting.md).
 
 ### The `{name}` placeholder
 
@@ -116,12 +122,17 @@ containers, see [Security](../SECURITY.md).
 - **Within one file:** block/expanded form overrides quick form; declaring the
   same binary in two different sections of one file is an error.
 - **Strict parser:** ilmek uses a small, strict parser (not full TOML): `#`
-  comments, double-quoted strings, and string arrays (including multiline).
-  Duplicate keys, duplicate sections, unknown keys (with typo hints), non-absolute
-  mounts (or `/`), invalid container names, and bad quoting all fail loudly with
-  a line number.
-- **Safe binary names:** because names become files in `shims/`, names with `/`
-  or reserved names (`ilmek`, `ilmek-agent-...`) are refused.
+  comments, double-quoted strings, string arrays (including multiline), and
+  arrays of string arrays (for formatter chains). Because bare numbers are not
+  supported, `config_version` in `config.toml` must be a quoted string (e.g.
+  `config_version = "1"`). Syntax errors (duplicate keys, duplicate sections,
+  bad quoting) fail loudly with a line number; semantic validation errors
+  (unknown keys with typo hints, non-absolute mounts or `/`, invalid container
+  names) fail loudly naming the section and key.
+- **Safe binary names:** because names become files in `shims/`, names
+  containing path separators (`/` or `\`), whitespace, leading `-`,
+  filename-reserved characters, or reserved names (`ilmek`, `ilmek.exe`,
+  `ilmek-agent-...`, Windows device names) are refused.
 
 ## Shims are for language servers only
 

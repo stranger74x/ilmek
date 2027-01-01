@@ -291,16 +291,17 @@ arbitrary stdio language servers requires an extension.
     extension or built-in VS Code formatter also handles a language, set
     `"editor.defaultFormatter": "stranger74x.ilmek"` for that language in
     `settings.json`.
-  - Builds and packages inside its own Node/TypeScript dev container with no
-    host Node.js required (`make dev-up && make deps && make package`, then
+  - Install a prebuilt `ilmek-<version>.vsix` from GitHub Releases (or build and
+    package inside its own Node/TypeScript dev container with no host Node.js
+    required: `make dev-up && make deps && make package`, then
     `code --install-extension ilmek-*.vsix`).
   - **Key settings & commands:** set `ilmek.binary` (for example
     `"~/.local/bin/ilmek"`) if launching VS Code from a desktop menu without
     `~/.local/bin` on `PATH`; override or add custom LSP mappings under
     `ilmek.servers` (`languages`, `patterns`, `args`, `enabled`,
     `initializationOptions` — built-in defaults already include
-    `docker-language-server` with `["start", "--stdio"]` for `dockerfile` and
-    `dockercompose`); run **`ilmek: Restart Language Servers`**
+    `docker-language-server` with `["start", "--stdio"]` for `dockerfile`,
+    `dockercompose`, and `dockerbake`); run **`ilmek: Restart Language Servers`**
     (`ilmek.restart`) after starting containers or running `ilmek sync`, and
     **`ilmek: Show Output`** (`ilmek.showOutput`, optionally with
     `"ilmek.debug": true`) to inspect started/skipped servers and shim traces.
@@ -333,3 +334,13 @@ as Helix:
   a workspace folder in its LSP `initialize` request (not single-file mode with
   no folder; see [Projects](projects.md#how-the-project-is-found)), it works
   without any ilmek-specific integration.
+
+## Sandboxed editors (Flatpak / containers)
+
+If your editor runs inside a sandbox without `podman` or `docker` on `PATH`
+(such as a hardened Flatpak or containerized editor), run `ilmek broker` on the
+host and expose its socket directory (`$XDG_RUNTIME_DIR/ilmek`) into the
+sandbox rather than exposing `podman.sock`, `docker.sock`, or `flatpak-spawn`.
+When no local engine is on `PATH`, ilmek auto-detects the default broker socket
+(or you can set `ILMEK_BROKER=<path>` / `ILMEK_BROKER=off`). See
+[Host broker](broker.md) for details.

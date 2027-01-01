@@ -30,7 +30,7 @@ Windows/macOS notes, shell completions, or building from source, see
 Pick whichever workflow fits your project — or use both together (ilmek routes
 each language server to its matching container in the same editor window).
 
-### Option A: Universal container (YAML, JSON, TOML, Bash)
+### Option A: Universal container (YAML, JSON, TOML, Bash, Docker/Compose)
 
 Zero per-project config required. `ilmek up` automatically builds the universal
 image from `~/.config/ilmek/universal/Containerfile` on first run (and whenever
@@ -87,7 +87,7 @@ hand, run `ilmek sync` again to update shims.
 | `ilmek run <editor> ...` | Launch an editor with `~/.config/ilmek/shims` first on `PATH` |
 | `ilmek status [--all]` | Show resolved project root, containers, LSP routes, and formatters |
 | `ilmek doctor` | Check engine, compose, config, shims, and in-container binaries |
-| `ilmek clean` | Clear cached out-of-project files (`/tmp/ilmek-cache`) |
+| `ilmek clean` | Clear cached out-of-project files (`<tempdir>/ilmek-cache`, e.g. `/tmp/ilmek-cache`) |
 | `ilmek help [topic]` | Read offline documentation right in your terminal |
 
 ## Next steps

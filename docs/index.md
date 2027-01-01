@@ -16,7 +16,7 @@ One binary acts as two faces depending on `argv[0]`:
 
 - **`ilmek <command>`**: manages config, templates, shims, and the universal
   container (`setup`, `init`, `sync`, `up`, `down`, `status`, `doctor`, `run`,
-  `clean`, `version`, `format-lsp`, `completion`, `help`).
+  `clean`, `broker`, `version`, `format-lsp`, `completion`, `help`).
 - **Any other name** (a shim in `~/.config/ilmek/shims/`, e.g. `gopls`,
   `clangd`, `yaml-language-server`): reads the project root from the editor's
   LSP `initialize` request, runs the real language server inside its container,
@@ -37,6 +37,7 @@ Run `ilmek help <topic>` to read any guide offline. Set `ILMEK_PAGER` or
 | Topic | Covers |
 |---|---|
 | `index` | This mental model and offline documentation map |
+| `philosophy` | Why ilmek keeps the human on the host and containers lean |
 | `quickstart` | Step-by-step guide from install to a working containerized LSP |
 | `install` | Release binaries, Windows/macOS notes, Docker/compose, shell completions, building from source |
 | `editors` | Generic LSP model, extension caveats, and Helix, Zed, VS Code, Neovim, Emacs, and Kate setup |
@@ -58,5 +59,6 @@ Run `ilmek help <topic>` to read any guide offline. Set `ILMEK_PAGER` or
 |---|---|
 | `paths` | Bidirectional `file://` URI translation (H/C/R model) and `initialize` rewriting |
 | `agent` | The embedded in-container agent and out-of-project file cache |
+| `broker` | Opt-in host-side Unix socket broker for sandboxed editors |
 | `shutdown` | Process lifecycle, grace periods, and clean teardown guarantees |
 | `limits` | Scope boundaries and what ilmek intentionally does not do |

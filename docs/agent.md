@@ -24,21 +24,26 @@ to the project's principles:
   agent (starting one took 79 ms here) and then uses `podman cp` instead,
   so the first jump is never held up by a slow start; later fetches never
   wait and use the agent as soon as it is there.
-- **Stateless.** No sockets, no daemon, no pid files, nothing to discover.
-  The complete list of what ilmek leaves behind is the cache
-  directory on the host (`ilmek clean`) and, in the container, that
-  one injected file. The agent process itself lives exactly as long as its
-  stdin: when the shim exits - cleanly, or killed - the pipe closes,
-  the agent reads EOF and exits. One agent per session; nothing is shared
-  between sessions, so there is nothing to discover, to go stale, or to
-  clean up.
+- **Stateless in-container agent.** No sockets, no daemon, no pid files,
+  nothing to discover inside the container. In normal direct mode, the complete
+  list of what ilmek leaves behind is the cache directory on the host
+  (`ilmek clean`) and, in the container, that one injected file. (When using the
+  optional host-side [Host broker](broker.md) for sandboxed editors, the broker
+  itself runs on a Unix domain socket and handles `InjectAgent`/`Exec` RPCs.)
+  The agent process itself lives exactly as long as its stdin: when the shim
+  exits - cleanly, or killed - the pipe closes, the agent reads EOF and exits.
+  One agent per session; nothing is shared between sessions, so there is nothing
+  to discover, to go stale, or to clean up.
 - **Nothing to install in the container.** It is a static Linux binary: no
   shell, `cat` or `tar` needed, so it works in a distroless image too.
-  The first session in a container inspects the container image's architecture
-  (`amd64` or `arm64`), unpacks the matching embedded agent, and streams it in
-  as a mode-`0755` tar archive (`podman cp - <container>:/tmp`, which needs
-  nothing in the container) as `/tmp/ilmek-agent-<first 12 hex digits of
-  the binary's SHA-256>`; every later session just runs it. The name is
+  Release builds try a warm start first by running
+  `/tmp/ilmek-agent-<host-arch-hash>` directly; if that fails (first session in
+  a container, or a different architecture), ilmek inspects the container
+  image's architecture (`amd64` or `arm64`), unpacks the matching embedded
+  agent, and streams it in as a mode-`0755` tar archive (`podman cp -
+  <container>:/tmp` or broker `InjectAgent`, which needs nothing in the
+  container) as `/tmp/ilmek-agent-<first 12 hex digits of the binary's
+  SHA-256>`; every later session just runs it. The name is
   content-addressed, so versions never collide and "is it already
   there?" is simply "does exec work?". That file (~2.1 MB) sits in the
   container's writable layer and goes away with the container. Every
@@ -62,21 +67,24 @@ to the project's principles:
   and sizes are checked, and the shim only ever writes to cache paths it
   computed itself, under the same rules as the engine path (see [Paths and messages](paths.md)).
 
-The protocol is small (`internal/agent/proto/protocol.go`): a request is
-`id | kind | length | body`, a response `id | status | length | bytes`.
-The agent does two kinds of work: it serves a file, and it runs a command (a
-command line, a directory, a time limit and the input go in; the exit code,
-stdout and stderr come out). Answers are matched to requests by id, so one
-slow command does not hold up another request. A command that runs over its
-time is killed together with everything it started, and when the agent's
-stdin closes it stops whatever it was running, so nothing is left behind in
-the container. An LSP session starts an agent when it first fetches a file; the
-formatter server starts one per container for the commands it runs.
+The protocol is small (`internal/agent/proto/protocol.go`, greeting
+`ilmek-agent v3`): a request is `id | kind | length | body`, a response
+`id | status | length | bytes` (`OK`, `Err`, or `Timeout`). The agent handles
+three request kinds: fetching a file, running a command (a command line, a
+directory, a time limit and the input go in; the exit code, stdout and stderr
+come out, capped at 4 concurrent runs), and cancelling an in-flight run (no
+response). Waits are bounded (`5 s` start, `10 s` copy/fetch). Answers are
+matched to requests by id, so one slow command does not hold up another request.
+A command that runs over its time is killed together with everything it started,
+and when the agent's stdin closes it stops whatever it was running, so nothing
+is left behind in the container. An LSP session starts an agent when it first
+fetches a file; the formatter server starts one per container for the commands
+it runs.
 
 ## Cache cleanup
 
 ```sh
-ilmek clean   # removes all of /tmp/ilmek-cache, across every project/container
+ilmek clean   # removes <tempdir>/ilmek-cache (e.g. /tmp/ilmek-cache on Linux), across every project/container
 ```
 
 No automatic eviction (a reboot clears `/tmp` anyway, but you don't have

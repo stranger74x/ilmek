@@ -39,9 +39,10 @@ in a while.
 
 `compose.yaml` is the part common to podman and docker. `make dev-up` adds the
 file of the engine, `compose.podman.yaml` (`keep-id`) or `compose.docker.yaml`
-(`user:`), and hands compose the names it uses
-(`DEV_IMAGE`, `DEV_CONTAINER`, `DEV_DIR`) from the top of the Makefile, so each
-is written once. Run `compose` by hand without them and it stops with a message.
+(`user:`), and hands compose the variables it uses
+(`DEV_IMAGE`, `DEV_CONTAINER`, `DEV_DIR`, `DEV_UID`, `DEV_GID`) from the top of
+the Makefile, so each is written once. Run `compose` by hand without them and it
+stops with a message.
 Changing a compose file needs the container recreated (`make dev-down`, then
 `make dev-up`); `podman restart` does not apply it. `make dev-shell` opens a
 shell in the container.
@@ -55,12 +56,13 @@ a variable of your shell and not a file of the project, so there is nothing to
 remember per checkout, and nothing the dev container could change from inside.
 It only chooses the engine for the dev container: what ilmek uses for your
 projects is `oci_engine` in its own `config.toml`. `make help` shows which
-engine is set. For docker, `make dev-up` uses `compose.docker.yaml` on top of
-`compose.yaml`: docker has no `keep-id`, so that file runs the container as your
-own user id (`dev/Containerfile` pre-creates `/cache` with mode `1777` so the
-cache volume is writable immediately). It is checked with
-`docker compose config` but never run on a docker engine; fix what your docker
-disagrees with.
+engine is set (along with `COMPOSE_CMD` and `COMPOSE_OVERRIDE` for custom
+compose tools or VM engines). For Docker (and other non-Podman engines),
+`make dev-up` uses `compose.docker.yaml` on top of `compose.yaml`: docker has no
+`keep-id`, so that file runs the container as your own user id
+(`dev/Containerfile` pre-creates `/cache` with mode `1777` so the cache volume
+is writable immediately). It is checked with `docker compose config` but never
+run on a docker engine; fix what your docker disagrees with.
 
 ## Why it is shaped this way
 

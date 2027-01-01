@@ -44,7 +44,7 @@ One binary acts as two faces depending on the name it is invoked under
 
 - **`ilmek <command>`**: manages config, templates, shims, and the universal
   container (`setup`, `init`, `sync`, `up`, `down`, `status`, `doctor`, `run`,
-  `clean`, `format-lsp`, `completion`, `help`).
+  `clean`, `broker`, `version`, `format-lsp`, `completion`, `help`).
 - **Any other name** (`gopls`, `clangd`, `yaml-language-server`, ...): **shim
   mode** — reads the project folder from the editor's LSP `initialize` request,
   starts the real server inside the target container via `podman exec` /
@@ -79,18 +79,10 @@ editors can also point directly at shim paths instead of using `ilmek run` (see
 
 ## When to use ilmek (and when not to)
 
-ilmek is built for a **lean host editor + CLI workflow**:
-
-- **Good fit:** you want a fast host editor talking standard LSP (plus optional
-  `format-lsp`) to lightweight containers built from plain `Containerfile` and
-  `compose.yaml` files. Builds, tests, git, and debugging stay in your shell
-  (`Makefile`, `justfile`, scripts) with sub-second startup and no headless IDE
-  server in the container.
-- **Not the right tool if:** you rely on editor-specific GUI extensions running
-  inside the container (VS Code sidebar panels, GUI test explorers, integrated
-  debug UIs, or remote extension hosts). Because ilmek speaks only standard LSP
-  with no in-container extension host, Dev Containers / VS Code Remote is a
-  better fit for that workflow.
+ilmek keeps the human on the host (editor, git, SSH, shell) and keeps
+containers lean tool appliances — see [Philosophy](docs/philosophy.md) for the
+full mental model and [Limits](docs/limits.md) for concrete technical
+boundaries.
 
 | Approach | Editor support | Multi-container LSPs | General LSPs (YAML, TOML, Bash) | Host isolation & startup |
 |---|---|---|---|---|
@@ -120,6 +112,7 @@ All user-facing guides are also embedded in the binary via `ilmek help <topic>`
 
 ### Getting started
 
+- [Philosophy](docs/philosophy.md) — why ilmek keeps the human on the host and containers lean (`ilmek help philosophy`).
 - [Quick Start](docs/quickstart.md) — step-by-step from install to a working LSP (`ilmek help quickstart`).
 - [Install](docs/install.md) — release binaries, Windows/macOS notes, Docker/compose, shell completions, and building from source (`ilmek help install`).
 - [Editor setup](docs/editors.md) — Helix, Zed, VS Code, Neovim, Emacs, and Kate configs (`ilmek help editors`).
@@ -138,6 +131,7 @@ All user-facing guides are also embedded in the binary via `ilmek help <topic>`
 
 - [Paths and messages](docs/paths.md) — bidirectional `file://` URI translation and `initialize` rewriting (`ilmek help paths`).
 - [The agent and the cache](docs/agent.md) — embedded in-container agent and out-of-project file cache (`ilmek help agent`).
+- [Host broker](docs/broker.md) — opt-in Unix socket broker for sandboxed editors (`ilmek help broker`).
 - [Clean shutdown](docs/shutdown.md) — process lifecycle, escalation, and teardown guarantees (`ilmek help shutdown`).
 - [Limits](docs/limits.md) — scope boundaries and what ilmek intentionally does not do (`ilmek help limits`).
 - [Security](SECURITY.md) — threat model, what ilmek defends against, and container hardening recommendations.
