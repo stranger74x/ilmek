@@ -159,11 +159,11 @@ func cmdDoctor(args []string) error {
 
 	engineOK := false
 	if engine.UsingBroker() {
-		if broker.SocketExists(engine.BrokerSocket) {
+		if err := broker.Ping(probeCtx, engine.BrokerSocket); err == nil {
 			ok("broker: %s", engine.BrokerSocket)
 			engineOK = true
 		} else {
-			fail("broker: socket %s does not exist (start `ilmek broker` on the host)", engine.BrokerSocket)
+			fail("broker: cannot connect to %s (start `ilmek broker` on the host): %v", engine.BrokerSocket, err)
 		}
 		info("compose: skipped in broker mode (lifecycle commands run on the host)")
 	} else {

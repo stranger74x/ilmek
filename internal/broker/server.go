@@ -350,6 +350,10 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
 		return
 	}
+	if req.MaxBytes < 0 {
+		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("invalid max_bytes %d", req.MaxBytes)})
+		return
+	}
 	limit := s.maxFileBytes()
 	if req.MaxBytes > 0 && req.MaxBytes < limit {
 		limit = req.MaxBytes
@@ -538,11 +542,28 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 		}
 	}()
 
+	// Dedicated stdin writer so a full kernel pipe to a wedged container process
+	// never blocks readFrame from receiving frameStdinEOF or frameSignal.
+	stdinCh := make(chan []byte, 16)
+	var stdinChOnce sync.Once
+	closeStdinCh := func() { stdinChOnce.Do(func() { close(stdinCh) }) }
+	stdinDone := make(chan struct{})
+	go func() {
+		defer close(stdinDone)
+		defer closeStdin()
+		for chunk := range stdinCh {
+			if err := writeAll(cmdStdin, chunk); err != nil {
+				return
+			}
+		}
+	}()
+
 	// Client -> command stdin/signals.
 	inDone := make(chan struct{})
 	go func() {
 		defer close(inDone)
-		defer closeStdin()
+		defer closeStdinCh()
+		stdinClosed := false
 		for {
 			typ, payload, err := readFrame(conn)
 			if err != nil {
@@ -553,13 +574,16 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 			}
 			switch typ {
 			case frameStdin:
-				if len(payload) > 0 {
-					if err := writeAll(cmdStdin, payload); err != nil {
-						closeStdin()
+				if !stdinClosed && len(payload) > 0 {
+					select {
+					case stdinCh <- payload:
+					case <-execDone:
+						return
 					}
 				}
 			case frameStdinEOF:
-				closeStdin()
+				stdinClosed = true
+				closeStdinCh()
 			case frameSignal:
 				if len(payload) == 1 {
 					procMu.Lock()
@@ -614,6 +638,7 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 	_ = sendFrame(frameExit, encodeExitPayload(code, errMsg))
 	_ = conn.Close()
 	<-inDone
+	<-stdinDone
 }
 
 func (s *Server) runEngineOutput(ctx context.Context, args ...string) (out string, engineMissing bool, err error) {

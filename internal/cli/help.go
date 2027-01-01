@@ -60,6 +60,7 @@ var commandHelpHints = map[string]string{
 	"doctor":     "debugging",
 	"run":        "editors",
 	"clean":      "agent",
+	"broker":     "editors",
 	"version":    "install",
 	"format-lsp": "formatting",
 	"completion": "install",

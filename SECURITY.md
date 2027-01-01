@@ -51,10 +51,11 @@ the file contents, the protocol messages.
 - **Sandboxed editors can talk to `ilmek broker` instead of the engine socket.**
   When an editor runs inside a sandbox (such as a hardened Flatpak or a
   container) without `flatpak-spawn` or `podman.sock`/`docker.sock`, the host
-  can run `ilmek broker` on a private Unix domain socket (`0700` dir, `0600`
-  socket). The broker exposes only four structured RPCs with hardcoded safe
-  engine flags (`Exec` with `-i` and optional `-w` only, never `--privileged`,
-  `--user`, `-v`, or `-e`; `FetchFile` streaming one bounded regular file over
+  can run `ilmek broker` on a private Unix domain socket (mode `0700` dir and
+  `0600` socket on Unix; per-user `%LOCALAPPDATA%` ACLs on Windows). The broker
+  exposes only four structured RPCs with hardcoded safe engine flags (`Exec`
+  with `-i` and optional `-w` only, never `--privileged`, `--user`, `-v`, or
+  `-e`; `FetchFile` streaming one bounded regular file or symlink target over
   the socket without writing to host paths; `InjectAgent` streaming only the
   broker's own embedded `ilmek-agent` binary into `/tmp`; and read-only
   `Inspect`). The broker never reads project `.ilmek.toml` files and never
@@ -104,6 +105,12 @@ Please read this part. It is the honest limit of the design.
   accept.
 - **The binary itself runs as you, on the host.** Build it yourself from source
   you have read, or from a release you trust.
+- **Any process that can reach `broker.sock` can talk to any running container.**
+  `ilmek broker` does not enforce a per-container allowlist or `argv` filter: a
+  sandboxed process with access to `broker.sock` can `Exec` arbitrary `argv`,
+  `InjectAgent`, or `FetchFile` against any running container reachable by the
+  host engine if it knows or guesses the container name. It still cannot pass
+  arbitrary engine flags, start/stop containers, or write to host paths.
 
 ## What we recommend for your own project container
 

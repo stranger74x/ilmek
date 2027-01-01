@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +25,19 @@ func SocketExists(path string) bool {
 		return false
 	}
 	return isRemovableSocket(info)
+}
+
+// Ping verifies that a live broker is accepting connections at sockPath.
+func Ping(ctx context.Context, sockPath string) error {
+	if sockPath == "" {
+		return errors.New("broker socket path is empty")
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 // Listen prepares the parent directory, checks for an already-running broker

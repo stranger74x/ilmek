@@ -35,7 +35,7 @@ const (
 	MaxArgvBytes        = 64 << 10
 	MaxContainerLen     = 128
 	MaxPathLen          = 4096
-	DefaultMaxFileBytes = 16 << 20 // matches agent.MaxFileBytes
+	DefaultMaxFileBytes = 64 << 20 // matches agent.MaxFileBytes
 )
 
 // Binary stream frame tags (used after the initial JSON handshake in Exec).

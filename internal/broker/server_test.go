@@ -295,9 +295,12 @@ esac
 		t.Fatalf("FetchFile regular = (%+v, %q)", res, got)
 	}
 
-	// Over client max_bytes limit
+	// Over client max_bytes limit or negative max_bytes
 	if _, _, err := cl.FetchFile(context.Background(), "my-ctr", "/usr/include/stdio.h", 5); err == nil {
 		t.Fatal("FetchFile over max_bytes succeeded")
+	}
+	if _, _, err := cl.FetchFile(context.Background(), "my-ctr", "/usr/include/stdio.h", -1); err == nil {
+		t.Fatal("FetchFile with negative max_bytes succeeded")
 	}
 
 	// Symlink (relative target resolved against parent dir)

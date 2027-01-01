@@ -46,7 +46,7 @@ func TestCompletionAndUsageStayInSync(t *testing.T) {
 	_, usage, _ := runCLI(t, "help")
 	commands := []string{
 		"setup", "init", "sync", "up", "down", "status",
-		"doctor", "run", "clean", "version", "format-lsp",
+		"doctor", "run", "clean", "broker", "version", "format-lsp",
 		"completion", "help",
 	}
 	for _, cmd := range commands {
