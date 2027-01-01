@@ -1,5 +1,8 @@
 # --- Ruby
 RUN gem install --no-document ruby-lsp \
     && rm -rf /var/lib/gems/*/cache /root/.gem /root/.local/share/gem
-ENV BUNDLE_PATH=/cache/bundle \
-    BUNDLE_USER_CACHE=/cache/bundle-cache
+# Keep installed bundle gems per-container under HOME so `bundle clean` in one
+# project cannot remove gems for another, while sharing download/spec caches.
+ENV BUNDLE_PATH=/tmp/dev-home/.bundle \
+    BUNDLE_USER_CACHE=/cache/bundle-cache \
+    GEM_SPEC_CACHE=/cache/gem-specs

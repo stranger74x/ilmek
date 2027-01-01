@@ -59,6 +59,21 @@ func TestSetupEngineDockerWritesTheDockerFiles(t *testing.T) {
 	if strings.Contains(compose, `userns_mode:`) || strings.Contains(compose, "x-podman:") {
 		t.Error("the docker compose file has a podman-only key")
 	}
+	// Default project template Makefile and justfile should also default to docker.
+	mk, err := os.ReadFile(filepath.Join(cfg, "ilmek", "templates", "default", "project", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mk), "CONTAINER_ENGINE ?= docker") {
+		t.Errorf("docker setup Makefile should default CONTAINER_ENGINE to docker:\n%s", mk)
+	}
+	jf, err := os.ReadFile(filepath.Join(cfg, "ilmek", "templates", "default", "project", "justfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jf), `env("CONTAINER_ENGINE", "docker")`) {
+		t.Errorf("docker setup justfile should default CONTAINER_ENGINE to docker:\n%s", jf)
+	}
 }
 
 // With no --engine flag, setup --to and setup --diff follow the engine an

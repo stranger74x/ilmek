@@ -4,6 +4,8 @@
 
 FROM docker.io/library/debian:trixie-slim
 
+ENV LANG=C.UTF-8
+
 RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
@@ -13,6 +15,7 @@ RUN set -eu; \
 
 # Toolchain and language servers (populated from langs/ by `ilmek init`).
 {{SNIPPET:containerfile}}
+
 # Pre-create /cache and /tmp/dev-home world-writable (sticky bit) so a fresh
 # named volume and ephemeral HOME initialize writable for non-root UIDs on both
 # Podman (keep-id) and Docker.

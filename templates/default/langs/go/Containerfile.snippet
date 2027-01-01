@@ -10,4 +10,5 @@ RUN set -eu; \
 COPY --from=docker.io/golangci/golangci-lint:latest /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 ENV GOPATH=/cache/go \
     GOMODCACHE=/cache/go/mod \
-    GOCACHE=/cache/go/build
+    GOCACHE=/cache/go/build \
+    PATH="${PATH}:/cache/go/bin"

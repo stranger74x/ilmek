@@ -810,7 +810,7 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 	}
 
 	proj := t.TempDir()
-	langs := []string{"go", "rust", "python", "ts", "java", "csharp", "zig"}
+	langs := []string{"go", "rust", "python", "ts", "java", "csharp", "zig", "ruby", "lua"}
 	args := append([]string{"init", "--project", proj}, langs...)
 	if code, _, errOut := runCLI(t, args...); code != 0 {
 		t.Fatalf("init: code %d: %s", code, errOut)
@@ -821,7 +821,13 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 		t.Fatal(err)
 	}
 	compose := string(composeBytes)
-	for _, want := range []string{"- dev-cache:/cache", "dev-cache:", "name: ilmek-dev-cache"} {
+	for _, want := range []string{
+		"- dev-cache:/cache",
+		"dev-cache:",
+		"name: ilmek-dev-cache",
+		"no-new-privileges:true",
+		"./dev:${DEV_DIR}/dev:ro,z",
+	} {
 		if !strings.Contains(compose, want) {
 			t.Errorf("compose.yaml lacks %q:\n%s", want, compose)
 		}
@@ -833,21 +839,47 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 	}
 	cf := string(cfBytes)
 	for _, want := range []string{
+		"ENV LANG=C.UTF-8",
 		"RUN mkdir -p /cache /tmp/dev-home && chmod 1777 /cache /tmp/dev-home",
 		"XDG_CACHE_HOME=/cache/xdg",
 		"GOMODCACHE=/cache/go/mod",
 		"GOCACHE=/cache/go/build",
+		"/cache/go/bin",
 		"CARGO_HOME=/cache/cargo",
+		"/cache/cargo/bin",
 		"UV_CACHE_DIR=/cache/uv",
+		"UV_PYTHON_INSTALL_DIR=/cache/uv/python",
 		"UV_LINK_MODE=copy",
 		"npm_config_cache=/cache/npm",
+		"node:lts-trixie-slim",
 		"-Dmaven.repo.local=/cache/m2",
 		"GRADLE_USER_HOME=/cache/gradle",
+		"config_linux_arm",
+		`-configuration "$cache/config"`,
 		"NUGET_PACKAGES=/cache/nuget",
+		"NUGET_HTTP_CACHE_PATH=/cache/nuget-http",
 		"ZIG_GLOBAL_CACHE_DIR=/cache/zig",
+		"sha256sum -c -",
+		"BUNDLE_PATH=/tmp/dev-home/.bundle",
+		"GEM_SPEC_CACHE=/cache/gem-specs",
+		`--logpath="${HOME:-/tmp}/.cache/lua-language-server/log"`,
 	} {
 		if !strings.Contains(cf, want) {
 			t.Errorf("dev/Containerfile lacks %q:\n%s", want, cf)
+		}
+	}
+	if strings.Contains(cf, "/usr/local/ /usr/local/") {
+		t.Errorf("ts preset should not copy entire /usr/local/:\n%s", cf)
+	}
+
+	// Makefile and justfile should support FORCE=1 rebuilds.
+	for _, rel := range []string{"Makefile", "justfile"} {
+		data, err := os.ReadFile(filepath.Join(proj, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "--pull=true --no-cache") {
+			t.Errorf("%s lacks FORCE=1 --pull=true --no-cache support", rel)
 		}
 	}
 

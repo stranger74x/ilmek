@@ -17,7 +17,7 @@ RUN set -eu; \
     printf '%s\n' \
       '#!/bin/sh' \
       'exec /opt/lua-language-server/bin/lua-language-server \' \
-      '  --logpath="${XDG_CACHE_HOME:-/tmp}/lua-language-server/log" \' \
-      '  --metapath="${XDG_CACHE_HOME:-/tmp}/lua-language-server/meta" "$@"' \
+      '  --logpath="${HOME:-/tmp}/.cache/lua-language-server/log" \' \
+      '  --metapath="${HOME:-/tmp}/.cache/lua-language-server/meta" "$@"' \
       > /usr/local/bin/lua-language-server; \
     chmod 0755 /usr/local/bin/lua-language-server

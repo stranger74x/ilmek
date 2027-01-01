@@ -2,8 +2,16 @@
 # Alternatives (swap in below and in .ilmek.toml):
 #   @vtsls/language-server   # VS Code's TS engine wrapper (binary: vtsls)
 #   @biomejs/biome           # fast linter/formatter LSP (binary: biome)
-COPY --from=docker.io/library/node:lts-slim /usr/local/ /usr/local/
-RUN npm install -g --no-audit --no-fund typescript typescript-language-server \
-    && npm cache clean --force \
-    && rm -rf /root/.npm /tmp/npm-* /usr/local/bin/docker-entrypoint.sh
+COPY --from=docker.io/library/node:lts-trixie-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=docker.io/library/node:lts-trixie-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=docker.io/library/node:lts-trixie-slim /usr/local/include/node /usr/local/include/node
+RUN set -eu; \
+    ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
+    ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \
+    if [ -f /usr/local/lib/node_modules/corepack/dist/corepack.js ]; then \
+      ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack; \
+    fi; \
+    npm install -g --no-audit --no-fund typescript typescript-language-server; \
+    npm cache clean --force; \
+    rm -rf /root/.npm /tmp/npm-*
 ENV npm_config_cache=/cache/npm

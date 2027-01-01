@@ -7,4 +7,5 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
 RUN set -eu; \
     dotnet tool install --tool-path /opt/dotnet-tools csharp-ls; \
     rm -rf /root/.nuget /root/.dotnet /root/.local/share/NuGet /root/.templateengine /tmp/NuGetScratch* /tmp/dotnet-*
-ENV NUGET_PACKAGES=/cache/nuget
+ENV NUGET_PACKAGES=/cache/nuget \
+    NUGET_HTTP_CACHE_PATH=/cache/nuget-http

@@ -1,2 +1,2 @@
-packages = ["openjdk-25-jdk-headless", "maven", "python3"]
+packages = ["openjdk-25-jdk-headless", "python3"]
 lsps = ["jdtls"]

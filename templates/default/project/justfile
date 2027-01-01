@@ -3,11 +3,13 @@ name             := file_name(justfile_directory())
 #   CONTAINER_ENGINE=docker            # or nerdctl, finch, ...
 #   COMPOSE_CMD="docker-compose"       # standalone compose binary if needed
 #   COMPOSE_OVERRIDE=                  # empty for base compose.yaml only (e.g. VM engines)
+#   FORCE=1 just dev-rebuild           # force fresh image build (--pull --no-cache)
 engine           := env("CONTAINER_ENGINE", "podman")
 compose_cmd      := env("COMPOSE_CMD", engine + " compose")
 compose_default  := if file_name(engine) =~ "podman" { "compose.podman.yaml" } else { "compose.docker.yaml" }
 compose_override := env("COMPOSE_OVERRIDE", compose_default)
 compose_files    := "-f compose.yaml" + if compose_override != "" { " -f " + compose_override } else { "" }
+force            := env("FORCE", "")
 
 dev_container  := name + "-dev"
 dev_image      := "localhost/" + lowercase(name) + "-dev:local"
@@ -17,26 +19,31 @@ dev_dir        := "/workspaces/" + name
 default:
     @just --list
 
-# Build the dev image if dev/Containerfile changed.
+# Build the dev image if dev/Containerfile changed (FORCE=1 to rebuild).
 dev-build:
     #!/usr/bin/env sh
     set -eu
     want=$( { sha256sum dev/Containerfile 2>/dev/null || shasum -a 256 dev/Containerfile; } | cut -c1-16)
     [ -n "$want" ] || { echo "failed to hash dev/Containerfile" >&2; exit 1; }
-    have=$({{engine}} image inspect -f '{{{{if .Config}}{{{{with .Config.Labels}}{{{{index . "dev.recipe"}}{{{{end}}{{{{end}}' {{dev_image}} 2>/dev/null || true)
-    if [ "$want" = "$have" ]; then
+    have=$({{engine}} image inspect -f '{{{{if .Config}}{{{{with .Config.Labels}}{{{{index . "dev.recipe"}}{{{{end}}{{{{end}}' "{{dev_image}}" 2>/dev/null || true)
+    if [ -z "{{force}}" ] && [ "$want" = "$have" ]; then
         echo "{{dev_image}} is up to date"
         exit 0
     fi
-    old=$({{engine}} image inspect -f '{{{{.Id}}' {{dev_image}} 2>/dev/null || true)
+    old=$({{engine}} image inspect -f '{{{{.Id}}' "{{dev_image}}" 2>/dev/null || true)
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     echo "building {{dev_image}}"
-    if ! {{engine}} build --label "dev.recipe=$want" -t {{dev_image}} -f dev/Containerfile dev >"$log" 2>&1; then
+    if [ -n "{{force}}" ]; then
+        set -- --pull=true --no-cache
+    else
+        set --
+    fi
+    if ! {{engine}} build "$@" --label "dev.recipe=$want" -t "{{dev_image}}" -f dev/Containerfile dev >"$log" 2>&1; then
         cat "$log"
         exit 1
     fi
-    new=$({{engine}} image inspect -f '{{{{.Id}}' {{dev_image}})
+    new=$({{engine}} image inspect -f '{{{{.Id}}' "{{dev_image}}")
     if [ -n "$old" ] && [ "$old" != "$new" ]; then
         {{engine}} rmi "$old" >/dev/null 2>&1 || true
     fi
@@ -44,24 +51,24 @@ dev-build:
 
 # Build the image if needed and start the dev container.
 dev-up: dev-build
-    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+    DEV_IMAGE="{{dev_image}}" DEV_CONTAINER="{{dev_container}}" DEV_DIR="{{dev_dir}}" DEV_UID=$(id -u) DEV_GID=$(id -g) \
         {{compose_cmd}} {{compose_files}} up -d
 
 # Stop and remove the dev container.
 dev-down:
-    DEV_IMAGE={{dev_image}} DEV_CONTAINER={{dev_container}} DEV_DIR={{dev_dir}} DEV_UID=$(id -u) DEV_GID=$(id -g) \
+    DEV_IMAGE="{{dev_image}}" DEV_CONTAINER="{{dev_container}}" DEV_DIR="{{dev_dir}}" DEV_UID=$(id -u) DEV_GID=$(id -g) \
         {{compose_cmd}} {{compose_files}} down
 
 # Open a shell in the dev container.
 dev-shell: _require-dev-container
-    {{engine}} exec -it -w {{dev_dir}} {{dev_container}} bash
+    {{engine}} exec -it -w "{{dev_dir}}" "{{dev_container}}" bash
 
-# Recreate the container (rebuilds image if dev/Containerfile changed).
+# Recreate the container (rebuilds image if dev/Containerfile changed or FORCE=1).
 dev-rebuild: dev-down dev-up
 
 _require-dev-container:
-    @[ "$({{engine}} inspect --type container -f '{{{{.State.Running}}' {{dev_container}} 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
+    @[ "$({{engine}} inspect --type container -f '{{{{.State.Running}}' "{{dev_container}}" 2>/dev/null)" = "true" ] || { echo "{{dev_container}} is not running: just dev-up"; exit 1; }
 
 # Your commands run on the host and reach the container through exec:
 # build: _require-dev-container
-#     {{engine}} exec -w {{dev_dir}} {{dev_container}} <command>
+#     {{engine}} exec -w "{{dev_dir}}" "{{dev_container}}" <command>

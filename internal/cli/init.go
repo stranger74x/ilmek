@@ -45,7 +45,18 @@ func setupReferenceFiles(engine string) (map[string]string, error) {
 		if err != nil {
 			return err
 		}
-		files[rel] = string(data)
+		content := string(data)
+		if engine == "docker" {
+			switch rel {
+			case "templates/default/project/Makefile":
+				content = strings.Replace(content, "CONTAINER_ENGINE ?= podman", "CONTAINER_ENGINE ?= docker", 1)
+				content = strings.Replace(content, "#   CONTAINER_ENGINE=docker", "#   CONTAINER_ENGINE=podman", 1)
+			case "templates/default/project/justfile":
+				content = strings.Replace(content, `env("CONTAINER_ENGINE", "podman")`, `env("CONTAINER_ENGINE", "docker")`, 1)
+				content = strings.Replace(content, "#   CONTAINER_ENGINE=docker", "#   CONTAINER_ENGINE=podman", 1)
+			}
+		}
+		files[rel] = content
 		return nil
 	})
 	if err != nil {

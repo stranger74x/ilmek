@@ -1,9 +1,45 @@
 # --- Java
+# Copy Maven from the official image instead of Debian's maven package, which
+# pulls in an extra OpenJDK 21 JRE alongside OpenJDK 25.
+COPY --from=docker.io/library/maven:3 /usr/share/maven /usr/share/maven
 RUN set -eu; \
+    ln -sf /usr/share/maven/bin/mvn /usr/local/bin/mvn; \
+    sed -i 's|</settings>|  <localRepository>/cache/m2</localRepository>\n</settings>|' /usr/share/maven/conf/settings.xml; \
+    grep -q '<localRepository>/cache/m2</localRepository>' /usr/share/maven/conf/settings.xml; \
     mkdir -p /opt/jdtls; \
     curl -sSfL -o /tmp/jdtls.tar.gz https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz; \
     tar -xzf /tmp/jdtls.tar.gz -C /opt/jdtls; \
     rm -f /tmp/jdtls.tar.gz; \
-    ln -sf /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
-ENV MAVEN_OPTS="-Dmaven.repo.local=/cache/m2" \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'has_cfg=0; has_data=0' \
+      'for arg in "$@"; do' \
+      '  case "$arg" in' \
+      '    -configuration|-configuration=*) has_cfg=1 ;;' \
+      '    -data|-data=*) has_data=1 ;;' \
+      '  esac' \
+      'done' \
+      'cache="${HOME:-/tmp}/.cache/jdtls"' \
+      'if [ "$has_cfg" -eq 0 ]; then' \
+      '  if [ ! -f "$cache/config/config.ini" ]; then' \
+      '    cfg=/opt/jdtls/config_linux' \
+      '    if [ "$(uname -m)" = "aarch64" ] && [ -d /opt/jdtls/config_linux_arm ]; then' \
+      '      cfg=/opt/jdtls/config_linux_arm' \
+      '    fi' \
+      '    mkdir -p "$cache"' \
+      '    cp -r "$cfg" "$cache/config"' \
+      '    chmod -R u+w "$cache/config"' \
+      '  fi' \
+      '  set -- -configuration "$cache/config" "$@"' \
+      'fi' \
+      'if [ "$has_data" -eq 0 ]; then' \
+      '  mkdir -p "$cache/data"' \
+      '  set -- -data "$cache/data" "$@"' \
+      'fi' \
+      'exec /opt/jdtls/bin/jdtls "$@"' \
+      > /usr/local/bin/jdtls; \
+    chmod 0755 /usr/local/bin/jdtls
+ENV MAVEN_HOME=/usr/share/maven \
+    MAVEN_OPTS="-Dmaven.repo.local=/cache/m2" \
     GRADLE_USER_HOME=/cache/gradle

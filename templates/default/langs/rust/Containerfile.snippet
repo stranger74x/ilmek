@@ -9,4 +9,4 @@ RUN set -eu; \
 # toolchain binaries in read-only /usr/local/cargo/bin on PATH.
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/cache/cargo \
-    PATH="/usr/local/cargo/bin:${PATH}"
+    PATH="/usr/local/cargo/bin:${PATH}:/cache/cargo/bin"

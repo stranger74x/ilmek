@@ -55,6 +55,7 @@ Scaffold a ready-to-use `dev/Containerfile`, `compose.yaml`, `Makefile` /
 ilmek init --list            # see available templates and language presets
 
 cd ~/projects/myapp
+git init                     # compose.yaml mounts ./.git read-only (remove that line if not using git)
 ilmek init go                # or combine presets: ilmek init go python
 make dev-up                  # or: just dev-up
 ilmek doctor                 # verify engine, shims, and in-container LSP binaries

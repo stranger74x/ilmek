@@ -5,6 +5,8 @@ services:
     working_dir: ${DEV_DIR:?run it through make dev-up or just dev-up}
     command: ["sleep", "infinity"]
     init: true
+    security_opt:
+      - no-new-privileges:true
     environment:
       HOME: /tmp/dev-home
     volumes:
@@ -21,7 +23,7 @@ services:
       - ./compose.yaml:${DEV_DIR}/compose.yaml:ro,z
       - ./compose.podman.yaml:${DEV_DIR}/compose.podman.yaml:ro,z
       - ./compose.docker.yaml:${DEV_DIR}/compose.docker.yaml:ro,z
-      - ./dev/Containerfile:${DEV_DIR}/dev/Containerfile:ro,z
+      - ./dev:${DEV_DIR}/dev:ro,z
       - ./Makefile:${DEV_DIR}/Makefile:ro,z
       - ./justfile:${DEV_DIR}/justfile:ro,z
       - ./.ilmek.toml:${DEV_DIR}/.ilmek.toml:ro,z

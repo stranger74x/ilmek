@@ -12,9 +12,14 @@
 
 FROM docker.io/library/node:lts-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+ENV LANG=C.UTF-8
+
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl; \
+    rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g --no-audit --no-fund \
     yaml-language-server \
@@ -28,11 +33,15 @@ COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/
 COPY --from=docker.io/tamasfe/taplo:full /usr/bin/taplo /usr/local/bin/taplo
 
 # Unified Docker/Compose/Bake LSP (docker/docker-language-server)
-RUN arch="$(dpkg --print-architecture)" \
-    && ver="$(curl -sSfIL -o /dev/null -w '%{url_effective}' https://github.com/docker/docker-language-server/releases/latest | awk -F/ '{print $NF}')" \
-    && curl -sSfL -o /usr/local/bin/docker-language-server \
-         "https://github.com/docker/docker-language-server/releases/download/${ver}/docker-language-server-linux-${arch}-${ver}" \
-    && chmod +x /usr/local/bin/docker-language-server
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    final_url="$(curl -sSfIL -o /dev/null -w '%{url_effective}' https://github.com/docker/docker-language-server/releases/latest)"; \
+    ver="${final_url##*/}"; \
+    ver="${ver%%\?*}"; \
+    test -n "$ver" && test "$ver" != "latest"; \
+    curl -sSfL -o /usr/local/bin/docker-language-server \
+         "https://github.com/docker/docker-language-server/releases/download/${ver}/docker-language-server-linux-${arch}-${ver}"; \
+    chmod 0755 /usr/local/bin/docker-language-server
 
 ENV HOME=/tmp
 CMD ["sleep", "infinity"]

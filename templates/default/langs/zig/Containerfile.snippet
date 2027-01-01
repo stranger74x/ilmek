@@ -4,16 +4,22 @@ RUN set -eu; \
     index="$(curl -sSfL https://ziglang.org/download/index.json)"; \
     zig_ver="$(printf '%s' "$index" | jq -r 'keys_unsorted | map(select(. != "master")) | .[0]')"; \
     zig_url="$(printf '%s' "$index" | jq -r --arg v "$zig_ver" --arg a "${arch}-linux" '.[$v][$a].tarball')"; \
+    zig_sha="$(printf '%s' "$index" | jq -r --arg v "$zig_ver" --arg a "${arch}-linux" '.[$v][$a].shasum')"; \
     test -n "$zig_url" && test "$zig_url" != "null"; \
+    test -n "$zig_sha" && test "$zig_sha" != "null"; \
     mkdir -p /opt/zig; \
     curl -sSfL -o /tmp/zig.tar.xz "$zig_url"; \
+    printf '%s  %s\n' "$zig_sha" /tmp/zig.tar.xz | sha256sum -c -; \
     tar -xJf /tmp/zig.tar.xz --strip-components=1 -C /opt/zig; \
     rm -f /tmp/zig.tar.xz; \
     ln -sf /opt/zig/zig /usr/local/bin/zig; \
     zls_meta="$(curl -sSfL "https://releases.zigtools.org/v1/zls/select-version?zig_version=${zig_ver}&compatibility=only-runtime")"; \
     zls_url="$(printf '%s' "$zls_meta" | jq -r --arg a "${arch}-linux" '.[$a].tarball')"; \
+    zls_sha="$(printf '%s' "$zls_meta" | jq -r --arg a "${arch}-linux" '.[$a].shasum')"; \
     test -n "$zls_url" && test "$zls_url" != "null"; \
+    test -n "$zls_sha" && test "$zls_sha" != "null"; \
     curl -sSfL -o /tmp/zls.tar.xz "$zls_url"; \
+    printf '%s  %s\n' "$zls_sha" /tmp/zls.tar.xz | sha256sum -c -; \
     tar -xJf /tmp/zls.tar.xz -C /usr/local/bin zls; \
     rm -f /tmp/zls.tar.xz; \
     chmod 0755 /usr/local/bin/zls
