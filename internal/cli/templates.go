@@ -38,6 +38,7 @@ lsps = [
   "bash-language-server",
   "taplo",
   "vscode-json-language-server",
+  "docker-language-server",
 ]
 
 # QUICK FORM - for a one-off entry that doesn't belong in the block

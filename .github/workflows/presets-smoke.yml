@@ -57,6 +57,7 @@ jobs:
             yaml-language-server --version >/dev/null
             bash-language-server --version >/dev/null
             shellcheck --version >/dev/null
+            docker-language-server --version >/dev/null
           '
 
   presets:

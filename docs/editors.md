@@ -106,7 +106,28 @@ Helix is the zero-config baseline: it has a built-in generic LSP client that
 launches servers directly from `PATH`.
 
 - **Regular LSPs:** start Helix with `ilmek run hx .`. No Helix configuration
-  changes are needed.
+  changes are needed for servers whose binary name matches Helix's built-in
+  defaults.
+- **Docker / Compose (`docker-language-server`):** Helix's built-in defaults
+  still look for the older split `docker-langserver` and
+  `docker-compose-langserver` binaries. To use the unified
+  `docker-language-server` shipped in the universal container, add this to
+  `~/.config/helix/languages.toml`:
+
+```toml
+[language-server.docker-language-server]
+command = "docker-language-server"
+args = ["start", "--stdio"]
+
+[[language]]
+name = "dockerfile"
+language-servers = ["docker-language-server"]
+
+[[language]]
+name = "docker-compose"
+language-servers = ["docker-language-server", "yaml-language-server"]
+```
+
 - **Formatting (`ilmek format-lsp`):** register `ilmek format-lsp` in
   `~/.config/helix/languages.toml` and attach it to the languages you want
   formatted (see [Formatting](formatting.md)):
@@ -184,7 +205,10 @@ $lsp = [ordered]@{}
 Most Zed server keys match the binary name (`gopls`, `clangd`, `rust-analyzer`,
 `jdtls`, `yaml-language-server`); if a server uses a different Zed key name
 (for example, Zed calls `vscode-json-language-server`
-`"json-language-server"`), adjust that key before pasting.
+`"json-language-server"`, and Zed's Dockerfile extension still registers
+`"dockerfile-language-server"` unless overridden with
+`docker-language-server` + `["start", "--stdio"]`), adjust that key before
+pasting.
 
 ### Zed language extensions (e.g. Java / `jdtls`)
 
@@ -274,7 +298,9 @@ arbitrary stdio language servers requires an extension.
     `"~/.local/bin/ilmek"`) if launching VS Code from a desktop menu without
     `~/.local/bin` on `PATH`; override or add custom LSP mappings under
     `ilmek.servers` (`languages`, `patterns`, `args`, `enabled`,
-    `initializationOptions`); run **`ilmek: Restart Language Servers`**
+    `initializationOptions` — built-in defaults already include
+    `docker-language-server` with `["start", "--stdio"]` for `dockerfile` and
+    `dockercompose`); run **`ilmek: Restart Language Servers`**
     (`ilmek.restart`) after starting containers or running `ilmek sync`, and
     **`ilmek: Show Output`** (`ilmek.showOutput`, optionally with
     `"ilmek.debug": true`) to inspect started/skipped servers and shim traces.

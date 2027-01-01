@@ -45,6 +45,28 @@ func TestSetupExtractsUniversalAndProjectTemplatesWithoutOverwriting(t *testing.
 		}
 	}
 
+	// Default universal setup ships the unified docker-language-server.
+	defsRaw, err := os.ReadFile(filepath.Join(cfg, "ilmek", "definitions.toml"))
+	if err != nil {
+		t.Fatalf("read definitions.toml: %v", err)
+	}
+	if !strings.Contains(string(defsRaw), `"docker-language-server"`) {
+		t.Errorf("definitions.toml should include docker-language-server:\n%s", defsRaw)
+	}
+	cfRaw, err := os.ReadFile(filepath.Join(cfg, "ilmek", "universal", "Containerfile"))
+	if err != nil {
+		t.Fatalf("read universal/Containerfile: %v", err)
+	}
+	cfStr := string(cfRaw)
+	if !strings.Contains(cfStr, "docker-language-server") {
+		t.Errorf("universal/Containerfile should install docker-language-server:\n%s", cfStr)
+	}
+	for _, legacy := range []string{"dockerfile-language-server-nodejs", "compose-language-service"} {
+		if strings.Contains(cfStr, legacy) {
+			t.Errorf("universal/Containerfile should not mention legacy %q:\n%s", legacy, cfStr)
+		}
+	}
+
 	// Every shipped language preset must parse cleanly and declare at least one LSP.
 	langsDir := filepath.Join(cfg, "ilmek", "templates", "default", "langs")
 	for _, lang := range listAvailableLangs(langsDir) {

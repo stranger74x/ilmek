@@ -20,7 +20,7 @@ Download a binary from
 ```sh
 ilmek setup                  # one-time: config, templates, universal Containerfile, shims
 
-# Universal container (YAML, JSON, TOML, Bash — no per-project config needed)
+# Universal container (YAML, JSON, TOML, Bash, Docker/Compose — no per-project config needed)
 cd ~/projects/myapp
 ilmek up
 ilmek run hx .               # replace hx with nvim, emacs, zed, etc.

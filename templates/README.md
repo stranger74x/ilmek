@@ -10,8 +10,9 @@ add your own templates.
 - **`universal/Containerfile`** — extracted to `~/.config/ilmek/universal/Containerfile`.
   Installs the LSPs listed in the default `definitions.toml`
   (`yaml-language-server`, `bash-language-server` + `shellcheck`,
-  `vscode-json-language-server`, `taplo`). `ilmek up` builds
-  `localhost/ilmek-universal:local` automatically whenever this file changes.
+  `vscode-json-language-server`, `taplo`, `docker-language-server`). `ilmek up`
+  builds `localhost/ilmek-universal:local` automatically whenever this file
+  changes.
 - **`templates/<name>/`** — each folder under `~/.config/ilmek/templates/` is a
   self-contained project template (`default/` is shipped by `ilmek setup`):
   - **`template.toml`** (optional) — template metadata:

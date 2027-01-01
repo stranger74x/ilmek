@@ -5,14 +5,16 @@
 #
 # Matches the default ~/.config/ilmek/definitions.toml:
 #   yaml-language-server, bash-language-server (+ shellcheck),
-#   vscode-json-language-server, taplo.
+#   vscode-json-language-server, taplo, docker-language-server.
 #
 # Optional extras you can add to `npm install -g` below (and to definitions.toml):
-#   dockerfile-language-server-nodejs     # binary: docker-langserver
-#   @microsoft/compose-language-service   # binary: docker-compose-langserver
 #   @tombi-toml/tombi                     # modern alternative to taplo (binary: tombi)
 
 FROM docker.io/library/node:lts-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g --no-audit --no-fund \
     yaml-language-server \
@@ -24,6 +26,13 @@ RUN npm install -g --no-audit --no-fund \
 COPY --from=docker.io/koalaman/shellcheck:stable /bin/shellcheck /usr/local/bin/shellcheck
 # npm's @taplo/cli omits the LSP feature; copy the full multi-arch binary instead.
 COPY --from=docker.io/tamasfe/taplo:full /usr/bin/taplo /usr/local/bin/taplo
+
+# Unified Docker/Compose/Bake LSP (docker/docker-language-server)
+RUN arch="$(dpkg --print-architecture)" \
+    && ver="$(curl -sSfIL -o /dev/null -w '%{url_effective}' https://github.com/docker/docker-language-server/releases/latest | awk -F/ '{print $NF}')" \
+    && curl -sSfL -o /usr/local/bin/docker-language-server \
+         "https://github.com/docker/docker-language-server/releases/download/${ver}/docker-language-server-linux-${arch}-${ver}" \
+    && chmod +x /usr/local/bin/docker-language-server
 
 ENV HOME=/tmp
 CMD ["sleep", "infinity"]
