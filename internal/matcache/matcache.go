@@ -464,7 +464,7 @@ func (c *Cache) fetchEntryViaBroker(src, local string) (symlinkTarget string, er
 	}
 	switch res.Kind {
 	case "file":
-		if res.Size > maxFileBytes {
+		if res.Size < 0 || res.Size > maxFileBytes {
 			return "", fmt.Errorf("%s:%s is %d bytes, over the %d byte limit", c.container, src, res.Size, maxFileBytes)
 		}
 		if err := c.store(local, body, res.Size); err != nil {
@@ -674,7 +674,11 @@ func (c *Cache) launchAgent() {
 				// Fetching still works through the engine, just slower - but a
 				// feature whose point is speed must not turn itself off silently.
 				// stderr is the editor's log for this language server.
-				fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through %s cp instead (slower): %v\n", c.engineBin, err)
+				if c.brokerSocket != "" {
+					fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through broker instead (slower): %v\n", err)
+				} else {
+					fmt.Fprintf(os.Stderr, "ilmek: in-container agent unavailable, fetching files through %s cp instead (slower): %v\n", c.engineBin, err)
+				}
 				return
 			}
 			trace.Logf("the agent started in %v", time.Since(start).Round(time.Millisecond))

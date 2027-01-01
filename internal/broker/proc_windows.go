@@ -15,6 +15,7 @@ var (
 	procCreateJobObjectW        = modkernel32.NewProc("CreateJobObjectW")
 	procSetInformationJobObject = modkernel32.NewProc("SetInformationJobObject")
 	procAssignProcessToJobObj   = modkernel32.NewProc("AssignProcessToJobObject")
+	procTerminateJobObject      = modkernel32.NewProc("TerminateJobObject")
 )
 
 const (
@@ -56,13 +57,19 @@ type jobObjectExtendedLimitInformation struct {
 
 func prepareCmd(_ *exec.Cmd) {}
 
-func attachChild(proc *os.Process) func() {
+type childHandle struct {
+	proc *os.Process
+	job  syscall.Handle
+}
+
+func attachChild(proc *os.Process) *childHandle {
+	h := &childHandle{proc: proc}
 	if proc == nil {
-		return func() {}
+		return h
 	}
 	job, _, _ := procCreateJobObjectW.Call(0, 0)
 	if job == 0 {
-		return func() {}
+		return h
 	}
 	jobHandle := syscall.Handle(job)
 
@@ -76,33 +83,48 @@ func attachChild(proc *os.Process) func() {
 	)
 	if r1 == 0 {
 		_ = syscall.CloseHandle(jobHandle)
-		return func() {}
+		return h
 	}
 
 	//nolint:gosec // G115: Windows PIDs are 32-bit unsigned integers
 	pHandle, err := syscall.OpenProcess(processSetQuota|processTerminate, false, uint32(proc.Pid))
 	if err != nil {
 		_ = syscall.CloseHandle(jobHandle)
-		return func() {}
+		return h
 	}
 	r2, _, _ := procAssignProcessToJobObj.Call(uintptr(jobHandle), uintptr(pHandle))
 	_ = syscall.CloseHandle(pHandle)
 	if r2 == 0 {
 		_ = syscall.CloseHandle(jobHandle)
-		return func() {}
+		return h
 	}
-	return func() { _ = syscall.CloseHandle(jobHandle) }
+	h.job = jobHandle
+	return h
 }
 
-func terminateChild(proc *os.Process) {
-	if proc != nil {
-		_ = proc.Kill()
+func (h *childHandle) Terminate() {
+	h.Kill()
+}
+
+func (h *childHandle) Kill() {
+	if h == nil {
+		return
+	}
+	if h.job != 0 {
+		r1, _, _ := procTerminateJobObject.Call(uintptr(h.job), 1)
+		if r1 != 0 {
+			return
+		}
+	}
+	if h.proc != nil {
+		_ = h.proc.Kill()
 	}
 }
 
-func killChild(proc *os.Process) {
-	if proc != nil {
-		_ = proc.Kill()
+func (h *childHandle) Close() {
+	if h != nil && h.job != 0 {
+		_ = syscall.CloseHandle(h.job)
+		h.job = 0
 	}
 }
 

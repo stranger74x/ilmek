@@ -30,6 +30,7 @@ const (
 	agentContainerDir     = "/tmp"
 	defaultMaxConcurrent  = 64
 	maxStderrBytes        = 8 << 10
+	maxPendingStdinBytes  = 4 << 20
 )
 
 // Server handles ilmek broker RPCs on a Unix domain socket using the host's
@@ -281,7 +282,7 @@ func (s *Server) handleInjectAgent(parent context.Context, conn net.Conn, req Re
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 
-	imgID, engMiss, err := s.runEngineOutput(ctx, "inspect", "--format", "{{.Image}}", req.Container)
+	imgID, engMiss, err := s.runEngineOutput(ctx, "inspect", "--format", "{{.Image}}", "--type", "container", req.Container)
 	if err != nil {
 		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("detecting container architecture: %v", err), EngineMissing: engMiss})
 		return
@@ -432,7 +433,10 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 		if !path.IsAbs(target) {
 			target = path.Join(path.Dir(cleanPath), target)
 		}
-		_ = writeJSON(conn, Response{OK: true, Kind: "symlink", LinkTarget: target})
+		if err := writeJSON(conn, Response{OK: true, Kind: "symlink", LinkTarget: target}); err == nil {
+			_, _ = io.CopyN(io.Discard, stdout, 2048)
+			graceful = true
+		}
 	default:
 		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s:%s is not a regular file", req.Container, cleanPath)})
 	}
@@ -482,10 +486,11 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 		})
 		return
 	}
-	defer attachChild(cmd.Process)()
+	child := attachChild(cmd.Process)
+	defer child.Close()
 
 	if err := writeJSON(conn, Response{OK: true}); err != nil {
-		killChild(cmd.Process)
+		child.Kill()
 		_ = cmd.Wait()
 		return
 	}
@@ -514,7 +519,7 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 			procMu.Lock()
 			alreadyExited := exited
 			if !alreadyExited {
-				terminateChild(cmd.Process)
+				child.Terminate()
 			}
 			procMu.Unlock()
 			if !alreadyExited {
@@ -526,7 +531,7 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 					case <-timer.C:
 						procMu.Lock()
 						if !exited {
-							killChild(cmd.Process)
+							child.Kill()
 						}
 						procMu.Unlock()
 					}
@@ -542,17 +547,21 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 		}
 	}()
 
-	// Dedicated stdin writer so a full kernel pipe to a wedged container process
-	// never blocks readFrame from receiving frameStdinEOF or frameSignal.
-	stdinCh := make(chan []byte, 16)
-	var stdinChOnce sync.Once
-	closeStdinCh := func() { stdinChOnce.Do(func() { close(stdinCh) }) }
+	// Dedicated byte-bounded stdin queue so a full kernel pipe to a wedged
+	// container process does not block readFrame from receiving frameStdinEOF
+	// or frameSignal on typical LSP traffic, while still capping memory.
+	stdinQ := newStdinQueue(maxPendingStdinBytes)
 	stdinDone := make(chan struct{})
 	go func() {
 		defer close(stdinDone)
 		defer closeStdin()
-		for chunk := range stdinCh {
+		for {
+			chunk, ok := stdinQ.pop()
+			if !ok {
+				return
+			}
 			if err := writeAll(cmdStdin, chunk); err != nil {
+				stdinQ.discard()
 				return
 			}
 		}
@@ -562,7 +571,7 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 	inDone := make(chan struct{})
 	go func() {
 		defer close(inDone)
-		defer closeStdinCh()
+		defer stdinQ.close()
 		stdinClosed := false
 		for {
 			typ, payload, err := readFrame(conn)
@@ -575,24 +584,27 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 			switch typ {
 			case frameStdin:
 				if !stdinClosed && len(payload) > 0 {
-					select {
-					case stdinCh <- payload:
-					case <-execDone:
-						return
+					if !stdinQ.push(payload, execDone) {
+						select {
+						case <-execDone:
+							return
+						default:
+							stdinClosed = true
+						}
 					}
 				}
 			case frameStdinEOF:
 				stdinClosed = true
-				closeStdinCh()
+				stdinQ.close()
 			case frameSignal:
 				if len(payload) == 1 {
 					procMu.Lock()
 					if !exited {
 						switch payload[0] {
 						case sigTerm:
-							terminateChild(cmd.Process)
+							child.Terminate()
 						case sigKill:
-							killChild(cmd.Process)
+							child.Kill()
 						}
 					}
 					procMu.Unlock()
@@ -682,6 +694,126 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// stdinQueue is a byte-bounded FIFO of stdin chunks between readFrame and the
+// child stdin writer. Bounding by bytes (rather than chunk count) allows many
+// small LSP messages to buffer without stalling frameSignal/frameStdinEOF reads
+// while still preventing unbounded memory growth on large streams.
+type stdinQueue struct {
+	limit   int
+	mu      sync.Mutex
+	chunks  [][]byte
+	head    int
+	pending int
+	closed  bool
+	dataCh  chan struct{}
+	spaceCh chan struct{}
+}
+
+func newStdinQueue(limit int) *stdinQueue {
+	return &stdinQueue{
+		limit:   limit,
+		dataCh:  make(chan struct{}, 1),
+		spaceCh: make(chan struct{}, 1),
+	}
+}
+
+func (q *stdinQueue) push(chunk []byte, done <-chan struct{}) bool {
+	for {
+		q.mu.Lock()
+		if q.closed {
+			q.mu.Unlock()
+			return false
+		}
+		if q.pending == 0 || q.pending+len(chunk) <= q.limit {
+			q.chunks = append(q.chunks, chunk)
+			q.pending += len(chunk)
+			q.mu.Unlock()
+			select {
+			case q.dataCh <- struct{}{}:
+			default:
+			}
+			return true
+		}
+		q.mu.Unlock()
+		select {
+		case <-q.spaceCh:
+		case <-done:
+			return false
+		}
+	}
+}
+
+func (q *stdinQueue) pop() ([]byte, bool) {
+	for {
+		q.mu.Lock()
+		if q.head < len(q.chunks) {
+			chunk := q.chunks[q.head]
+			q.chunks[q.head] = nil
+			q.head++
+			q.pending -= len(chunk)
+			if q.head == len(q.chunks) {
+				q.chunks = q.chunks[:0]
+				q.head = 0
+			} else if q.head >= 64 && q.head*2 >= len(q.chunks) {
+				remaining := copy(q.chunks, q.chunks[q.head:])
+				for i := remaining; i < len(q.chunks); i++ {
+					q.chunks[i] = nil
+				}
+				q.chunks = q.chunks[:remaining]
+				q.head = 0
+			}
+			q.mu.Unlock()
+			select {
+			case q.spaceCh <- struct{}{}:
+			default:
+			}
+			return chunk, true
+		}
+		if q.closed {
+			q.mu.Unlock()
+			return nil, false
+		}
+		q.mu.Unlock()
+		<-q.dataCh
+	}
+}
+
+func (q *stdinQueue) close() {
+	q.mu.Lock()
+	if !q.closed {
+		q.closed = true
+		select {
+		case q.dataCh <- struct{}{}:
+		default:
+		}
+		select {
+		case q.spaceCh <- struct{}{}:
+		default:
+		}
+	}
+	q.mu.Unlock()
+}
+
+func (q *stdinQueue) discard() {
+	q.mu.Lock()
+	q.closed = true
+	for i := q.head; i < len(q.chunks); i++ {
+		q.chunks[i] = nil
+	}
+	q.chunks = nil
+	q.head = 0
+	q.pending = 0
+	select {
+	case q.dataCh <- struct{}{}:
+	default:
+	}
+	select {
+	case q.spaceCh <- struct{}{}:
+	default:
+	}
+	q.mu.Unlock()
+}
 
 func waitOrKill(cmd *exec.Cmd, grace time.Duration) (killed bool, err error) {
 	done := make(chan error, 1)

@@ -36,14 +36,18 @@ type FetchResult struct {
 	LinkTarget string
 }
 
+// ErrUnavailable is returned by Client when connecting to the broker socket
+// fails (for example, `ilmek broker` is not running on the host).
+var ErrUnavailable = errors.New("ilmek broker is not reachable")
+
 func (c Client) dial(ctx context.Context) (net.Conn, error) {
 	if c.SocketPath == "" {
-		return nil, errors.New("broker socket path is empty")
+		return nil, fmt.Errorf("%w: broker socket path is empty", ErrUnavailable)
 	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.SocketPath)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to ilmek broker at %s: %w", c.SocketPath, err)
+		return nil, fmt.Errorf("%w at %s: %w", ErrUnavailable, c.SocketPath, err)
 	}
 	return conn, nil
 }
@@ -177,6 +181,11 @@ func (c Client) FetchFile(ctx context.Context, container, containerPath string, 
 		_ = conn.Close()
 		return res, nil, nil
 	}
+	if res.Size < 0 || (maxBytes > 0 && res.Size > maxBytes) {
+		stop()
+		_ = conn.Close()
+		return FetchResult{}, nil, fmt.Errorf("broker fetch_file: invalid file size %d (max %d)", res.Size, maxBytes)
+	}
 	return res, &limitedConnReader{r: io.LimitReader(conn, res.Size), conn: conn, stop: stop}, nil
 }
 
@@ -242,7 +251,14 @@ func (c Client) StartExec(ctx context.Context, container, workdir string, argv [
 		_ = conn.Close()
 		return nil, fmt.Errorf("broker exec: %w", err)
 	}
-	stop()
+	stopped := stop()
+	if !stopped || ctx.Err() != nil {
+		_ = conn.Close()
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("broker exec: %w", err)
+		}
+		return nil, fmt.Errorf("broker exec: %w", context.Canceled)
+	}
 	if !resp.OK {
 		_ = conn.Close()
 		return nil, responseErr(resp)
@@ -284,12 +300,16 @@ func (s *ExecStream) readLoop(outW, errW *io.PipeWriter) {
 		case frameStdout:
 			if len(payload) > 0 {
 				if _, werr := outW.Write(payload); werr != nil {
+					s.exitCode = 1
+					s.waitErr = fmt.Errorf("broker exec stdout pipe closed: %w", werr)
 					return
 				}
 			}
 		case frameStderr:
 			if len(payload) > 0 {
 				if _, werr := errW.Write(payload); werr != nil {
+					s.exitCode = 1
+					s.waitErr = fmt.Errorf("broker exec stderr pipe closed: %w", werr)
 					return
 				}
 			}

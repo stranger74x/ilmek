@@ -429,6 +429,55 @@ yes "0123456789abcdef0123456789abcdef" | head -n 5000
 	_ = stream.Close()
 
 	done := make(chan struct{})
+	var (
+		code    int
+		waitErr error
+	)
+	go func() {
+		code, waitErr = stream.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream.Wait deadlocked when Stdout was unread")
+	}
+	if code == 0 && waitErr == nil {
+		t.Fatal("stream.Wait returned (0, nil) after abrupt Close without frameExit")
+	}
+}
+
+func TestBrokerExecSignalNotBlockedByManyStdinFrames(t *testing.T) {
+	bin := writeFakeEngine(t, `
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift 2
+    break
+  fi
+  shift
+done
+# Ignore stdin completely so the kernel pipe fills up.
+exec sleep 30
+`)
+	cl, _ := startTestServer(t, &Server{EngineBin: bin})
+
+	stream, err := cl.StartExec(context.Background(), "my-ctr", "", []string{"wedge"})
+	if err != nil {
+		t.Fatalf("StartExec: %v", err)
+	}
+	// Send >16 chunks totaling >128 KiB (exceeding typical OS pipe capacity and
+	// the old 16-slot channel) before sending SIGKILL.
+	chunk := bytes.Repeat([]byte("a"), 4096)
+	for i := 0; i < 40; i++ {
+		if _, err := stream.Stdin.Write(chunk); err != nil {
+			t.Fatalf("stdin write %d: %v", i, err)
+		}
+	}
+	if err := stream.Kill(); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+
+	done := make(chan struct{})
 	go func() {
 		_, _ = stream.Wait()
 		close(done)
@@ -436,7 +485,60 @@ yes "0123456789abcdef0123456789abcdef" | head -n 5000
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("stream.Wait deadlocked when Stdout was unread")
+		_ = stream.Close()
+		t.Fatal("SIGKILL was blocked behind buffered stdin frames")
+	}
+}
+
+func TestBrokerUnavailableError(t *testing.T) {
+	cl := Client{SocketPath: filepath.Join(t.TempDir(), "missing.sock")}
+	if _, err := cl.Inspect(context.Background(), "my-ctr", false); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Inspect on missing socket = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestBrokerExecSignalWorksAfterChildClosesStdin(t *testing.T) {
+	bin := writeFakeEngine(t, `
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift 2
+    break
+  fi
+  shift
+done
+# Close stdin immediately so server stdin writer hits EPIPE, then keep running.
+exec 0<&-
+echo ready
+exec sleep 30
+`)
+	cl, _ := startTestServer(t, &Server{EngineBin: bin})
+
+	stream, err := cl.StartExec(context.Background(), "my-ctr", "", []string{"close-stdin"})
+	if err != nil {
+		t.Fatalf("StartExec: %v", err)
+	}
+	buf := make([]byte, 6)
+	if _, err := io.ReadFull(stream.Stdout, buf); err != nil {
+		t.Fatalf("reading ready: %v", err)
+	}
+	// Trigger EPIPE on the server's stdin writer, then verify SIGKILL is still delivered.
+	_, _ = io.WriteString(stream.Stdin, "ignored-1\n")
+	time.Sleep(30 * time.Millisecond)
+	_, _ = io.WriteString(stream.Stdin, "ignored-2\n")
+	if err := stream.Kill(); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = stream.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		_ = stream.Close()
+		t.Fatal("SIGKILL was not delivered after child closed stdin")
 	}
 }
 

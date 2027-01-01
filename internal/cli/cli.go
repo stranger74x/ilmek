@@ -87,7 +87,7 @@ func Run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	}
-	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" && cmd != "help" && cmd != "completion" && cmd != "__complete" {
+	if cmd != "version" && cmd != "-v" && cmd != "--version" && cmd != "run" && cmd != "help" && cmd != "completion" && cmd != "__complete" && cmd != "broker" {
 		warnIfNoEmbeddedAgents()
 	}
 	if err != nil {
@@ -665,6 +665,9 @@ func cmdCompose(verb string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if engine.UsingBroker() {
+		return fmt.Errorf("%s: cannot run in broker mode (%s); start or stop containers on the host", verb, engine.BrokerSocket)
+	}
 	if verb == "up" {
 		if err := ensureUniversalImage(engine, files[0]); err != nil {
 			return err
@@ -840,10 +843,11 @@ func cmdStatus(args []string) error {
 	defer cancelProbes()
 
 	var (
-		cacheMu       sync.Mutex
-		engineMissing bool
-		cache         = make(map[string]containerStatus, len(uniqueNames))
-		wg            sync.WaitGroup
+		cacheMu           sync.Mutex
+		engineMissing     bool
+		brokerUnavailable bool
+		cache             = make(map[string]containerStatus, len(uniqueNames))
+		wg                sync.WaitGroup
 	)
 	for name := range uniqueNames {
 		wg.Add(1)
@@ -858,6 +862,11 @@ func cmdStatus(args []string) error {
 				s = containerStatus{State: "unknown", Detail: "container engine not found"}
 				cacheMu.Lock()
 				engineMissing = true
+				cacheMu.Unlock()
+			case errors.Is(err, container.ErrBrokerUnavailable):
+				s = containerStatus{State: "unknown", Detail: "broker not reachable"}
+				cacheMu.Lock()
+				brokerUnavailable = true
 				cacheMu.Unlock()
 			case errors.Is(err, context.DeadlineExceeded):
 				s = containerStatus{State: "unknown", Detail: "timed out"}
@@ -878,6 +887,11 @@ func cmdStatus(args []string) error {
 			cache[name] = s
 			return s
 		}
+		if brokerUnavailable {
+			s := containerStatus{State: "unknown", Detail: "broker not reachable"}
+			cache[name] = s
+			return s
+		}
 		s := containerStatus{State: "stopped"}
 		pid, err := engine.PIDContext(probeCtx, name)
 		switch {
@@ -886,6 +900,11 @@ func cmdStatus(args []string) error {
 		case errors.Is(err, container.ErrEngineMissing):
 			engineMissing = true
 			s = containerStatus{State: "unknown", Detail: "container engine not found"} // not "stopped": nobody could be asked
+		case errors.Is(err, container.ErrBrokerUnavailable):
+			brokerUnavailable = true
+			s = containerStatus{State: "unknown", Detail: "broker not reachable"}
+		case errors.Is(err, context.DeadlineExceeded):
+			s = containerStatus{State: "unknown", Detail: "timed out"}
 		}
 		cache[name] = s
 		return s

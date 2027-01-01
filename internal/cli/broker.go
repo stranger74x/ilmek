@@ -53,7 +53,6 @@ func cmdBroker(args []string) error {
 	if err != nil {
 		return fmt.Errorf("broker: %w", err)
 	}
-	defer os.Remove(sockPath)
 
 	srv := &broker.Server{
 		EngineBin: engineBin,

@@ -105,7 +105,11 @@ func buildOptions(projectRoot string, rules []config.FormatRule, engine containe
 		t := Target{Mapper: mapper, Runner: runner}
 		byResolved[name] = t
 		opts.Targets[r.Container] = t
-		trace.Logf("formatters of %s run in container %s (%s), project mounted at %s", r.Section, name, engine.Bin, mapper.C)
+		if engine.UsingBroker() {
+			trace.Logf("formatters of %s run in container %s (broker %s), project mounted at %s", r.Section, name, engine.BrokerSocket, mapper.C)
+		} else {
+			trace.Logf("formatters of %s run in container %s (%s), project mounted at %s", r.Section, name, engine.Bin, mapper.C)
+		}
 	}
 	opts.Close = func() {
 		for _, c := range closers {

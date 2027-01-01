@@ -25,11 +25,11 @@ func prepareSocketDir(dir string) error {
 }
 
 func isRemovableSocket(info os.FileInfo) bool {
-	if info.IsDir() {
+	if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return false
 	}
-	// Windows AF_UNIX sockets appear as reparse points (ModeSocket or non-regular).
-	return info.Mode()&os.ModeSocket != 0 || !info.Mode().IsRegular()
+	// Windows AF_UNIX sockets appear as reparse points (ModeSocket or ModeIrregular).
+	return info.Mode()&os.ModeSocket != 0 || info.Mode()&os.ModeIrregular != 0
 }
 
 func tightenSocketPerms(_ string) error {

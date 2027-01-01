@@ -137,6 +137,11 @@ func TestAutoBrokerDetectionScope(t *testing.T) {
 	if e := New("podman"); e.UsingBroker() {
 		t.Errorf("New(podman) with ILMEK_BROKER=off used broker %q", e.BrokerSocket)
 	}
+
+	// Unreachable broker socket wraps ErrBrokerUnavailable.
+	if _, err := NewBroker(filepath.Join(dir, "missing.sock")).PID("ctr"); !errors.Is(err, ErrBrokerUnavailable) {
+		t.Errorf("PID on missing broker = %v, want ErrBrokerUnavailable", err)
+	}
 }
 
 func TestComposeBinWhitespaceAndMissingCustomBinary(t *testing.T) {

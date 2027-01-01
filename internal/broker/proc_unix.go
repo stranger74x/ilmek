@@ -13,19 +13,27 @@ func prepareCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func attachChild(_ *os.Process) func() { return func() {} }
+type childHandle struct {
+	proc *os.Process
+}
 
-func terminateChild(proc *os.Process) {
-	if proc != nil {
-		_ = syscall.Kill(-proc.Pid, syscall.SIGTERM)
+func attachChild(proc *os.Process) *childHandle {
+	return &childHandle{proc: proc}
+}
+
+func (h *childHandle) Terminate() {
+	if h != nil && h.proc != nil {
+		_ = syscall.Kill(-h.proc.Pid, syscall.SIGTERM)
 	}
 }
 
-func killChild(proc *os.Process) {
-	if proc != nil {
-		_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
+func (h *childHandle) Kill() {
+	if h != nil && h.proc != nil {
+		_ = syscall.Kill(-h.proc.Pid, syscall.SIGKILL)
 	}
 }
+
+func (h *childHandle) Close() {}
 
 func exitCodeFromError(err error) (int, bool) {
 	if err == nil {

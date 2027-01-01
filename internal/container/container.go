@@ -40,6 +40,10 @@ const UniversalRecipeLabel = "ilmek.recipe"
 // what to do about it is a different one.
 var ErrEngineMissing = errors.New("container engine not found")
 
+// ErrBrokerUnavailable is what an error is (errors.Is) when broker mode is
+// active but the host broker socket cannot be reached.
+var ErrBrokerUnavailable = broker.ErrUnavailable
+
 // missing turns the error of running the engine program into ErrEngineMissing
 // when the program was not there to run, and leaves any other error alone.
 func (e Engine) missing(err error) error { return e.missingBin(e.Bin, err) }
