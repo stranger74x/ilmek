@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/stranger74x/ilmek/internal/broker"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/framing"
@@ -183,10 +184,14 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 		return 1, err
 	}
 
-	cache := matcache.New(t.Engine.Bin, t.Container)
+	cache := matcache.NewWithBroker(t.Engine.Bin, t.Engine.BrokerSocket, t.Container)
 	mapper := t.Mapper
 	mapper.Materialize = cache.EnsureLocal
-	trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
+	if t.Engine.UsingBroker() {
+		trace.Logf("container %s (broker %s), project %s mounted at %s, cache %s", t.Container, t.Engine.BrokerSocket, t.ProjectRoot, mapper.C, mapper.R)
+	} else {
+		trace.Logf("container %s (%s), project %s mounted at %s, cache %s", t.Container, t.Engine.Bin, t.ProjectRoot, mapper.C, mapper.R)
+	}
 
 	return proxyExecWithFirst(first, stdin, t.Engine, t.Container, t.Binary, extraArgs, mapper, cache)
 }
@@ -249,6 +254,9 @@ func proxyExec(stdin *bufio.Reader, engine container.Engine, containerName, bina
 }
 
 func proxyExecWithFirst(first []byte, stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+	if engine.BrokerSocket != "" {
+		return proxyExecViaBroker(first, stdin, engine, containerName, binaryName, extraArgs, mapper, cache)
+	}
 	args := []string{"exec", "-i", "-w", mapper.C, containerName, binaryName} // -w: start at the project root inside the container
 	for _, a := range extraArgs {
 		args = append(args, rewriteArg(a, mapper))
@@ -290,7 +298,13 @@ func proxyExecWithFirst(first []byte, stdin *bufio.Reader, engine container.Engi
 		cache.AgentOnDemand()
 		defer cache.Close()
 	}
-	s := newSession(binaryName, cmd.Process, shutdownGrace, toTool)
+	s := newSession(
+		binaryName,
+		func() { terminateChild(cmd.Process) },
+		func() { killChild(cmd.Process) },
+		shutdownGrace,
+		toTool,
+	)
 	ignoreBrokenPipe()
 	var gotServerMsg atomic.Bool
 	pumpLSP(s, first, stdin, toTool, fromTool, mapper, &gotServerMsg)
@@ -317,6 +331,74 @@ func proxyExecWithFirst(first []byte, stdin *bufio.Reader, engine container.Engi
 		}
 	}
 	return tracedExit(binaryName, engine.Bin, waitErr)
+}
+
+func proxyExecViaBroker(first []byte, stdin *bufio.Reader, engine container.Engine, containerName, binaryName string, extraArgs []string, mapper pathmap.Mapper, cache *matcache.Cache) (int, error) {
+	argv := make([]string, 0, 1+len(extraArgs))
+	argv = append(argv, binaryName)
+	for _, a := range extraArgs {
+		argv = append(argv, rewriteArg(a, mapper))
+	}
+	trace.Logf("running via broker %s: exec -i -w %s -- %s %s", engine.BrokerSocket, mapper.C, containerName, strings.Join(argv, " "))
+
+	startCtx, cancelStart := context.WithTimeout(context.Background(), 10*time.Second)
+	stream, err := broker.Client{SocketPath: engine.BrokerSocket}.StartExec(startCtx, containerName, mapper.C, argv)
+	cancelStart()
+	if err != nil {
+		if errors.Is(err, broker.ErrEngineMissing) {
+			return 1, fmt.Errorf("%w: %w", container.ErrEngineMissing, err)
+		}
+		return 1, fmt.Errorf("starting broker exec: %w", err)
+	}
+
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		_, _ = io.Copy(os.Stderr, stream.Stderr)
+	}()
+
+	if cache != nil {
+		cache.AgentOnDemand()
+		defer cache.Close()
+	}
+	s := newSession(
+		binaryName,
+		func() { _ = stream.Terminate() },
+		func() { _ = stream.Kill(); _ = stream.Close() },
+		shutdownGrace,
+		stream.Stdin,
+	)
+	ignoreBrokenPipe()
+	var gotServerMsg atomic.Bool
+	pumpLSP(s, first, stdin, stream.Stdin, stream.Stdout, mapper, &gotServerMsg)
+	// Drain any trailing stdout after pumpLSP returns (e.g. if os.Stdout broke
+	// before the server exited) so ExecStream.readLoop can reach frameExit
+	// instead of blocking on the unbuffered pipe.
+	go func() { _, _ = io.Copy(io.Discard, stream.Stdout) }()
+
+	code, waitErr := stream.Wait()
+	<-stderrDone
+	s.finish()
+
+	if (waitErr != nil || code != 0) && !gotServerMsg.Load() {
+		pidCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, pidErr := engine.PIDContext(pidCtx, containerName)
+		cancel()
+		switch {
+		case errors.Is(pidErr, container.ErrEngineMissing):
+			return 1, pidErr
+		case pidErr != nil:
+			return 1, fmt.Errorf(
+				"container %q for %q is not running - is it started? "+
+					"(`ilmek up` for the universal environment, or check your "+
+					"project's own compose.yaml)", containerName, binaryName)
+		}
+	}
+	trace.Logf("%s exited with code %d", binaryName, code)
+	if waitErr != nil {
+		return 1, fmt.Errorf("waiting for broker exec: %w", waitErr)
+	}
+	return code, nil
 }
 
 // startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP
@@ -410,10 +492,11 @@ func exitStatus(engineBin string, waitErr error) (int, error) {
 // signal also closes our stdin: it frees a Read where Go can, which is not
 // the case for the plain pipe of an editor.)
 type session struct {
-	name   string // the tool's name, for messages
-	proc   *os.Process
-	grace  time.Duration
-	toTool io.Closer
+	name      string // the tool's name, for messages
+	terminate func()
+	kill      func()
+	grace     time.Duration
+	toTool    io.Closer
 
 	mu            sync.Mutex // guards exited against escalate() signaling after finish()
 	exited        bool
@@ -425,9 +508,9 @@ type session struct {
 	wg            sync.WaitGroup // the watching goroutines
 }
 
-func newSession(name string, proc *os.Process, grace time.Duration, toTool io.Closer) *session {
+func newSession(name string, terminate, kill func(), grace time.Duration, toTool io.Closer) *session {
 	s := &session{
-		name: name, proc: proc, grace: grace, toTool: toTool,
+		name: name, terminate: terminate, kill: kill, grace: grace, toTool: toTool,
 		armed: make(chan struct{}),
 		done:  make(chan struct{}),
 		sigCh: make(chan os.Signal, 1),
@@ -490,7 +573,9 @@ func (s *session) escalate() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "ilmek: %s did not exit within grace period, terminating\n", s.name)
-	terminateChild(s.proc)
+	if s.terminate != nil {
+		s.terminate()
+	}
 	s.mu.Unlock()
 
 	timer := time.NewTimer(killGrace)
@@ -501,8 +586,8 @@ func (s *session) escalate() {
 	case <-timer.C:
 	}
 	s.mu.Lock()
-	if !s.exited {
-		killChild(s.proc)
+	if !s.exited && s.kill != nil {
+		s.kill()
 	}
 	s.mu.Unlock()
 }

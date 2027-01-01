@@ -66,6 +66,7 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/broker"
 	"github.com/stranger74x/ilmek/internal/hostpath"
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/trace"
@@ -131,11 +132,12 @@ func CleanAll() (path string, err error) {
 // again for a file already seen - the on-disk copy alone doesn't track
 // that, since it's meant to be trivially inspectable and clearable by hand.
 type Cache struct {
-	engineBin string
-	container string
-	root      string
-	flavor    hostpath.Flavor
-	failTTL   time.Duration
+	engineBin    string
+	brokerSocket string
+	container    string
+	root         string
+	flavor       hostpath.Flavor
+	failTTL      time.Duration
 
 	mu      sync.Mutex
 	seen    map[string]bool
@@ -169,15 +171,23 @@ type failure struct {
 }
 
 func New(engineBin, container string) *Cache {
+	return NewWithBroker(engineBin, "", container)
+}
+
+// NewWithBroker creates a Cache that fetches files and launches the in-container
+// agent through the host broker when brokerSocket is non-empty. All cached files
+// are still written exclusively into this process's own local cache root.
+func NewWithBroker(engineBin, brokerSocket, container string) *Cache {
 	return &Cache{
-		engineBin: engineBin,
-		container: container,
-		root:      Root(container),
-		flavor:    hostpath.Native(),
-		failTTL:   defaultFailTTL,
-		seen:      map[string]bool{},
-		failed:    map[string]failure{},
-		agentDir:  "/tmp",
+		engineBin:    engineBin,
+		brokerSocket: brokerSocket,
+		container:    container,
+		root:         Root(container),
+		flavor:       hostpath.Native(),
+		failTTL:      defaultFailTTL,
+		seen:         map[string]bool{},
+		failed:       map[string]failure{},
+		agentDir:     "/tmp",
 
 		agentReady: make(chan struct{}),
 		agentWait:  defaultAgentWait,
@@ -361,6 +371,9 @@ func (c *Cache) fetchViaEngine(src, local string) error {
 // The engine process is always stopped and reaped before returning, so
 // reading a directory never means copying it.
 func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) {
+	if c.brokerSocket != "" {
+		return c.fetchEntryViaBroker(src, local)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
 	defer cancel()
 	timedOut := func() error {
@@ -431,6 +444,41 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 			target = path.Join(path.Dir(src), target)
 		}
 		return target, nil
+	default:
+		return "", fmt.Errorf("%s:%s is not a regular file", c.container, src)
+	}
+}
+
+func (c *Cache) fetchEntryViaBroker(src, local string) (symlinkTarget string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTimeout)
+	defer cancel()
+	res, body, err := broker.Client{SocketPath: c.brokerSocket}.FetchFile(ctx, c.container, src, maxFileBytes)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("broker fetch %s:%s: no answer within %v", c.container, src, engineTimeout)
+		}
+		return "", err
+	}
+	if body != nil {
+		defer body.Close()
+	}
+	switch res.Kind {
+	case "file":
+		if res.Size > maxFileBytes {
+			return "", fmt.Errorf("%s:%s is %d bytes, over the %d byte limit", c.container, src, res.Size, maxFileBytes)
+		}
+		if err := c.store(local, body, res.Size); err != nil {
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("broker fetch %s:%s: no answer within %v", c.container, src, engineTimeout)
+			}
+			return "", err
+		}
+		return "", nil
+	case "symlink":
+		if res.LinkTarget == "" {
+			return "", fmt.Errorf("%s:%s: empty symlink target", c.container, src)
+		}
+		return res.LinkTarget, nil
 	default:
 		return "", fmt.Errorf("%s:%s is not a regular file", c.container, src)
 	}
@@ -647,11 +695,12 @@ func (c *Cache) SetAgentBinary(fn func(arch string) ([]byte, error)) {
 
 func (c *Cache) startAgent() (*agent.Client, error) {
 	return agent.Launcher{
-		Engine:    c.engineBin,
-		Container: c.container,
-		Dir:       c.agentDir,
-		Binary:    c.agentBinary,
-		Arch:      c.agentArch,
+		Engine:       c.engineBin,
+		BrokerSocket: c.brokerSocket,
+		Container:    c.container,
+		Dir:          c.agentDir,
+		Binary:       c.agentBinary,
+		Arch:         c.agentArch,
 	}.Start()
 }
 

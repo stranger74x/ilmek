@@ -66,7 +66,7 @@ var agentBinary func(arch string) ([]byte, error)
 func NewAgentRunner(engine container.Engine, name string) (AgentRunner, func()) {
 	binFn := agentBinary
 	sup := agent.NewSupervisorContext(func(ctx context.Context) (*agent.Client, error) {
-		c, err := agent.Launcher{Engine: engine.Bin, Container: name, Binary: binFn}.StartContext(ctx)
+		c, err := agent.Launcher{Engine: engine.Bin, BrokerSocket: engine.BrokerSocket, Container: name, Binary: binFn}.StartContext(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

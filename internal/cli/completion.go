@@ -94,7 +94,7 @@ _ilmek_completions() {
         eq_prefix="="
     fi
 
-    local cmds="setup init sync up down status doctor run clean version format-lsp completion help"
+    local cmds="setup init sync up down status doctor run clean broker version format-lsp completion help"
 
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "${cmds}" -- "${cur}") )
@@ -199,6 +199,21 @@ _ilmek_completions() {
                 COMPREPLY=( $(compgen -f -- "${cur}") )
             fi
             ;;
+        broker)
+            case "${prev}" in
+                --engine)
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -W "podman docker" -- "${cur}") )
+                    return 0
+                    ;;
+                --socket)
+                    COMPREPLY=( $(compgen -P "${eq_prefix}" -f -- "${cur}") )
+                    return 0
+                    ;;
+            esac
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--socket --engine" -- "${cur}") )
+            fi
+            ;;
     esac
 }
 
@@ -221,6 +236,7 @@ _ilmek() {
         'doctor:check engine, compose, config, shims, and containers'
         'run:exec command with shims first on PATH'
         'clean:remove /tmp/ilmek-cache'
+        'broker:run the host-side Unix socket broker for sandboxed editors'
         'version:print build version'
         'format-lsp:run the formatter language server'
         'completion:print shell completion script'
@@ -302,6 +318,11 @@ _ilmek() {
             (( CURRENT -= 2 ))
             _normal
             ;;
+        broker)
+            _arguments \
+                '--socket[Unix socket path]:socket:_files' \
+                '--engine[OCI engine]:engine:(podman docker)'
+            ;;
     esac
 }
 
@@ -342,6 +363,7 @@ complete -c ilmek -n "__fish_use_subcommand" -a status -d "Show universal contai
 complete -c ilmek -n "__fish_use_subcommand" -a doctor -d "Check engine, compose, config, shims, and containers"
 complete -c ilmek -n "__fish_use_subcommand" -a run -d "Exec command with shims first on PATH"
 complete -c ilmek -n "__fish_use_subcommand" -a clean -d "Remove /tmp/ilmek-cache"
+complete -c ilmek -n "__fish_use_subcommand" -a broker -d "Run the host-side Unix socket broker for sandboxed editors"
 complete -c ilmek -n "__fish_use_subcommand" -a version -d "Print build version"
 complete -c ilmek -n "__fish_use_subcommand" -a format-lsp -d "Run the formatter language server"
 complete -c ilmek -n "__fish_use_subcommand" -a completion -d "Print shell completion script"
@@ -376,6 +398,10 @@ complete -c ilmek -n "__fish_seen_subcommand_from completion; and test (count (c
 
 # run
 complete -c ilmek -n "__fish_seen_subcommand_from run" -xa "(__fish_complete_subcommand --fcs-skip=2)"
+
+# broker
+complete -c ilmek -n "__fish_seen_subcommand_from broker" -l socket -r -d "Unix socket path"
+complete -c ilmek -n "__fish_seen_subcommand_from broker" -l engine -xa "podman docker" -d "OCI engine"
 `
 
 const powershellCompletionScript = `# PowerShell completion for ilmek
@@ -413,6 +439,7 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
         'doctor'     = 'Check engine, compose, config, shims, and containers'
         'run'        = 'Exec command with shims first on PATH'
         'clean'      = 'Remove cached out-of-project files'
+        'broker'     = 'Run the host-side Unix socket broker for sandboxed editors'
         'version'    = 'Print build version'
         'format-lsp' = 'Run the formatter language server'
         'completion' = 'Print shell completion script'
@@ -497,6 +524,18 @@ Register-ArgumentCompleter -Native -CommandName @('ilmek', 'ilmek.exe') -ScriptB
         'completion' {
             if ($argCount -eq 2) {
                 @('bash', 'zsh', 'fish', 'powershell') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'Shell' }
+            }
+        }
+        'broker' {
+            if ($prev -eq '--engine') {
+                @('podman', 'docker') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ 'OCI engine' }
+                return
+            }
+            if ($prev -eq '--socket') {
+                return
+            }
+            if ($wordToComplete -like '-*') {
+                @('--socket', '--engine') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { & $makeResult $_ $_ }
             }
         }
     }

@@ -172,8 +172,27 @@ func StartContext(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	return startTransport(ctx, cmdProc{cmd}, stdin, stdout, stderr)
+}
+
+func startStream(ctx context.Context, proc process, stdin io.WriteCloser, stdout, stderr io.Reader) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		_ = proc.Kill()
+		_ = proc.Wait()
+		return nil, err
+	}
+	tail := &stderrTail{}
+	if stderr != nil {
+		go func() {
+			_, _ = io.Copy(tail, stderr)
+		}()
+	}
+	return startTransport(ctx, proc, stdin, stdout, tail)
+}
+
+func startTransport(ctx context.Context, proc process, stdin io.WriteCloser, stdout io.Reader, stderr *stderrTail) (*Client, error) {
 	c := &Client{
-		proc:     cmdProc{cmd},
+		proc:     proc,
 		in:       stdin,
 		out:      bufio.NewReader(stdout),
 		pending:  map[uint32]*call{},
@@ -215,7 +234,7 @@ func StartContext(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 	}()
 
 	hello := make([]byte, len(Hello))
-	_, err = io.ReadFull(c.out, hello)
+	_, err := io.ReadFull(c.out, hello)
 	startMu.Lock()
 	ready = true
 	wasCancelled, cErr := cancelled, cancelErr

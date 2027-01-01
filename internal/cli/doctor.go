@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/broker"
 	"github.com/stranger74x/ilmek/internal/config"
 	"github.com/stranger74x/ilmek/internal/container"
 	"github.com/stranger74x/ilmek/internal/naming"
@@ -118,21 +119,23 @@ func cmdDoctor(args []string) error {
 		imgMsg    string
 		initWG    sync.WaitGroup
 	)
-	initWG.Add(2)
-	go func() {
-		defer initWG.Done()
-		engVer, engErr = engine.VersionContext(probeCtx)
-	}()
-	go func() {
-		defer initWG.Done()
-		composeVer, composeErr = engine.ComposeVersionContext(probeCtx)
-	}()
-	if hasCompose && composeRdE == nil {
-		initWG.Add(1)
+	if !engine.UsingBroker() {
+		initWG.Add(2)
 		go func() {
 			defer initWG.Done()
-			imgStatus, imgMsg = probeDoctorUniversalImage(probeCtx, engine, composeStr)
+			engVer, engErr = engine.VersionContext(probeCtx)
 		}()
+		go func() {
+			defer initWG.Done()
+			composeVer, composeErr = engine.ComposeVersionContext(probeCtx)
+		}()
+		if hasCompose && composeRdE == nil {
+			initWG.Add(1)
+			go func() {
+				defer initWG.Done()
+				imgStatus, imgMsg = probeDoctorUniversalImage(probeCtx, engine, composeStr)
+			}()
+		}
 	}
 
 	// 4. Universal definitions + project config + shims (local disk I/O runs
@@ -155,17 +158,30 @@ func cmdDoctor(args []string) error {
 	initWG.Wait()
 
 	engineOK := false
-	if engErr != nil {
-		fail("engine: %v", engErr)
+	if engine.UsingBroker() {
+		if broker.SocketExists(engine.BrokerSocket) {
+			ok("broker: %s", engine.BrokerSocket)
+			engineOK = true
+		} else {
+			fail("broker: socket %s does not exist (start `ilmek broker` on the host)", engine.BrokerSocket)
+		}
+		info("compose: skipped in broker mode (lifecycle commands run on the host)")
 	} else {
-		ok("engine: %s", engVer)
-		engineOK = true
-	}
+		if engErr != nil {
+			fail("engine: %v", engErr)
+		} else {
+			ok("engine: %s", engVer)
+			engineOK = true
+		}
 
-	if composeErr != nil {
-		fail("compose: %v", composeErr)
-	} else {
-		ok("compose: %s", composeVer)
+		if composeErr != nil {
+			fail("compose: %v", composeErr)
+		} else {
+			ok("compose: %s", composeVer)
+		}
+		if sock, err := broker.DefaultSocketPath(); err == nil && broker.SocketExists(sock) {
+			info("broker socket present at %s (unused; local engine %q found)", sock, engine.Bin)
+		}
 	}
 
 	if univErr != nil {

@@ -1,7 +1,9 @@
 package matcache
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
+	"github.com/stranger74x/ilmek/internal/broker"
 	"github.com/stranger74x/ilmek/internal/pathmap"
 	"github.com/stranger74x/ilmek/internal/rewrite"
 )
@@ -248,4 +251,106 @@ func TestLiveAgent(t *testing.T) {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "") // keep grep-filtered output readable
+}
+
+func TestLiveBroker(t *testing.T) {
+	if !agent.HasEmbedded() {
+		t.Skip("built without -tags release (run via `make test-live`)")
+	}
+	l := newLive(t)
+
+	sockDir, err := os.MkdirTemp("", "ilmek-live-brk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "broker.sock")
+
+	ln, err := broker.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &broker.Server{
+		EngineBin:   l.engine,
+		AgentHash:   agent.EmbeddedHash,
+		AgentBinary: agent.EmbeddedBinary,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		_ = srv.Serve(ctx, ln)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-srvDone
+	})
+
+	cl := broker.Client{SocketPath: sock}
+
+	// 1. Inspect (running + PID + arch)
+	insp, err := cl.Inspect(context.Background(), l.ctr, true)
+	if err != nil {
+		t.Fatalf("live broker Inspect: %v", err)
+	}
+	if !insp.Running || insp.PID <= 0 || insp.Arch == "" {
+		t.Fatalf("live broker Inspect = %+v", insp)
+	}
+	t.Logf("live: broker inspect %s: status=%s pid=%d arch=%s", l.ctr, insp.Status, insp.PID, insp.Arch)
+
+	// 2. Exec (interactive stdio + workdir + `--` separator on real engine)
+	stream, err := cl.StartExec(context.Background(), l.ctr, "/tmp", []string{"sh", "-c", "pwd; cat; echo stderr-ok >&2"})
+	if err != nil {
+		t.Fatalf("live broker StartExec: %v", err)
+	}
+	_, _ = io.WriteString(stream.Stdin, "hello-broker\n")
+	_ = stream.Stdin.Close()
+	errCh := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(stream.Stderr)
+		errCh <- string(b)
+	}()
+	outBytes, _ := io.ReadAll(stream.Stdout)
+	errStr := <-errCh
+	code, waitErr := stream.Wait()
+	if waitErr != nil || code != 0 {
+		t.Fatalf("live broker Exec Wait = (%d, %v), stderr=%q", code, waitErr, errStr)
+	}
+	if !strings.Contains(string(outBytes), "/tmp\nhello-broker\n") || strings.TrimSpace(errStr) != "stderr-ok" {
+		t.Fatalf("live broker Exec stdio mismatch: out=%q err=%q", string(outBytes), errStr)
+	}
+
+	// 3. FetchFile via matcache.NewWithBroker (direct broker cp fallback)
+	cFetch := NewWithBroker("/no/such/engine", sock, l.ctr)
+	sample := l.files
+	if len(sample) > 5 {
+		sample = sample[:5]
+	}
+	for _, p := range sample {
+		local, err := cFetch.EnsureLocal(p)
+		if err != nil {
+			t.Fatalf("live broker FetchFile %s: %v", p, err)
+		}
+		got, err := os.ReadFile(local)
+		if err != nil || string(got) != l.want[p] {
+			t.Fatalf("live broker FetchFile %s: content mismatch (%v)", p, err)
+		}
+	}
+	if _, err := cFetch.EnsureLocal(l.dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("live broker FetchFile dir: got %v, want 'not a regular file'", err)
+	}
+
+	// 4. InjectAgent + Exec agent via matcache.NewWithBroker
+	cAgent := NewWithBroker("/no/such/engine", sock, l.ctr)
+	start := time.Now()
+	agentCl, err := cAgent.startAgent()
+	if err != nil {
+		t.Fatalf("live broker startAgent: %v", err)
+	}
+	cAgent.agent.Store(agentCl)
+	defer cAgent.Close()
+	t.Logf("live: broker agent started in %v", time.Since(start).Round(time.Millisecond))
+
+	d := l.fetchAll(t, cAgent, "broker-agent")
+	t.Logf("live: broker agent fetched %d files in %v", len(l.files), d.Round(time.Millisecond))
 }

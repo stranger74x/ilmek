@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/broker"
 )
 
 // DefaultCopyTimeout is how long putting the agent into a container (or
@@ -28,8 +30,9 @@ const DefaultCopyTimeout = 10 * time.Second
 // and nothing has to be configured or cleaned up: the file lives in the
 // container's writable layer and goes away with the container.
 type Launcher struct {
-	Engine    string // the container engine's binary
-	Container string
+	Engine       string // the container engine's binary
+	BrokerSocket string // non-empty: inject and exec the agent via `ilmek broker`
+	Container    string
 	// Dir is where, inside the container, the binary is put. Empty: /tmp.
 	Dir string
 	// Binary returns the raw agent executable bytes for container arch
@@ -53,6 +56,9 @@ func (l Launcher) Start() (*Client, error) {
 func (l Launcher) StartContext(ctx context.Context) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if l.BrokerSocket != "" {
+		return l.startViaBrokerContext(ctx)
 	}
 	dir := l.Dir
 	if dir == "" {
@@ -225,6 +231,72 @@ func (l Launcher) inspectContext(parent context.Context, args ...string) (string
 
 func (l Launcher) launchContext(ctx context.Context, remote string) (*Client, error) {
 	return StartContext(ctx, exec.Command(l.Engine, "exec", "-i", l.Container, remote)) //nolint:gosec // G204: the engine and container are the user's own config, remote is our own file name
+}
+
+type brokerProc struct {
+	stream *broker.ExecStream
+}
+
+func (p brokerProc) Kill() error {
+	err := p.stream.Kill()
+	_ = p.stream.Close()
+	return err
+}
+func (p brokerProc) Wait() error {
+	_, err := p.stream.Wait()
+	return err
+}
+
+func (l Launcher) startViaBrokerContext(ctx context.Context) (*Client, error) {
+	// Fast warm-start: if this binary carries embedded agents, try launching
+	// the host-arch agent directly over broker Exec without an extra InjectAgent RPC.
+	// The broker always injects into /tmp.
+	if l.Binary == nil && l.Arch == nil && HasEmbedded() {
+		if hash, err := EmbeddedHash(runtime.GOARCH); err == nil {
+			remote := path.Join("/tmp", NamePrefix+hash)
+			if cl, err := l.launchViaBrokerContext(ctx, remote); err == nil {
+				return cl, nil
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		}
+	}
+
+	injectCtx, cancel := context.WithTimeout(ctx, l.timeout())
+	res, err := broker.Client{SocketPath: l.BrokerSocket}.InjectAgent(injectCtx, l.Container)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+
+	cl, err := l.launchViaBrokerContext(ctx, res.Remote)
+	if err != nil && ctx.Err() == nil && isTextFileBusy(err) {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		cl, err = l.launchViaBrokerContext(ctx, res.Remote)
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("running the copied agent: %w", err)
+	}
+	return cl, nil
+}
+
+func (l Launcher) launchViaBrokerContext(ctx context.Context, remote string) (*Client, error) {
+	stream, err := broker.Client{SocketPath: l.BrokerSocket}.StartExec(ctx, l.Container, "", []string{remote})
+	if err != nil {
+		return nil, err
+	}
+	return startStream(ctx, brokerProc{stream: stream}, stream.Stdin, stream.Stdout, stream.Stderr)
 }
 
 func (l Launcher) copyInContext(parent context.Context, bin []byte, dir, name string) error {

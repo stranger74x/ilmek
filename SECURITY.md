@@ -48,6 +48,18 @@ the file contents, the protocol messages.
   use your home directory or `/` when nothing marks it, because `up` would mount
   it into a container. A `.ilmek.toml` you write there yourself is
   respected.
+- **Sandboxed editors can talk to `ilmek broker` instead of the engine socket.**
+  When an editor runs inside a sandbox (such as a hardened Flatpak or a
+  container) without `flatpak-spawn` or `podman.sock`/`docker.sock`, the host
+  can run `ilmek broker` on a private Unix domain socket (`0700` dir, `0600`
+  socket). The broker exposes only four structured RPCs with hardcoded safe
+  engine flags (`Exec` with `-i` and optional `-w` only, never `--privileged`,
+  `--user`, `-v`, or `-e`; `FetchFile` streaming one bounded regular file over
+  the socket without writing to host paths; `InjectAgent` streaming only the
+  broker's own embedded `ilmek-agent` binary into `/tmp`; and read-only
+  `Inspect`). The broker never reads project `.ilmek.toml` files and never
+  needs host/editor paths: URI rewriting and `matcache` writes stay inside the
+  sandbox.
 
 ## What it does not protect against
 

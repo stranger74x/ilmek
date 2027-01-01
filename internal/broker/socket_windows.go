@@ -1,0 +1,38 @@
+//go:build windows
+
+package broker
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// DefaultSocketPath returns %LOCALAPPDATA%\ilmek\broker.sock on Windows,
+// falling back to <TempDir>\ilmek\broker.sock.
+func DefaultSocketPath() (string, error) {
+	if local := os.Getenv("LOCALAPPDATA"); local != "" && filepath.IsAbs(local) {
+		return filepath.Join(local, "ilmek", "broker.sock"), nil
+	}
+	return filepath.Join(os.TempDir(), "ilmek", "broker.sock"), nil
+}
+
+func prepareSocketDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("creating socket dir %s: %w", dir, err)
+	}
+	return nil
+}
+
+func isRemovableSocket(info os.FileInfo) bool {
+	if info.IsDir() {
+		return false
+	}
+	// Windows AF_UNIX sockets appear as reparse points (ModeSocket or non-regular).
+	return info.Mode()&os.ModeSocket != 0 || !info.Mode().IsRegular()
+}
+
+func tightenSocketPerms(_ string) error {
+	// Per-user %LOCALAPPDATA% ACLs restrict access on Windows.
+	return nil
+}

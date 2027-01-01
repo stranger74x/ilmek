@@ -62,6 +62,8 @@ func Run(args []string) int {
 		err = cmdRun(rest) // on success this never returns (execve)
 	case "clean":
 		err = cmdClean(rest)
+	case "broker":
+		err = cmdBroker(rest)
 	case "format-lsp":
 		return fmtlsp.Main(rest) // an editor starts it and talks LSP on stdio
 	case "completion":
@@ -126,6 +128,8 @@ Usage:
   ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
   ilmek clean                         remove the cache of out-of-project files
                                       (/tmp/ilmek-cache) - the only state ilmek keeps
+  ilmek broker  [--socket PATH] [--engine podman|docker]
+                                      run the host-side Unix socket broker for sandboxed editors
   ilmek version                       print the build this binary was made from
   ilmek format-lsp                    a language server for the editor to start, that formats
                                       files with the commands in the project's config

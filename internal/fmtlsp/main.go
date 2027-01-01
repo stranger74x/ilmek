@@ -29,7 +29,11 @@ func Main(args []string) int {
 		fmt.Fprintf(os.Stderr, "ilmek format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
 		return 2
 	}
-	if agentBinary == nil && !agent.HasEmbedded() {
+	engineBin := "podman"
+	if root, err := config.LoadRoot(); err == nil && root.OCIEngine != "" {
+		engineBin = root.OCIEngine
+	}
+	if agentBinary == nil && !agent.HasEmbedded() && !container.New(engineBin).UsingBroker() {
 		fmt.Fprintf(os.Stderr, "ilmek format-lsp: %v\n", agent.ErrNoEmbeddedAgent)
 		return 1
 	}

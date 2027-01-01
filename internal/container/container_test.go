@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stranger74x/ilmek/internal/broker"
 )
 
 // writeFakeEngine writes a minimal fake podman/docker CLI that responds to
@@ -90,10 +92,50 @@ func TestAMissingEngineIsReportedAsSuch(t *testing.T) {
 			t.Errorf("%q: compose: %v", bin, err)
 		}
 	}
-	// an engine that is there and says no is not "missing"
+	// An engine that is there and says no is not "missing".
 	e := writeFakeEngine(t, "0")
 	if _, err := e.PID("ctr"); errors.Is(err, ErrEngineMissing) {
 		t.Errorf("a stopped container was reported as a missing engine: %v", err)
+	}
+}
+
+func TestAutoBrokerDetectionScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix XDG_RUNTIME_DIR test")
+	}
+	dir, err := os.MkdirTemp("", "ctr-brk-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv(BrokerEnvVar, "")
+	os.Unsetenv(BrokerEnvVar)
+
+	sock := filepath.Join(dir, "ilmek", "broker.sock")
+	ln, err := broker.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	// Non-standard engine names and explicit paths must NOT auto-route to the broker.
+	for _, bin := range []string{"no-such-engine-for-ilmek", filepath.Join(dir, "podman")} {
+		if e := New(bin); e.UsingBroker() {
+			t.Errorf("New(%q) unexpectedly auto-detected broker %q", bin, e.BrokerSocket)
+		}
+	}
+
+	// Standard engine name ("podman") absent on PATH auto-detects the default broker socket.
+	t.Setenv("PATH", t.TempDir())
+	if e := New("podman"); e.BrokerSocket != sock {
+		t.Errorf("New(podman) with empty PATH: BrokerSocket = %q, want %q", e.BrokerSocket, sock)
+	}
+
+	// ILMEK_BROKER=off disables auto-detection.
+	t.Setenv(BrokerEnvVar, "off")
+	if e := New("podman"); e.UsingBroker() {
+		t.Errorf("New(podman) with ILMEK_BROKER=off used broker %q", e.BrokerSocket)
 	}
 }
 

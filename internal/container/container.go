@@ -16,7 +16,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/stranger74x/ilmek/internal/broker"
 )
+
+// BrokerEnvVar overrides broker transport selection:
+//   - unset: use local engine if on PATH; otherwise auto-use default broker socket if present
+//   - "0", "off", or "none": force direct local engine
+//   - any other path: force broker mode at that Unix socket path
+const BrokerEnvVar = "ILMEK_BROKER"
 
 // DefaultUniversalImage is the local tag built from ~/.config/ilmek/universal/Containerfile
 // and injected as ILMEK_UNIVERSAL_IMAGE into universal-compose.yaml.
@@ -44,14 +52,60 @@ func (e Engine) missingBin(bin string, err error) error {
 }
 
 type Engine struct {
-	Bin string // "podman" or "docker"
+	Bin          string // "podman" or "docker"
+	BrokerSocket string // non-empty when routing runtime ops through `ilmek broker`
 }
 
 func New(bin string) Engine {
 	if bin == "" {
 		bin = "podman"
 	}
+	return Engine{
+		Bin:          bin,
+		BrokerSocket: resolveBrokerSocket(bin),
+	}
+}
+
+// NewDirect creates an Engine that always invokes the local OCI engine binary
+// directly, ignoring ILMEK_BROKER.
+func NewDirect(bin string) Engine {
+	if bin == "" {
+		bin = "podman"
+	}
 	return Engine{Bin: bin}
+}
+
+// NewBroker creates an Engine that routes runtime operations through the host
+// broker listening at socketPath.
+func NewBroker(socketPath string) Engine {
+	return Engine{Bin: "podman", BrokerSocket: socketPath}
+}
+
+// UsingBroker reports whether this Engine routes runtime operations through
+// `ilmek broker`.
+func (e Engine) UsingBroker() bool { return e.BrokerSocket != "" }
+
+func resolveBrokerSocket(bin string) string {
+	if raw, ok := os.LookupEnv(BrokerEnvVar); ok {
+		v := strings.TrimSpace(raw)
+		if v == "" || strings.EqualFold(v, "0") || strings.EqualFold(v, "off") || strings.EqualFold(v, "none") {
+			return ""
+		}
+		return v
+	}
+	// Only auto-fallback to the default broker socket for standard OCI engine
+	// names ("podman"/"docker") when absent on PATH — never hijack explicit
+	// binary paths or custom test engine names.
+	if bin != "podman" && bin != "docker" {
+		return ""
+	}
+	if _, err := exec.LookPath(bin); err == nil {
+		return ""
+	}
+	if sock, err := broker.DefaultSocketPath(); err == nil && broker.SocketExists(sock) {
+		return sock
+	}
+	return ""
 }
 
 // PID returns the top-level PID of the given running container, as seen
@@ -63,6 +117,19 @@ func (e Engine) PID(containerName string) (int, error) {
 
 // PIDContext is PID bounded by ctx.
 func (e Engine) PIDContext(ctx context.Context, containerName string) (int, error) {
+	if e.BrokerSocket != "" {
+		res, err := broker.Client{SocketPath: e.BrokerSocket}.Inspect(ctx, containerName, false)
+		if err != nil {
+			if errors.Is(err, broker.ErrEngineMissing) {
+				return 0, fmt.Errorf("%w: %w", ErrEngineMissing, err)
+			}
+			return 0, fmt.Errorf("broker inspect %s: %w", containerName, err)
+		}
+		if !res.Running || res.PID <= 0 {
+			return 0, fmt.Errorf("container %s is not running (status %s, PID %d)", containerName, res.Status, res.PID)
+		}
+		return res.PID, nil
+	}
 	out, err := exec.CommandContext(ctx, e.Bin, "inspect", "--format", "{{.State.Status}} {{.State.Pid}}", "--type", "container", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
@@ -195,6 +262,9 @@ func (e Engine) HasBinariesContext(ctx context.Context, containerName string, bi
 	if len(bins) == 0 {
 		return found, nil
 	}
+	if e.BrokerSocket != "" {
+		return e.hasBinariesViaBroker(ctx, containerName, bins)
+	}
 	// Use `if` so a missing final binary never makes the for-loop exit non-zero,
 	// pass `--` so leading dashes aren't parsed as options, and require a slash
 	// in `command -v` output so shell builtins (echo, test, kill) don't count as
@@ -213,6 +283,56 @@ func (e Engine) HasBinariesContext(ctx context.Context, containerName string, bi
 		return nil, fmt.Errorf("%s exec %s: %w", e.Bin, containerName, wrapStderr(err))
 	}
 	for _, line := range strings.Split(string(out), "\n") {
+		if b := strings.TrimSpace(line); b != "" {
+			found[b] = true
+		}
+	}
+	return found, nil
+}
+
+func (e Engine) hasBinariesViaBroker(ctx context.Context, containerName string, bins []string) (map[string]bool, error) {
+	argv := []string{
+		"sh", "-c",
+		`for b in "$@"; do if p=$(command -v -- "$b" 2>/dev/null); then case "$p" in */*) printf '%s\n' "$b" ;; esac; fi; done`,
+		"_",
+	}
+	argv = append(argv, bins...)
+	stream, err := broker.Client{SocketPath: e.BrokerSocket}.StartExec(ctx, containerName, "", argv)
+	if err != nil {
+		if errors.Is(err, broker.ErrEngineMissing) {
+			return nil, fmt.Errorf("%w: %w", ErrEngineMissing, err)
+		}
+		return nil, fmt.Errorf("broker exec %s: %w", containerName, err)
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = stream.Kill()
+		_ = stream.Close()
+	})
+	defer stop()
+	_ = stream.Stdin.Close()
+	var stdout, stderr bytes.Buffer
+	errDone := make(chan struct{})
+	go func() {
+		defer close(errDone)
+		_, _ = stderr.ReadFrom(stream.Stderr)
+	}()
+	_, _ = stdout.ReadFrom(stream.Stdout)
+	<-errDone
+	code, waitErr := stream.Wait()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("broker exec %s: %w", containerName, ctx.Err())
+	}
+	if waitErr != nil {
+		return nil, fmt.Errorf("broker exec %s: %w", containerName, waitErr)
+	}
+	if code != 0 {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("broker exec %s: exit status %d: %s", containerName, code, msg)
+		}
+		return nil, fmt.Errorf("broker exec %s: exit status %d", containerName, code)
+	}
+	found := make(map[string]bool, len(bins))
+	for _, line := range strings.Split(stdout.String(), "\n") {
 		if b := strings.TrimSpace(line); b != "" {
 			found[b] = true
 		}
