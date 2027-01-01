@@ -110,7 +110,7 @@ jobs:
           docker exec "${ctr}" sh -ec 'test -w /cache && test -w "$HOME"'
           case "${lang}" in
             go)     docker exec "${ctr}" gopls version ;;
-            python) docker exec "${ctr}" sh -ec 'ruff --version && basedpyright-langserver --version' ;;
+            python) docker exec "${ctr}" sh -ec 'ruff --version && basedpyright --version && command -v basedpyright-langserver >/dev/null' ;;
             rust)   docker exec "${ctr}" rust-analyzer --version ;;
             ts)     docker exec "${ctr}" sh -ec 'node --version && npm --version && typescript-language-server --version && test ! -L /usr/local/bin/yarn' ;;
             cpp)    docker exec "${ctr}" clangd --version ;;
@@ -151,7 +151,8 @@ jobs:
             test -w /cache && test -w "$HOME"
             gopls version
             ruff --version
-            basedpyright-langserver --version
+            basedpyright --version
+            command -v basedpyright-langserver >/dev/null
             rust-analyzer --version
             node --version && npm --version
             typescript-language-server --version
