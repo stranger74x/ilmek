@@ -52,6 +52,26 @@ fi
 exit 1
 `
 
+func TestStartsLikeLSP(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"Content-Length: 2\r\n\r\n{}", true},
+		{"content-length: 2\r\n\r\n{}", true},
+		{"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: 2\r\n\r\n{}", true},
+		{"content-type: utf-8\r\n", true},
+		{"X-Custom: x\r\n\r\n{}", false},
+		{"package main\n", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := startsLikeLSP(bufio.NewReader(strings.NewReader(tc.in))); got != tc.want {
+			t.Errorf("startsLikeLSP(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestRewriteArg(t *testing.T) {
 	m := pathmap.New("/home/user/proj", "/workspace", "/proc/4242/root")
 	cases := []struct{ in, want string }{

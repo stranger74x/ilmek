@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stranger74x/ilmek/internal/broker"
 )
@@ -134,7 +135,9 @@ func (e Engine) PIDContext(ctx context.Context, containerName string) (int, erro
 		}
 		return res.PID, nil
 	}
-	out, err := exec.CommandContext(ctx, e.Bin, "inspect", "--format", "{{.State.Status}} {{.State.Pid}}", "--type", "container", containerName).Output() //nolint:gosec // G204: running the user's own container engine is what this tool does
+	cmd := exec.CommandContext(ctx, e.Bin, "inspect", "--format", "{{.State.Status}} {{.State.Pid}}", "--type", "container", containerName) //nolint:gosec // G204: running the user's own container engine is what this tool does
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return 0, m
@@ -191,7 +194,9 @@ func (e Engine) Version() (string, error) {
 
 // VersionContext is Version bounded by ctx.
 func (e Engine) VersionContext(ctx context.Context) (string, error) {
-	out, err := exec.CommandContext(ctx, e.Bin, "--version").Output() //nolint:gosec // G204: running the user's own container engine
+	cmd := exec.CommandContext(ctx, e.Bin, "--version") //nolint:gosec // G204: running the user's own container engine
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return "", m
@@ -216,7 +221,9 @@ func (e Engine) ComposeVersion() (string, error) {
 func (e Engine) ComposeVersionContext(ctx context.Context) (string, error) {
 	base := e.composeBin()
 	argv := append(append([]string(nil), base...), "version")
-	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // G204: running the user's own compose tool
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: running the user's own compose tool
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		if m := e.missingBin(argv[0], err); errors.Is(m, ErrEngineMissing) {
 			return "", m
@@ -240,7 +247,9 @@ func (e Engine) ImageLabel(image, labelKey string) (string, error) {
 // ImageLabelContext is ImageLabel bounded by ctx.
 func (e Engine) ImageLabelContext(ctx context.Context, image, labelKey string) (string, error) {
 	labelFmt := fmt.Sprintf("{{if .Config}}{{with .Config.Labels}}{{index . %q}}{{end}}{{end}}", labelKey)
-	out, err := exec.CommandContext(ctx, e.Bin, "image", "inspect", "-f", labelFmt, image).Output() //nolint:gosec // G204
+	cmd := exec.CommandContext(ctx, e.Bin, "image", "inspect", "-f", labelFmt, image) //nolint:gosec // G204
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return "", m
@@ -279,7 +288,9 @@ func (e Engine) HasBinariesContext(ctx context.Context, containerName string, bi
 		"_",
 	}
 	argv = append(argv, bins...)
-	out, err := exec.CommandContext(ctx, e.Bin, argv...).Output() //nolint:gosec // G204: bins passed as positional args, not interpolated
+	cmd := exec.CommandContext(ctx, e.Bin, argv...) //nolint:gosec // G204: bins passed as positional args, not interpolated
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
 	if err != nil {
 		if m := e.missing(err); errors.Is(m, ErrEngineMissing) {
 			return nil, m

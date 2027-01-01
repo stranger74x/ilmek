@@ -42,11 +42,14 @@ import (
 	"github.com/stranger74x/ilmek/internal/trace"
 )
 
-// contentLengthPrefix is what every LSP message body's framing starts
-// with (case-insensitively, per the header spec), and what we peek stdin
-// for to tell an LSP session apart from a plain CLI invocation without
-// consuming/losing any bytes either way - see proxyExec.
-const contentLengthPrefix = "content-length:"
+// contentLengthPrefix and contentTypePrefix are the valid LSP header names
+// a message may start with (case-insensitively, per the LSP base protocol
+// spec), and what we peek stdin for to tell an LSP session apart from a plain
+// CLI invocation without consuming/losing any bytes either way - see proxyExec.
+const (
+	contentLengthPrefix = "content-length:"
+	contentTypePrefix   = "content-type:"
+)
 
 // shutdownGrace is how long we give the podman-exec'd LSP process to exit
 // on its own after we have nothing left to send it (editor's stdin closed,
@@ -160,6 +163,11 @@ func Run(binaryName string, extraArgs []string) (int, error) {
 	stdin := bufio.NewReaderSize(os.Stdin, 64<<10)
 
 	if stdinIsCharDevice() || !startsLikeLSP(stdin) {
+		if strings.HasPrefix(strings.ToLower(binaryName), config.SelfName+"-") {
+			return 1, fmt.Errorf("it looks like this binary was invoked as %q instead of %q; "+
+				"rename the downloaded binary to %q (or %q on Windows) before running CLI commands",
+				binaryName, config.SelfName, config.SelfName, config.SelfName+".exe")
+		}
 		return 1, fmt.Errorf("this is not a language server session: %s here is a shim for the language "+
 			"server, and its input did not start with an LSP message (a terminal, or something else). "+
 			"Command-line tools are not run through shims; to run the tool by hand, run it in its "+
@@ -402,11 +410,12 @@ func proxyExecViaBroker(first []byte, stdin *bufio.Reader, engine container.Engi
 }
 
 // startsLikeLSP peeks (without consuming) at the first bytes of r: an LSP
-// client starts with a Content-Length header, anything else is not an LSP
-// session.
+// client starts with a Content-Length or Content-Type header, anything else
+// is not an LSP session.
 func startsLikeLSP(r *bufio.Reader) bool {
 	peeked, _ := r.Peek(len(contentLengthPrefix))
-	return strings.HasPrefix(strings.ToLower(string(peeked)), contentLengthPrefix)
+	lower := strings.ToLower(string(peeked))
+	return strings.HasPrefix(lower, contentLengthPrefix) || strings.HasPrefix(lower, contentTypePrefix)
 }
 
 // pumpLSP forwards messages both ways, rewriting paths, until the server's

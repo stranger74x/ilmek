@@ -139,7 +139,7 @@ func (t *stderrTail) String() string {
 // cmdProc adapts *exec.Cmd to process.
 type cmdProc struct{ cmd *exec.Cmd }
 
-func (p cmdProc) Kill() error { return p.cmd.Process.Kill() }
+func (p cmdProc) Kill() error { return killCmd(p.cmd) }
 func (p cmdProc) Wait() error { return p.cmd.Wait() }
 
 // Start launches cmd (which must run the agent, e.g. `podman exec -i
@@ -159,6 +159,7 @@ func StartContext(ctx context.Context, cmd *exec.Cmd) (*Client, error) {
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = time.Second
 	}
+	prepareCmd(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

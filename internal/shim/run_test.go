@@ -269,7 +269,7 @@ func TestRunRefusesWhatIsNotAnLSPSession(t *testing.T) {
 	for name, raw := range map[string]string{
 		"plain text":                    "package main\n\nfunc main() {}\n",
 		"nothing at all (input closed)": "",
-		"a header that is not LSP's":    "Content-Type: x\r\n\r\n{}",
+		"a header that is not LSP's":    "X-Custom: x\r\n\r\n{}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newRunWorld(t)
@@ -279,6 +279,40 @@ func TestRunRefusesWhatIsNotAnLSPSession(t *testing.T) {
 			}
 			if got := w.file(w.log); got != "" {
 				t.Errorf("the engine was run: %q", got)
+			}
+		})
+	}
+}
+
+func TestRunAcceptsContentTypeBeforeContentLength(t *testing.T) {
+	w := newRunWorld(t)
+	init := initialize(`{"processId":null,"rootUri":"` + w.uri("proj") + `","capabilities":{}}`)
+	raw := fmt.Sprintf("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: %d\r\n\r\n%s", len(init), init)
+	code, _, err := w.runRaw(raw)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if got := w.file(w.log); !strings.Contains(got, "exec exec -i -w /ws/proj box gopls") {
+		t.Errorf("engine was not invoked as expected: %q", got)
+	}
+}
+
+func TestRunSuggestsRenameForDownloadedBinary(t *testing.T) {
+	for _, binName := range []string{"ilmek-linux-amd64", "ILMEK-windows-amd64"} {
+		t.Run(binName, func(t *testing.T) {
+			w := newRunWorld(t)
+			go func() {
+				_ = w.stdinW.Close()
+			}()
+			code, err := Run(binName, nil)
+			_ = os.Stdout.Close()
+			<-w.stdout
+			if code != 1 || err == nil {
+				t.Fatalf("Run(%q) = (%d, %v), want code 1 and error", binName, code, err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "rename") || !strings.Contains(msg, `"ilmek"`) || !strings.Contains(msg, `"ilmek.exe"`) {
+				t.Errorf("unexpected error message: %q", msg)
 			}
 		})
 	}

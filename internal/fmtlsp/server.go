@@ -151,7 +151,11 @@ func ServeLazy(in io.Reader, out io.Writer, setup Setup) int {
 }
 
 func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
-	ctx, stop := context.WithCancel(context.Background())
+	return serveContext(context.Background(), in, out, setup, opts)
+}
+
+func serveContext(parent context.Context, in io.Reader, out io.Writer, setup Setup, opts Options) int {
+	ctx, stop := context.WithCancel(parent)
 	s := &server{
 		out: out, ctx: ctx, setup: setup, opts: opts, ready: setup == nil,
 		docs:    map[string]*document{},
@@ -173,18 +177,48 @@ func serve(in io.Reader, out io.Writer, setup Setup, opts Options) int {
 		}
 	}()
 
-	r := bufio.NewReader(in)
+	type readMsg struct {
+		body []byte
+		err  error
+	}
+	msgs := make(chan readMsg)
+	go func() {
+		r := bufio.NewReader(in)
+		for {
+			body, err := framing.ReadMessage(r)
+			select {
+			case msgs <- readMsg{body: body, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
 	shutdown := false
 	for {
-		body, err := framing.ReadMessage(r)
-		if err != nil {
-			if errors.Is(err, io.EOF) {
+		if ctx.Err() != nil {
+			trace.Logf("received shutdown signal")
+			return 0
+		}
+		var msg readMsg
+		select {
+		case <-ctx.Done():
+			trace.Logf("received shutdown signal")
+			return 0
+		case msg = <-msgs:
+		}
+		if msg.err != nil {
+			if errors.Is(msg.err, io.EOF) {
 				trace.Logf("the editor closed its side")
 				return 0
 			}
-			fmt.Fprintf(stderr, "ilmek format-lsp: reading from the editor: %v\n", err)
+			fmt.Fprintf(stderr, "ilmek format-lsp: reading from the editor: %v\n", msg.err)
 			return 1
 		}
+		body := msg.body
 		var m message
 		if err := json.Unmarshal(body, &m); err != nil {
 			s.reply(json.RawMessage("null"), nil, &rpcError{codeParseError, "could not read the message: " + err.Error()})

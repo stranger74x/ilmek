@@ -1,8 +1,14 @@
 package fmtlsp
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
@@ -89,5 +95,64 @@ func TestMainRefusesWithoutEmbeddedAgents(t *testing.T) {
 
 	if code := Main(nil); code != 1 {
 		t.Errorf("Main(nil) without embedded agents = %d, want 1", code)
+	}
+}
+
+func TestMainHelpExitsZero(t *testing.T) {
+	for _, flag := range []string{"-h", "--help"} {
+		t.Run(flag, func(t *testing.T) {
+			origStdout := os.Stdout
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stdout = w
+			t.Cleanup(func() { os.Stdout = origStdout })
+
+			code := Main([]string{flag})
+			_ = w.Close()
+			out, _ := io.ReadAll(r)
+			_ = r.Close()
+
+			if code != 0 {
+				t.Errorf("Main(%q) = %d, want 0", flag, code)
+			}
+			if !strings.Contains(string(out), "usage: ilmek format-lsp") {
+				t.Errorf("Main(%q) stdout = %q, want usage text", flag, string(out))
+			}
+		})
+	}
+}
+
+func TestServeContextShutdownCleansUp(t *testing.T) {
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close(); _ = inR.Close() })
+	var out bytes.Buffer
+
+	var closed atomic.Bool
+	opts := Options{
+		Project: "/proj",
+		Targets: map[string]Target{},
+		Close:   func() { closed.Store(true) },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- serveContext(ctx, inR, &out, nil, opts)
+	}()
+
+	// Cancel while serveContext is blocked waiting for editor input.
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("serveContext exit code = %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("serveContext did not return after context cancellation")
+	}
+	if !closed.Load() {
+		t.Error("expected opts.Close to run on shutdown")
 	}
 }

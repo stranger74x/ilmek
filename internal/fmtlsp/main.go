@@ -1,9 +1,11 @@
 package fmtlsp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 
 	"github.com/stranger74x/ilmek/internal/agent"
 	"github.com/stranger74x/ilmek/internal/config"
@@ -25,6 +27,10 @@ table (see docs/formatting.md).`
 // standard input and output, for an editor to start. It returns the exit
 // code.
 func Main(args []string) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(os.Stdout, usage)
+		return 0
+	}
 	if len(args) > 0 {
 		fmt.Fprintf(os.Stderr, "ilmek format-lsp: takes no arguments, got %q\n\n%s\n", args, usage)
 		return 2
@@ -38,9 +44,12 @@ func Main(args []string) int {
 		return 1
 	}
 	trace.SetName("format-lsp")
+	ignoreBrokenPipe()
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
+	defer stop()
 	// Where the project is is for the editor to say in its initialize
 	// request; until then there is nothing to look up.
-	return ServeLazy(os.Stdin, os.Stdout, setup)
+	return serveContext(ctx, os.Stdin, os.Stdout, setup, Options{})
 }
 
 // setup learns what to run from the editor's initialize params: the project,
@@ -74,10 +83,17 @@ func setup(params json.RawMessage) (Options, error) {
 
 // buildOptions sets up a target for every container the rules name. Nothing
 // is started: a helper starts when its first command is run.
-func buildOptions(projectRoot string, rules []config.FormatRule, engine container.Engine) (Options, error) {
-	opts := Options{Project: projectRoot, Rules: rules, Targets: map[string]Target{}}
+func buildOptions(projectRoot string, rules []config.FormatRule, engine container.Engine) (opts Options, err error) {
+	opts = Options{Project: projectRoot, Rules: rules, Targets: map[string]Target{}}
 	byResolved := map[string]Target{}
 	var closers []func()
+	defer func() {
+		if err != nil {
+			for _, c := range closers {
+				c()
+			}
+		}
+	}()
 	for _, r := range rules {
 		mapper := pathmap.New(projectRoot, r.ResolveMount(projectRoot), "")
 		name := r.Container

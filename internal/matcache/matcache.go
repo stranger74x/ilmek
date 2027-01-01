@@ -98,6 +98,8 @@ const (
 	maxCachedFiles = 16384
 	// maxFailedEntries caps the negative-cache map before pruning expired entries.
 	maxFailedEntries = 1024
+	// maxStderrBytes caps engine stderr captured on a failed `cp`.
+	maxStderrBytes = 8 << 10
 	// defaultFailTTL is how long a failed path is remembered, so the same
 	// bad reference doesn't spawn the engine again and again.
 	defaultFailTTL = 30 * time.Second
@@ -107,6 +109,23 @@ const (
 	// 60 ms for one file, so a longer wait would never pay off.
 	defaultAgentWait = 300 * time.Millisecond
 )
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if rem := b.limit - b.buf.Len(); rem > 0 {
+		if len(p) < rem {
+			rem = len(p)
+		}
+		b.buf.Write(p[:rem])
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
 
 // Root returns the deterministic cache directory for one container. Fixed
 // under the OS temp dir, no state file, no registry - the same
@@ -153,6 +172,8 @@ type Cache struct {
 	agentArch   func() (string, error)
 	agent       atomic.Pointer[agent.Client]
 	closing     atomic.Bool
+	ctx         context.Context
+	cancel      context.CancelFunc
 
 	// Starting the agent only when a fetch first needs it (AgentOnDemand).
 	// startOnce makes sure it is launched once; agentReady is closed when
@@ -178,6 +199,7 @@ func New(engineBin, container string) *Cache {
 // agent through the host broker when brokerSocket is non-empty. All cached files
 // are still written exclusively into this process's own local cache root.
 func NewWithBroker(engineBin, brokerSocket, container string) *Cache {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Cache{
 		engineBin:    engineBin,
 		brokerSocket: brokerSocket,
@@ -188,6 +210,8 @@ func NewWithBroker(engineBin, brokerSocket, container string) *Cache {
 		seen:         map[string]bool{},
 		failed:       map[string]failure{},
 		agentDir:     "/tmp",
+		ctx:          ctx,
+		cancel:       cancel,
 
 		agentReady: make(chan struct{}),
 		agentWait:  defaultAgentWait,
@@ -381,8 +405,8 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 	}
 	cmd := exec.CommandContext(ctx, c.engineBin, "cp", c.container+":"+src, "-") //nolint:gosec // G204: the user's own engine, asked for one file of their own container
 	cmd.WaitDelay = time.Second
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &limitedBuffer{limit: maxStderrBytes}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
@@ -443,6 +467,10 @@ func (c *Cache) fetchEntry(src, local string) (symlinkTarget string, err error) 
 		if !path.IsAbs(target) {
 			target = path.Join(path.Dir(src), target)
 		}
+		// Symlink entry has no body; only the tiny tar EOF trailer remains,
+		// so let the engine unmount/exit cleanly instead of SIGKILLing it.
+		_, _ = io.CopyN(io.Discard, stdout, 2048)
+		graceful = true
 		return target, nil
 	default:
 		return "", fmt.Errorf("%s:%s is not a regular file", c.container, src)
@@ -662,15 +690,21 @@ func (c *Cache) agentForFetch() *agent.Client {
 
 // launchAgent starts the agent in the background, once.
 func (c *Cache) launchAgent() {
-	if os.Getenv("ILMEK_NO_AGENT") != "" {
+	if os.Getenv("ILMEK_NO_AGENT") != "" || c.closing.Load() {
 		return
 	}
 	c.startOnce.Do(func() {
 		go func() {
 			defer close(c.agentReady)
+			if c.closing.Load() {
+				return
+			}
 			start := time.Now()
 			cl, err := c.startAgent()
 			if err != nil {
+				if c.closing.Load() {
+					return
+				}
 				// Fetching still works through the engine, just slower - but a
 				// feature whose point is speed must not turn itself off silently.
 				// stderr is the editor's log for this language server.
@@ -698,6 +732,10 @@ func (c *Cache) SetAgentBinary(fn func(arch string) ([]byte, error)) {
 }
 
 func (c *Cache) startAgent() (*agent.Client, error) {
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return agent.Launcher{
 		Engine:       c.engineBin,
 		BrokerSocket: c.brokerSocket,
@@ -705,7 +743,7 @@ func (c *Cache) startAgent() (*agent.Client, error) {
 		Dir:          c.agentDir,
 		Binary:       c.agentBinary,
 		Arch:         c.agentArch,
-	}.Start()
+	}.StartContext(ctx)
 }
 
 // Close stops the agent, if one is running or still starting. Call it when
@@ -713,6 +751,9 @@ func (c *Cache) startAgent() (*agent.Client, error) {
 // closes, and is killed after a short grace period if it does not).
 func (c *Cache) Close() {
 	c.closing.Store(true)
+	if c.cancel != nil {
+		c.cancel()
+	}
 	if cl := c.agent.Swap(nil); cl != nil {
 		cl.Close()
 		trace.Logf("the agent stopped")
