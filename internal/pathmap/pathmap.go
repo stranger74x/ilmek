@@ -170,7 +170,9 @@ func (m Mapper) ToHost(p string) string {
 		return p
 	}
 	if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok {
-		return joinPrefix(m.H, rest)
+		if !m.Flavor.IsWindows() || !strings.ContainsRune(rest, '\\') {
+			return joinPrefix(m.H, rest)
+		}
 	}
 	// outside the project mount entirely (system headers, other
 	// packages inside the container)
@@ -196,7 +198,7 @@ func (m Mapper) ToHost(p string) string {
 // rewriting when p is already lexically clean and inside the project mount C.
 func (m *Mapper) ToHostPrefix(p string) (head string, strip int, full string, isFull, changed bool) {
 	if strings.HasPrefix(p, "/") && isCleanAbs(p) {
-		if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok {
+		if rest, ok := hostpath.POSIX.TrimPrefix(p, m.C); ok && (!m.Flavor.IsWindows() || !strings.ContainsRune(rest, '\\')) {
 			head = m.H
 			if head == "/" && strings.HasPrefix(rest, "/") {
 				head = ""

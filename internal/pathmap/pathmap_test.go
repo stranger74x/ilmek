@@ -2,7 +2,10 @@ package pathmap
 
 import (
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/stranger74x/ilmek/internal/hostpath"
 )
 
 func TestToContainer(t *testing.T) {
@@ -168,5 +171,42 @@ func TestHasControlChars(t *testing.T) {
 		if got := HasControlChars(s); got != want {
 			t.Errorf("HasControlChars(%q) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+func TestToHostWindowsBackslashTraversal(t *testing.T) {
+	m := NewWithFlavor(
+		`C:\Users\Rick\Proj`,
+		"/workspace",
+		`C:\Users\Rick\AppData\Local\Temp\ilmek-cache\ctr`,
+		hostpath.Windows,
+	)
+
+	in := `/workspace/a\..\..\..\..\Users\victim\.ssh\config`
+	want := "/C:/Users/Rick/AppData/Local/Temp/ilmek-cache/ctr/workspace/a%5C..%5C..%5C..%5C..%5CUsers%5Cvictim%5C.ssh%5Cconfig"
+
+	if got := m.ToHost(in); got != want {
+		t.Errorf("ToHost(%q) = %q, want %q", in, got, want)
+	} else if strings.HasPrefix(got, m.H) {
+		t.Errorf("ToHost(%q) mapped into host project root %q: %q", in, m.H, got)
+	}
+
+	head, strip, full, isFull, changed := m.ToHostPrefix(in)
+	if !isFull || !changed || head != "" || strip != 0 || full != want {
+		t.Errorf("ToHostPrefix(%q) = (%q, %d, %q, %v, %v), want (\"\", 0, %q, true, true)",
+			in, head, strip, full, isFull, changed, want)
+	}
+
+	// Normal project files on Windows still use the prefix fast path.
+	normal := "/workspace/src/main.go"
+	head, strip, full, isFull, changed = m.ToHostPrefix(normal)
+	if isFull || !changed || head != m.H || strip != len("/workspace") || full != "" {
+		t.Errorf("ToHostPrefix(%q) = (%q, %d, %q, %v, %v), want (%q, %d, \"\", false, true)",
+			normal, head, strip, full, isFull, changed, m.H, len("/workspace"))
+	}
+
+	// Round-tripping the cache-encoded path restores the original container path.
+	if back := m.ToContainer(want); back != in {
+		t.Errorf("ToContainer(%q) = %q, want %q", want, back, in)
 	}
 }
