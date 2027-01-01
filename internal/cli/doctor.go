@@ -22,7 +22,7 @@ import (
 	"github.com/stranger74x/ilmek/internal/naming"
 )
 
-const doctorProbeTimeout = 15 * time.Second
+var doctorProbeTimeout = 15 * time.Second
 
 func cmdDoctor(args []string) error {
 	found, err := parseProjectOnly("doctor", args)
@@ -317,7 +317,11 @@ func cmdDoctor(args []string) error {
 
 		for _, rc := range results {
 			if rc.pidErr != nil {
-				info("container %s: not running", rc.name)
+				if errors.Is(rc.pidErr, context.DeadlineExceeded) {
+					warn("container %s: status check timed out", rc.name)
+				} else {
+					info("container %s: not running", rc.name)
+				}
 				continue
 			}
 			ok("container %s: running (PID %d)", rc.name, rc.pid)

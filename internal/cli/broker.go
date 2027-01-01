@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -47,6 +48,10 @@ func cmdBroker(args []string) error {
 			return fmt.Errorf("broker: loading config: %w", err)
 		}
 		engineBin = root.OCIEngine
+	}
+
+	if _, err := exec.LookPath(engineBin); err != nil {
+		return fmt.Errorf("broker: container engine %q not found on PATH (pass --engine or set oci_engine in config.toml): %w", engineBin, err)
 	}
 
 	ln, err := broker.Listen(sockPath)

@@ -891,3 +891,84 @@ func TestDefaultTemplateCacheVolumeAndEnvVars(t *testing.T) {
 		t.Errorf("expected CARGO_HOME=/cache/cargo after rustup component add (indices %d, %d)", iRustup, iCargoCache)
 	}
 }
+
+func TestInitWarnsWhenGitMissing(t *testing.T) {
+	isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	// Without .git -> note printed.
+	noGitProj := filepath.Join(t.TempDir(), "myproj")
+	if err := os.MkdirAll(noGitProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t, "init", "--project", noGitProj, "go")
+	if code != 0 {
+		t.Fatalf("init without .git: code %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "note: no .git found in") || !strings.Contains(out, "git init") {
+		t.Errorf("expected missing-.git note in stdout, got:\n%s", out)
+	}
+
+	// With .git -> no note printed.
+	withGitProj := filepath.Join(t.TempDir(), "myproj-git")
+	if err := os.MkdirAll(filepath.Join(withGitProj, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, "init", "--project", withGitProj, "go")
+	if code != 0 {
+		t.Fatalf("init with .git: code %d: %s", code, errOut)
+	}
+	if strings.Contains(out, "no .git found") {
+		t.Errorf("unexpected missing-.git note when .git exists:\n%s", out)
+	}
+}
+
+func TestInitWarnsOnInvalidContainerNameDir(t *testing.T) {
+	isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"with-lang", []string{"go"}},
+		{"no-lang", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := filepath.Join(t.TempDir(), ".invalid-proj")
+			if err := os.MkdirAll(badDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cliArgs := append([]string{"init", "--project", badDir}, tc.args...)
+			code, _, errOut := runCLI(t, cliArgs...)
+			if code != 0 {
+				t.Fatalf("init in invalid dir: code %d: %s", code, errOut)
+			}
+			if !strings.Contains(errOut, "not a valid container name") || !strings.Contains(errOut, "DEV_CONTAINER") {
+				t.Errorf("expected invalid container name warning on stderr, got:\n%s", errOut)
+			}
+		})
+	}
+}
+
+func TestInitFlagAfterLanguageHint(t *testing.T) {
+	isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+	proj := filepath.Join(t.TempDir(), "myproj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "init", "--project", proj, "go", "--diff")
+	if code == 0 {
+		t.Fatalf("expected error when flag follows language name")
+	}
+	if !strings.Contains(errOut, "(place flags before language names)") {
+		t.Errorf("expected flag ordering hint in error, got: %s", errOut)
+	}
+}

@@ -1,5 +1,6 @@
 // Package cli implements ilmek's own command surface (setup, init, sync,
-// up, down, status, doctor, run, clean, version) - everything that happens when
+// up, down, status, doctor, run, clean, broker, format-lsp, completion,
+// version, help) - everything that happens when
 // the binary is invoked as "ilmek" rather than under one of its
 // symlinked LSP names. On purpose this package never automatically starts
 // or stops project-specific containers: only the universal environment
@@ -127,7 +128,7 @@ Usage:
                                       and whether routed binaries exist in running containers
   ilmek run     [--] CMD [ARGS...]    exec CMD (your editor) with the shims first on PATH
   ilmek clean                         remove the cache of out-of-project files
-                                      (/tmp/ilmek-cache) - the only state ilmek keeps
+                                      (<tempdir>/ilmek-cache, e.g. /tmp/ilmek-cache) - the only state ilmek keeps
   ilmek broker  [--socket PATH] [--engine podman|docker]
                                       run the host-side Unix socket broker for sandboxed editors
   ilmek version                       print the build this binary was made from
@@ -351,6 +352,19 @@ func cmdSetup(args []string) error {
 	fmt.Printf("  project templates:      %s (used by `ilmek init`; customize freely)\n", filepath.Join(dir, "templates"))
 	fmt.Println("  note: templates/default/project/ ships both Makefile and justfile, both mounted :ro in compose.yaml;")
 	fmt.Println("        if you remove one, remove its mount line in compose.yaml too.")
+	if *engineFlag == "" {
+		if _, lookErr := exec.LookPath(engine); lookErr != nil {
+			if engine == "podman" {
+				if _, dockerErr := exec.LookPath("docker"); dockerErr == nil {
+					fmt.Printf("  note: podman is not on PATH, but docker is; remove %s and run `ilmek setup --engine docker` to use docker instead\n", dir)
+				} else {
+					fmt.Printf("  note: neither podman nor docker was found on PATH yet; install %s (or remove %s and run `ilmek setup --engine docker`)\n", engine, dir)
+				}
+			} else {
+				fmt.Printf("  note: %s was not found on PATH yet\n", engine)
+			}
+		}
+	}
 	return nil
 }
 

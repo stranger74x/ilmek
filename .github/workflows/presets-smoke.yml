@@ -55,6 +55,7 @@ jobs:
           docker exec "${univ_container}" sh -ec '
             taplo lsp --help >/dev/null
             yaml-language-server --version >/dev/null
+            command -v vscode-json-language-server >/dev/null
             bash-language-server --version >/dev/null
             shellcheck --version >/dev/null
             docker-language-server --version >/dev/null

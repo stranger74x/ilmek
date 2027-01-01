@@ -131,16 +131,20 @@ type langPreset struct {
 }
 
 func loadLangPreset(langsDir, name string) (langPreset, error) {
+	flagHint := ""
+	if strings.HasPrefix(name, "-") {
+		flagHint = " (place flags before language names)"
+	}
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return langPreset{}, fmt.Errorf("init: invalid language name %q", name)
+		return langPreset{}, fmt.Errorf("init: invalid language name %q%s", name, flagHint)
 	}
 	dir := filepath.Join(langsDir, name)
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		avail := listAvailableLangs(langsDir)
 		if len(avail) > 0 {
-			return langPreset{}, fmt.Errorf("init: unknown language %q (available: %s; presets live in %s)", name, strings.Join(avail, ", "), langsDir)
+			return langPreset{}, fmt.Errorf("init: unknown language %q (available: %s; presets live in %s)%s", name, strings.Join(avail, ", "), langsDir, flagHint)
 		}
-		return langPreset{}, fmt.Errorf("init: unknown language %q (no language presets found in %s; run `ilmek setup`)", name, langsDir)
+		return langPreset{}, fmt.Errorf("init: unknown language %q (no language presets found in %s; run `ilmek setup`)%s", name, langsDir, flagHint)
 	}
 
 	preset := langPreset{
@@ -874,10 +878,41 @@ func cmdInit(args []string) error {
 		return err
 	}
 	fmt.Printf("synced shims in %s (%d added, %d total)\n", shimsDir, added, len(names))
+	if rf, ok := rendered["compose.yaml"]; ok && strings.Contains(rf.content, "./.git") {
+		if _, statErr := os.Stat(filepath.Join(targetDir, ".git")); errors.Is(statErr, fs.ErrNotExist) {
+			fmt.Printf("note: no .git found in %s; run 'git init' or remove the ./.git mount line in compose.yaml before 'make dev-up'\n", targetDir)
+		}
+	}
+	warnInvalidInitContainerName(targetDir, rendered)
 	if meta.next != "" {
 		fmt.Printf("next: %s\n", meta.next)
 	}
 	return nil
+}
+
+func warnInvalidInitContainerName(targetDir string, rendered map[string]renderedFile) {
+	warned := false
+	if routes, err := config.LoadProject(targetDir); err == nil && len(routes) > 0 {
+		routeNames := make([]string, 0, len(routes))
+		for k := range routes {
+			routeNames = append(routeNames, k)
+		}
+		sort.Strings(routeNames)
+		for _, k := range routeNames {
+			if _, resolveErr := routes[k].ResolveContainer(targetDir); resolveErr != nil {
+				fmt.Fprintf(os.Stderr, "ilmek: warning: %v; edit [{name}-dev] in .ilmek.toml and DEV_CONTAINER in Makefile/justfile, or rename the project directory\n", resolveErr)
+				warned = true
+				break
+			}
+		}
+	}
+	if !warned {
+		if rf, ok := rendered[config.ProjectConfigFile]; ok && strings.Contains(rf.content, "{name}") {
+			if _, resolveErr := (config.Route{Container: "{name}-dev"}).ResolveContainer(targetDir); resolveErr != nil {
+				fmt.Fprintf(os.Stderr, "ilmek: warning: %v; edit [{name}-dev] in .ilmek.toml and DEV_CONTAINER in Makefile/justfile, or rename the project directory\n", resolveErr)
+			}
+		}
+	}
 }
 
 func formatInitHintArgs(tmplName string, langs []string) string {

@@ -235,7 +235,7 @@ _ilmek() {
         'status:show universal container and project routes'
         'doctor:check engine, compose, config, shims, and containers'
         'run:exec command with shims first on PATH'
-        'clean:remove /tmp/ilmek-cache'
+        'clean:remove cached out-of-project files'
         'broker:run the host-side Unix socket broker for sandboxed editors'
         'version:print build version'
         'format-lsp:run the formatter language server'
@@ -362,7 +362,7 @@ complete -c ilmek -n "__fish_use_subcommand" -a down -d "Stop the universal cont
 complete -c ilmek -n "__fish_use_subcommand" -a status -d "Show universal container and project routes"
 complete -c ilmek -n "__fish_use_subcommand" -a doctor -d "Check engine, compose, config, shims, and containers"
 complete -c ilmek -n "__fish_use_subcommand" -a run -d "Exec command with shims first on PATH"
-complete -c ilmek -n "__fish_use_subcommand" -a clean -d "Remove /tmp/ilmek-cache"
+complete -c ilmek -n "__fish_use_subcommand" -a clean -d "Remove cached out-of-project files"
 complete -c ilmek -n "__fish_use_subcommand" -a broker -d "Run the host-side Unix socket broker for sandboxed editors"
 complete -c ilmek -n "__fish_use_subcommand" -a version -d "Print build version"
 complete -c ilmek -n "__fish_use_subcommand" -a format-lsp -d "Run the formatter language server"

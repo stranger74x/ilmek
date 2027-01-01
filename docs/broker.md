@@ -27,7 +27,7 @@ ilmek broker [--socket PATH] [--engine podman|docker]
 
 | Platform | Default socket path | Permissions |
 |---|---|---|
-| Linux / macOS | `$XDG_RUNTIME_DIR/ilmek/broker.sock` (fallback `/tmp/ilmek-<uid>/broker.sock`) | Mode `0700` dir, `0600` socket (owned by current user) |
+| Linux / macOS | `$XDG_RUNTIME_DIR/ilmek/broker.sock` (fallback `<tempdir>/ilmek-<uid>/broker.sock`, e.g. `/tmp/ilmek-<uid>/broker.sock` on Linux) | Mode `0700` dir, `0600` socket (owned by current user) |
 | Windows | `%LOCALAPPDATA%\ilmek\broker.sock` (fallback `<TempDir>\ilmek\broker.sock`) | Per-user `%LOCALAPPDATA%` ACLs |
 
 Expose the socket directory (not the host engine socket) into the editor's
@@ -74,8 +74,8 @@ cache files under `matcache`. Because the broker supplies its own embedded
 
 - `ilmek status` reports a broker-unreachable error distinctly from a stopped
   container.
-- `ilmek doctor` probes the live broker socket (`Ping`) and skips local compose
-  checks.
+- `ilmek doctor` probes the live broker socket (`Ping`) and skips local engine,
+  compose, and universal image checks.
 - `ilmek up` and `ilmek down` are intentionally refused in broker mode — start
   and stop containers from the host.
 

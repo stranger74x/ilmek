@@ -173,3 +173,49 @@ func TestSetupRefusesWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupHintsWhenPodmanMissingOnPath(t *testing.T) {
+	t.Run("docker-installed-only", func(t *testing.T) {
+		cfg := isolated(t)
+		binDir := t.TempDir()
+		fakeDocker := filepath.Join(binDir, "docker")
+		if err := os.WriteFile(fakeDocker, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir)
+		code, out, errOut := runCLI(t, "setup")
+		if code != 0 {
+			t.Fatalf("setup: code %d: %s", code, errOut)
+		}
+		wantDir := filepath.Join(cfg, "ilmek")
+		if !strings.Contains(out, "podman is not on PATH, but docker is") ||
+			!strings.Contains(out, wantDir) ||
+			!strings.Contains(out, "ilmek setup --engine docker") {
+			t.Errorf("expected docker hint in setup output, got:\n%s", out)
+		}
+	})
+
+	t.Run("neither-installed", func(t *testing.T) {
+		isolated(t)
+		t.Setenv("PATH", t.TempDir())
+		code, out, errOut := runCLI(t, "setup")
+		if code != 0 {
+			t.Fatalf("setup: code %d: %s", code, errOut)
+		}
+		if !strings.Contains(out, "neither podman nor docker was found on PATH") {
+			t.Errorf("expected missing-engine hint in setup output, got:\n%s", out)
+		}
+	})
+
+	t.Run("explicit-engine-flag-no-default-hint", func(t *testing.T) {
+		isolated(t)
+		t.Setenv("PATH", t.TempDir())
+		code, out, errOut := runCLI(t, "setup", "--engine", "docker")
+		if code != 0 {
+			t.Fatalf("setup --engine docker: code %d: %s", code, errOut)
+		}
+		if strings.Contains(out, "podman is not on PATH") || strings.Contains(out, "neither podman nor docker") {
+			t.Errorf("did not expect default-podman hint when --engine was explicit:\n%s", out)
+		}
+	})
+}

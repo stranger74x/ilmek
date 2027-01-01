@@ -54,10 +54,19 @@ func TestCompletionAndUsageStayInSync(t *testing.T) {
 			t.Errorf("printUsage missing command %q", cmd)
 		}
 	}
+	if !strings.Contains(usage, "(<tempdir>/ilmek-cache, e.g. /tmp/ilmek-cache)") {
+		t.Errorf("printUsage should describe cross-platform cache path, got:\n%s", usage)
+	}
 	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
 		code, script, errOut := runCLI(t, "completion", shell)
 		if code != 0 {
 			t.Fatalf("completion %s: code %d: %s", shell, code, errOut)
+		}
+		if strings.Contains(script, "/tmp/ilmek-cache") {
+			t.Errorf("%s completion script should not hardcode /tmp/ilmek-cache", shell)
+		}
+		if shell != "bash" && !strings.Contains(strings.ToLower(script), "cached out-of-project files") {
+			t.Errorf("%s completion script should describe clean as removing cached out-of-project files", shell)
 		}
 		for _, cmd := range commands {
 			if !strings.Contains(script, cmd) {

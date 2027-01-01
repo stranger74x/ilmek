@@ -50,7 +50,7 @@ jobs:
 
       - name: Test and build (release build)
         run: |
-          go test -tags release -count=1 -race ./internal/agent ./internal/cli ./internal/fmtlsp
+          go test -tags release -count=1 -race ./...
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
               echo "=== cross-build & vet: ${os}/${arch} ==="

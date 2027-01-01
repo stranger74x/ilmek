@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDoctorChecksEngineShimsAndInContainerBinaries(t *testing.T) {
@@ -134,5 +135,57 @@ esac
 	code, _, errOut = runCLI(t, "doctor", "--project", proj)
 	if code == 0 || !strings.Contains(errOut, "doctor: 1 issue(s) found") {
 		t.Fatalf("broken definitions.toml: code %d, errOut %q, want 1 issue(s)", code, errOut)
+	}
+}
+
+func TestDoctorWarnsOnContainerProbeTimeout(t *testing.T) {
+	cfg := isolated(t)
+	if code, _, errOut := runCLI(t, "setup"); code != 0 {
+		t.Fatalf("setup: code %d: %s", code, errOut)
+	}
+	proj := t.TempDir()
+	toml := "[slowapp-dev]\nmount = \"/workspaces/slowapp\"\nlsps = [\"gopls\"]\n"
+	if err := os.WriteFile(filepath.Join(proj, ".ilmek.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI(t, "sync", "--project", proj); code != 0 {
+		t.Fatalf("sync: code %d: %s", code, errOut)
+	}
+
+	binDir := t.TempDir()
+	fakeBin := filepath.Join(binDir, "podman")
+	script := `#!/bin/sh
+case "$1" in
+  --version) echo "podman version 5.0.0" ;;
+  compose)   echo "podman-compose version 1.0.0" ;;
+  image)     echo "deadbeef" ;;
+  inspect)
+    case "$*" in
+      *slowapp-dev*) sleep 2 ;;
+      *) exit 1 ;;
+    esac ;;
+esac
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootCfg := filepath.Join(cfg, "ilmek", "config.toml")
+	if err := os.WriteFile(rootCfg, []byte("config_version = \"1\"\noci_engine = \""+fakeBin+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origTimeout := doctorProbeTimeout
+	doctorProbeTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { doctorProbeTimeout = origTimeout })
+
+	code, out, errOut := runCLI(t, "doctor", "--project", proj)
+	if code != 0 {
+		t.Fatalf("doctor timeout should warn not fail: code %d, out:\n%s\nerr: %s", code, out, errOut)
+	}
+	if !strings.Contains(out, "[warn] container slowapp-dev: status check timed out") {
+		t.Errorf("expected timeout warning for slowapp-dev, got:\n%s", out)
+	}
+	if strings.Contains(out, "container slowapp-dev: not running") {
+		t.Errorf("timed-out container should not be reported as not running:\n%s", out)
 	}
 }

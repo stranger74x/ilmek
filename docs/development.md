@@ -61,7 +61,7 @@ compose tools or VM engines). For Docker (and other non-Podman engines),
 `make dev-up` uses `compose.docker.yaml` on top of `compose.yaml`: docker has no
 `keep-id`, so that file runs the container as your own user id
 (`dev/Containerfile` pre-creates `/cache` with mode `1777` so the cache volume
-is writable immediately). It is checked with `docker compose config` but never
+is writable immediately). Ilmek's own dev container `compose.docker.yaml` is checked with `docker compose config` but never
 run on a docker engine; fix what your docker disagrees with.
 
 ## Why it is shaped this way
