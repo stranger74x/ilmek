@@ -124,6 +124,9 @@ func TestFormatRulesErrors(t *testing.T) {
 		{"a negative timeout", "[box]\nmount = \"/ws\"\nlsps = []\nformat-timeout = \"-1s\"\n[box.format]\n\"*.go\" = [\"x\"]\n", "longer than zero"},
 		{"a timeout with no format table", "[box]\nmount = \"/ws\"\nlsps = [\"gopls\"]\nformat-timeout = \"5s\"\n", "no [box.format] table"},
 		{"a relative mount", "[box]\nmount = \"ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"x\"]\n", "absolute path"},
+		{"a mount with control char", "[box]\nmount = \"/ws\\tbad\"\nlsps = []\n[box.format]\n\"*.go\" = [\"x\"]\n", "control characters"},
+		{"formatter argv with NUL byte", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [\"gofmt\", \"a\\u0000b\"]\n", "NUL bytes"},
+		{"formatter chain step with NUL byte", "[box]\nmount = \"/ws\"\nlsps = []\n[box.format]\n\"*.go\" = [[\"gofmt\"], [\"goimports\", \"\\u0000\"]]\n", "step 2: the command arguments must not contain NUL bytes"},
 		{"a bad container name", "[bo x]\nmount = \"/ws\"\nlsps = []\n[bo x.format]\n\"*.go\" = [\"x\"]\n", "not a container name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

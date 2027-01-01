@@ -569,6 +569,14 @@ func TestParserHardeningAndTypeSeparation(t *testing.T) {
 	if err := checkMount("/.."); err == nil {
 		t.Error("checkMount accepted /..")
 	}
+	for _, badMount := range []string{"/ws\nfoo", "/ws\tfoo", "/ws\x00foo", "/ws\x7ffoo"} {
+		if err := checkMount(badMount); err == nil {
+			t.Errorf("checkMount accepted control char in %q", badMount)
+		}
+	}
+	if _, err := routesFromDoc(mustParseDoc(t, "[box]\nmount = \"/ws\\nfoo\"\nlsps = [\"gopls\"]\n")); err == nil {
+		t.Error("routesFromDoc accepted mount with control character")
+	}
 }
 
 func mustParseDoc(t *testing.T, src string) Doc {

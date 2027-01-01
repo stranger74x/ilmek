@@ -56,13 +56,13 @@ func Listen(sockPath string) (net.Listener, error) {
 	}
 
 	if info, err := os.Lstat(sockPath); err == nil {
+		if !isRemovableSocket(info) {
+			return nil, fmt.Errorf("refusing to remove %s: exists and is not a socket", sockPath)
+		}
 		// Probe whether a live broker is already listening before removing.
 		if conn, dialErr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); dialErr == nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("%w (%s)", ErrAlreadyRunning, sockPath)
-		}
-		if !isRemovableSocket(info) {
-			return nil, fmt.Errorf("refusing to remove %s: exists and is not a socket", sockPath)
 		}
 		if err := os.Remove(sockPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("removing stale socket %s: %w", sockPath, err)

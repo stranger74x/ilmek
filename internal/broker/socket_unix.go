@@ -14,7 +14,7 @@ import (
 
 // DefaultSocketPath returns $XDG_RUNTIME_DIR/ilmek/broker.sock when
 // XDG_RUNTIME_DIR is set and absolute, falling back to
-// /tmp/ilmek-<uid>/broker.sock.
+// <tempdir>/ilmek-<uid>/broker.sock.
 func DefaultSocketPath() (string, error) {
 	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" && filepath.IsAbs(xdg) {
 		return filepath.Join(xdg, "ilmek", "broker.sock"), nil

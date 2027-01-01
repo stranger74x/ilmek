@@ -174,21 +174,29 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	return serveErr
 }
 
+func writeReply(parent context.Context, conn net.Conn, resp Response) error {
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+	return writeJSON(conn, resp)
+}
+
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(headerReadTimeout))
 	var req Request
 	if err := readJSON(conn, &req); err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("invalid request: %v", err)})
+		_ = writeReply(ctx, conn, Response{OK: false, Error: fmt.Sprintf("invalid request: %v", err)})
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 
 	if req.Version != ProtocolVersion {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("unsupported protocol version %d (want %d)", req.Version, ProtocolVersion)})
+		_ = writeReply(ctx, conn, Response{OK: false, Error: fmt.Sprintf("unsupported protocol version %d (want %d)", req.Version, ProtocolVersion)})
 		return
 	}
 	if err := ValidateContainer(req.Container); err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(ctx, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 
@@ -202,36 +210,36 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	case OpExec:
 		s.handleExec(ctx, conn, req)
 	default:
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("unknown op %q", req.Op)})
+		_ = writeReply(ctx, conn, Response{OK: false, Error: fmt.Sprintf("unknown op %q", req.Op)})
 	}
 }
 
 func (s *Server) handleInspect(parent context.Context, conn net.Conn, req Request) {
 	ctx, cancel := context.WithTimeout(parent, s.inspectTimeout())
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(parent, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 
 	out, engineMissing, err := s.runEngineOutput(ctx, "inspect", "--format", "{{.State.Status}} {{.State.Pid}} {{.Image}}", "--type", "container", req.Container)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error(), EngineMissing: engineMissing})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error(), EngineMissing: engineMissing})
 		return
 	}
 	status, pid, imgID, err := parseInspectFields(req.Container, out)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	var arch string
 	if req.NeedArch && imgID != "" {
 		archOut, engMiss, archErr := s.runEngineOutput(ctx, "image", "inspect", "--format", "{{.Architecture}}", imgID)
 		if archErr != nil {
-			_ = writeJSON(conn, Response{OK: false, Error: archErr.Error(), EngineMissing: engMiss})
+			_ = writeReply(parent, conn, Response{OK: false, Error: archErr.Error(), EngineMissing: engMiss})
 			return
 		}
 		arch = normalizeArch(archOut)
 	}
-	_ = writeJSON(conn, Response{
+	_ = writeReply(parent, conn, Response{
 		OK:      true,
 		Running: status == "running" && pid > 0,
 		Status:  status,
@@ -274,42 +282,42 @@ func parseInspectFields(containerName, raw string) (status string, pid int, imgI
 
 func (s *Server) handleInjectAgent(parent context.Context, conn net.Conn, req Request) {
 	if s.AgentHash == nil || s.AgentBinary == nil {
-		_ = writeJSON(conn, Response{OK: false, Error: "broker was built without embedded agents"})
+		_ = writeReply(parent, conn, Response{OK: false, Error: "broker was built without embedded agents"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, s.copyTimeout())
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(parent, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 
 	imgID, engMiss, err := s.runEngineOutput(ctx, "inspect", "--format", "{{.Image}}", "--type", "container", req.Container)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("detecting container architecture: %v", err), EngineMissing: engMiss})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("detecting container architecture: %v", err), EngineMissing: engMiss})
 		return
 	}
 	if imgID == "" {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("empty image id for container %s", req.Container)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("empty image id for container %s", req.Container)})
 		return
 	}
 	archRaw, engMiss, err := s.runEngineOutput(ctx, "image", "inspect", "--format", "{{.Architecture}}", imgID)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("detecting container architecture: %v", err), EngineMissing: engMiss})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("detecting container architecture: %v", err), EngineMissing: engMiss})
 		return
 	}
 	arch := normalizeArch(archRaw)
 	if arch == "" {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("empty architecture for container %s (image %s)", req.Container, imgID)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("empty architecture for container %s (image %s)", req.Container, imgID)})
 		return
 	}
 
 	hash, err := s.AgentHash(arch)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	bin, err := s.AgentBinary(arch)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 
@@ -317,42 +325,44 @@ func (s *Server) handleInjectAgent(parent context.Context, conn net.Conn, req Re
 	remote := path.Join(agentContainerDir, name)
 	archive, err := newAgentTarReader(name, bin)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("packing agent archive: %v", err)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("packing agent archive: %v", err)})
 		return
 	}
 
 	cmd := exec.CommandContext(ctx, s.engineBin(), "cp", "-", req.Container+":"+agentContainerDir) //nolint:gosec // G204: host broker runs configured OCI engine with validated container name
 	cmd.Stdin = archive
 	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	out := &limitedBuffer{limit: maxStderrBytes}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Run(); err != nil {
 		if isEngineNotFound(err) {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%q not found", s.engineBin()), EngineMissing: true})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%q not found", s.engineBin()), EngineMissing: true})
 			return
 		}
 		if ctx.Err() != nil {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("copying agent into %s:%s: no answer within %v", req.Container, remote, s.copyTimeout())})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("copying agent into %s:%s: no answer within %v", req.Container, remote, s.copyTimeout())})
 			return
 		}
 		// If another concurrent session is already executing the exact same content-addressed
 		// binary, cp may report ETXTBSY; the binary is already in place.
-		if !strings.Contains(strings.ToLower(string(out)), "text file busy") {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("copying agent into %s:%s: %v (%s)", req.Container, remote, err, strings.TrimSpace(string(out)))})
+		if !strings.Contains(strings.ToLower(out.String()), "text file busy") {
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("copying agent into %s:%s: %v (%s)", req.Container, remote, err, strings.TrimSpace(out.String()))})
 			return
 		}
 	}
 
-	_ = writeJSON(conn, Response{OK: true, Remote: remote, Arch: arch})
+	_ = writeReply(parent, conn, Response{OK: true, Remote: remote, Arch: arch})
 }
 
 func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Request) {
 	cleanPath, err := ValidateFetchPath(req.Path)
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	if req.MaxBytes < 0 {
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("invalid max_bytes %d", req.MaxBytes)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("invalid max_bytes %d", req.MaxBytes)})
 		return
 	}
 	limit := s.maxFileBytes()
@@ -363,7 +373,7 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 	timeout := s.fetchTimeout()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(parent, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 
 	cmd := exec.CommandContext(ctx, s.engineBin(), "cp", req.Container+":"+cleanPath, "-") //nolint:gosec // G204: host broker runs configured OCI engine with validated container and path
@@ -372,11 +382,11 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	if err := cmd.Start(); err != nil {
-		_ = writeJSON(conn, Response{
+		_ = writeReply(parent, conn, Response{
 			OK:            false,
 			Error:         fmt.Sprintf("starting %s cp: %v", s.engineBin(), err),
 			EngineMissing: isEngineNotFound(err),
@@ -398,14 +408,14 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 	if nextErr != nil {
 		killed, waitErr := waitOrKill(cmd, defaultExitGrace)
 		if ctx.Err() != nil {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: no answer within %v", s.engineBin(), req.Container, cleanPath, timeout)})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: no answer within %v", s.engineBin(), req.Container, cleanPath, timeout)})
 			return
 		}
 		if waitErr != nil && !killed {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: %v: %s", s.engineBin(), req.Container, cleanPath, waitErr, strings.TrimSpace(stderr.String()))})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: %v: %s", s.engineBin(), req.Container, cleanPath, waitErr, strings.TrimSpace(stderr.String()))})
 			return
 		}
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: no archive entry: %v", s.engineBin(), req.Container, cleanPath, nextErr)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s cp %s:%s: no archive entry: %v", s.engineBin(), req.Container, cleanPath, nextErr)})
 		return
 	}
 	defer cleanup()
@@ -413,11 +423,14 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 	switch entry.Typeflag {
 	case '0': // regular file
 		if entry.Size > limit {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s:%s is %d bytes, over the %d byte limit", req.Container, cleanPath, entry.Size, limit)})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s:%s is %d bytes, over the %d byte limit", req.Container, cleanPath, entry.Size, limit)})
 			return
 		}
-		if err := writeJSON(conn, Response{OK: true, Kind: "file", Size: entry.Size}); err != nil {
+		if err := writeReply(parent, conn, Response{OK: true, Kind: "file", Size: entry.Size}); err != nil {
 			return
+		}
+		if dl, ok := ctx.Deadline(); ok {
+			_ = conn.SetWriteDeadline(dl)
 		}
 		n, copyErr := io.CopyN(conn, entry.Body, entry.Size)
 		if copyErr == nil && n == entry.Size {
@@ -427,28 +440,28 @@ func (s *Server) handleFetchFile(parent context.Context, conn net.Conn, req Requ
 	case '2': // symlink
 		target := entry.Linkname
 		if target == "" {
-			_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s:%s: empty symlink target", req.Container, cleanPath)})
+			_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s:%s: empty symlink target", req.Container, cleanPath)})
 			return
 		}
 		if !path.IsAbs(target) {
 			target = path.Join(path.Dir(cleanPath), target)
 		}
-		if err := writeJSON(conn, Response{OK: true, Kind: "symlink", LinkTarget: target}); err == nil {
+		if err := writeReply(parent, conn, Response{OK: true, Kind: "symlink", LinkTarget: target}); err == nil {
 			_, _ = io.CopyN(io.Discard, stdout, 2048)
 			graceful = true
 		}
 	default:
-		_ = writeJSON(conn, Response{OK: false, Error: fmt.Sprintf("%s:%s is not a regular file", req.Container, cleanPath)})
+		_ = writeReply(parent, conn, Response{OK: false, Error: fmt.Sprintf("%s:%s is not a regular file", req.Container, cleanPath)})
 	}
 }
 
 func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) {
 	if err := ValidateWorkdir(req.Workdir); err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	if err := ValidateArgv(req.Argv); err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 
@@ -465,21 +478,21 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 	prepareCmd(cmd)
 	cmdStdin, err := cmd.StdinPipe()
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	cmdStdout, err := cmd.StdoutPipe()
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	cmdStderr, err := cmd.StderrPipe()
 	if err != nil {
-		_ = writeJSON(conn, Response{OK: false, Error: err.Error()})
+		_ = writeReply(parent, conn, Response{OK: false, Error: err.Error()})
 		return
 	}
 	if err := cmd.Start(); err != nil {
-		_ = writeJSON(conn, Response{
+		_ = writeReply(parent, conn, Response{
 			OK:            false,
 			Error:         fmt.Sprintf("starting %s exec: %v", s.engineBin(), err),
 			EngineMissing: isEngineNotFound(err),
@@ -489,11 +502,12 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 	child := attachChild(cmd.Process)
 	defer child.Close()
 
-	if err := writeJSON(conn, Response{OK: true}); err != nil {
+	if err := writeReply(parent, conn, Response{OK: true}); err != nil {
 		child.Kill()
 		_ = cmd.Wait()
 		return
 	}
+	_ = conn.SetWriteDeadline(time.Time{})
 
 	var (
 		writeMu   sync.Mutex
@@ -647,6 +661,7 @@ func (s *Server) handleExec(parent context.Context, conn net.Conn, req Request) 
 	if waitErr != nil && !isExit {
 		errMsg = waitErr.Error()
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 	_ = sendFrame(frameExit, encodeExitPayload(code, errMsg))
 	_ = conn.Close()
 	<-inDone

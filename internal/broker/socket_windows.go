@@ -21,6 +21,13 @@ func prepareSocketDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating socket dir %s: %w", dir, err)
 	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspecting socket dir %s: %w", dir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("refusing to use %s: not a plain directory", dir)
+	}
 	return nil
 }
 

@@ -581,3 +581,107 @@ sleep 5
 		t.Fatalf("second connection error = %v, want 'broker busy'", err)
 	}
 }
+
+func TestListenRefusesSymlinkToLiveSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require Unix")
+	}
+	target := shortSocketPath(t)
+	ln, err := Listen(target)
+	if err != nil {
+		t.Fatalf("Listen target: %v", err)
+	}
+	defer ln.Close()
+
+	linkDir := filepath.Dir(shortSocketPath(t))
+	linkPath := filepath.Join(linkDir, "link.sock")
+	if err := os.Symlink(target, linkPath); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	ln2, err := Listen(linkPath)
+	if err == nil {
+		_ = ln2.Close()
+		t.Fatal("Listen succeeded on a symlink to a live socket")
+	}
+	if errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("Listen dialed through symlink and returned ErrAlreadyRunning: %v", err)
+	}
+	if !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("Listen error = %v, want 'not a socket'", err)
+	}
+}
+
+func TestBrokerServerRPCTimeoutsReturnStructuredErrors(t *testing.T) {
+	// Engine sleeps during inspect / cp so the server's per-RPC timeout fires
+	// while the client context is still open.
+	inspectBin := writeFakeEngine(t, `sleep 5`)
+	inspectCl, _ := startTestServer(t, &Server{
+		EngineBin:      inspectBin,
+		InspectTimeout: 120 * time.Millisecond,
+	})
+	if _, err := inspectCl.Inspect(context.Background(), "my-ctr", false); err == nil {
+		t.Fatal("Inspect succeeded despite server timeout")
+	} else if !strings.Contains(err.Error(), "context deadline exceeded") {
+		t.Fatalf("Inspect server timeout error = %v, want structured deadline message", err)
+	}
+
+	injectBin := writeFakeEngine(t, `
+case "$1" in
+  inspect) echo "img123" ;;
+  image) echo "amd64" ;;
+  cp) sleep 5 ;;
+esac
+`)
+	injectCl, _ := startTestServer(t, &Server{
+		EngineBin:   injectBin,
+		CopyTimeout: 150 * time.Millisecond,
+		AgentHash:   func(arch string) (string, error) { return "deadbeef", nil },
+		AgentBinary: func(arch string) ([]byte, error) { return []byte("bin"), nil },
+	})
+	if _, err := injectCl.InjectAgent(context.Background(), "my-ctr"); err == nil {
+		t.Fatal("InjectAgent succeeded despite server timeout")
+	} else if !strings.Contains(err.Error(), "no answer within") {
+		t.Fatalf("InjectAgent server timeout error = %v, want structured 'no answer within' message", err)
+	}
+
+	fetchBin := writeFakeEngine(t, `sleep 5`)
+	fetchCl, _ := startTestServer(t, &Server{
+		EngineBin:    fetchBin,
+		FetchTimeout: 120 * time.Millisecond,
+	})
+	if _, body, err := fetchCl.FetchFile(context.Background(), "my-ctr", "/etc/hosts", 1024); err == nil {
+		if body != nil {
+			_ = body.Close()
+		}
+		t.Fatal("FetchFile succeeded despite server timeout")
+	} else if !strings.Contains(err.Error(), "no answer within") {
+		t.Fatalf("FetchFile server timeout error = %v, want structured 'no answer within' message", err)
+	}
+}
+
+func TestBrokerInjectAgentBoundsEngineOutput(t *testing.T) {
+	bin := writeFakeEngine(t, `
+case "$1" in
+  inspect) echo "img123" ;;
+  image) echo "amd64" ;;
+  cp)
+    # Emit >64 KiB of noise to stderr and fail.
+    dd if=/dev/zero bs=1024 count=64 2>/dev/null | tr '\0' 'x' >&2
+    exit 1
+    ;;
+esac
+`)
+	cl, _ := startTestServer(t, &Server{
+		EngineBin:   bin,
+		AgentHash:   func(arch string) (string, error) { return "deadbeef", nil },
+		AgentBinary: func(arch string) ([]byte, error) { return []byte("bin"), nil },
+	})
+	_, err := cl.InjectAgent(context.Background(), "my-ctr")
+	if err == nil {
+		t.Fatal("InjectAgent succeeded on failing cp")
+	}
+	if len(err.Error()) > maxStderrBytes+512 {
+		t.Fatalf("InjectAgent error length = %d, want bounded near %d", len(err.Error()), maxStderrBytes)
+	}
+}

@@ -133,6 +133,15 @@ func hasSpaceOrControl(s string) bool {
 	return false
 }
 
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func isWindowsDeviceName(stem string) bool {
 	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
 		stem = stem[:dot]
@@ -180,6 +189,9 @@ func checkResolvedContainer(name string) error {
 func checkMount(mount string) error {
 	if !strings.HasPrefix(mount, "/") || path.Clean(mount) == "/" {
 		return fmt.Errorf("mount %q must be an absolute path inside the container (and not just \"/\")", mount)
+	}
+	if hasControlChars(mount) {
+		return fmt.Errorf("mount %q must not contain control characters", mount)
 	}
 	return nil
 }

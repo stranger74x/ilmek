@@ -209,6 +209,11 @@ func parseFormatSteps(raw string) ([][]string, error) {
 		if strings.Contains(argv[0], "{file}") || strings.Contains(argv[0], "{path}") {
 			return nil, fmt.Errorf("%sthe command itself cannot be {file} or {path}: placeholders belong in arguments", where)
 		}
+		for _, a := range argv {
+			if strings.IndexByte(a, 0) >= 0 {
+				return nil, fmt.Errorf("%sthe command arguments must not contain NUL bytes", where)
+			}
+		}
 	}
 	return steps, nil
 }
